@@ -25,9 +25,19 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func apkEngine() repositoryEngine {
-	engine := managedNativeEngine()
-	engine.handle = func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, relative string, concrete bool) (bool, error) {
+func apkProtocol() Protocol {
+	p := managedNativeBaseProtocol(config.RepositoryFormatAPK)
+	p.NativeParser = &NativePackageParser{
+		Accepts: func(name string) bool { return strings.HasSuffix(name, ".apk") },
+		Parse: func(reader io.ReaderAt, size int64, relative string) ([]byte, error) {
+			pkg, err := apk.ReadPackage(reader, size, path.Base(relative))
+			if err != nil {
+				return nil, err
+			}
+			return json.MarshalOf(pkg)
+		},
+	}
+	p.Handle = func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, relative string, concrete bool) (bool, error) {
 		if !isRepositoryRead(c) || concrete {
 			return false, nil
 		}
@@ -71,5 +81,5 @@ func apkEngine() repositoryEngine {
 			},
 		})
 	}
-	return engine
+	return p
 }

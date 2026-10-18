@@ -31,7 +31,8 @@ import (
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/service/gpg"
-	"renop/internal/service/index"
+	"renop/internal/storage/artifactpolicy"
+	"renop/internal/storage/index"
 )
 
 func setupGPGUploadState(t *testing.T) (*core.AppState, *database.DB, *config.Repository, string) {
@@ -147,7 +148,7 @@ func getOnlyRelease(t *testing.T, db *database.DB, username string) *core.GPGRel
 func TestRequiredGPGUploadPublishesOnlyFromBackgroundQueue(t *testing.T) {
 	state, db, repo, storagePath := setupGPGUploadState(t)
 	signer := registerTestSigner(t, db, "alice")
-	artifactBytes := []byte("verified artifact payload")
+	artifactBytes := mavenTestArchive(t, "verified artifact payload")
 	artifactPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0", "demo-1.0.jar")
 
 	artifactUpload := preparedTestUpload(t, artifactPath, "alice", artifactBytes)
@@ -197,7 +198,7 @@ func TestSignedSnapshotRedeploymentKeepsNewDetachedSignature(t *testing.T) {
 	state, db, repo, storagePath := setupGPGUploadState(t)
 	repo.AllowRedeployment = true
 	signer := registerTestSigner(t, db, "alice")
-	artifactBytes := []byte("new snapshot payload")
+	artifactBytes := mavenTestArchive(t, "new snapshot payload")
 	artifactPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0-SNAPSHOT", "demo-1.0-SNAPSHOT.jar")
 	require.NoError(t, os.MkdirAll(filepath.Dir(artifactPath), 0755))
 	require.NoError(t, os.WriteFile(artifactPath, []byte("old snapshot payload"), 0644))
@@ -229,7 +230,7 @@ func TestSignedSnapshotRedeploymentKeepsNewDetachedSignature(t *testing.T) {
 func TestRequiredGPGChecksumCanArriveBeforeArtifact(t *testing.T) {
 	state, db, repo, storagePath := setupGPGUploadState(t)
 	signer := registerTestSigner(t, db, "alice")
-	artifactBytes := []byte("artifact after checksum")
+	artifactBytes := []byte("<project><name>artifact after checksum</name></project>")
 	artifactPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0", "demo-1.0.pom")
 	checksumBytes := []byte("checksum uploaded first")
 
@@ -261,7 +262,7 @@ func TestRequiredGPGChecksumCanArriveBeforeArtifact(t *testing.T) {
 func TestRequiredGPGChecksumAfterPublicationDoesNotCreateRelease(t *testing.T) {
 	state, db, repo, storagePath := setupGPGUploadState(t)
 	signer := registerTestSigner(t, db, "alice")
-	artifactBytes := []byte("published before checksum")
+	artifactBytes := mavenTestArchive(t, "published before checksum")
 	artifactPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0", "demo-1.0.jar")
 
 	_, err := ProcessUploadedFile(context.Background(), state, repo,
@@ -294,7 +295,7 @@ func TestPendingGPGReleasePreventsStoragePathChange(t *testing.T) {
 	artifactPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0", "demo-1.0.jar")
 
 	_, err := ProcessUploadedFile(context.Background(), state, repo,
-		preparedTestUpload(t, artifactPath, "alice", []byte("pending artifact")))
+		preparedTestUpload(t, artifactPath, "alice", mavenTestArchive(t, "pending artifact")))
 	require.NoError(t, err)
 	unlock, err := AcquireGPGStoragePathChange(state)
 	assert.ErrorIs(t, err, ErrGPGStoragePathChange)
@@ -331,7 +332,7 @@ func TestRequiredGPGUploadFailureDeletesQuarantineAndNeverIndexes(t *testing.T) 
 	artifactPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0", "demo-1.0.jar")
 
 	artifactResult, err := ProcessUploadedFile(context.Background(), state, repo,
-		preparedTestUpload(t, artifactPath, "alice", []byte("artifact payload")))
+		preparedTestUpload(t, artifactPath, "alice", mavenTestArchive(t, "artifact payload")))
 	require.NoError(t, err)
 	checksumUpload := preparedTestUpload(t, artifactPath+".sha256", "alice", []byte("failed checksum"))
 	checksumResult, err := ProcessUploadedFile(context.Background(), state, repo, checksumUpload)
@@ -375,7 +376,7 @@ func TestFailedGPGRedeploymentPreservesExistingArtifactCompanions(t *testing.T) 
 	state.Inner.FileIndex.InsertFile(artifactPath, index.FileInfo{Size: 17, ModTime: 1})
 	state.Inner.FileIndex.InsertFile(artifactPath+".sha1", index.FileInfo{Size: 17, ModTime: 1})
 
-	artifactUpload := preparedTestUpload(t, artifactPath, "alice", []byte("replacement artifact"))
+	artifactUpload := preparedTestUpload(t, artifactPath, "alice", mavenTestArchive(t, "replacement artifact"))
 	artifactUpload.Existed = true
 	_, err := ProcessUploadedFile(context.Background(), state, repo, artifactUpload)
 	require.NoError(t, err)
@@ -401,7 +402,7 @@ func TestFailedGPGRedeploymentPreservesExistingArtifactCompanions(t *testing.T) 
 func TestGPGExpirationReloadsReleaseBeforeFailingIt(t *testing.T) {
 	state, db, repo, storagePath := setupGPGUploadState(t)
 	signer := registerTestSigner(t, db, "alice")
-	artifactBytes := []byte("paired before expiration")
+	artifactBytes := []byte(`{"formatVersion":"1.1","fixture":"paired before expiration"}`)
 	artifactPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0", "demo-1.0.module")
 	_, err := ProcessUploadedFile(context.Background(), state, repo,
 		preparedTestUpload(t, artifactPath, "alice", artifactBytes))
@@ -433,7 +434,7 @@ func TestGPGExpirationReloadsReleaseBeforeFailingIt(t *testing.T) {
 func TestCancelledValidationCannotPublishAfterStatusChanges(t *testing.T) {
 	state, db, repo, storagePath := setupGPGUploadState(t)
 	signer := registerTestSigner(t, db, "alice")
-	artifactBytes := []byte("cancelled artifact")
+	artifactBytes := []byte(`{"formatVersion":"1.1","fixture":"cancelled artifact"}`)
 	artifactPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0", "demo-1.0.module")
 	_, err := ProcessUploadedFile(context.Background(), state, repo,
 		preparedTestUpload(t, artifactPath, "alice", artifactBytes))
@@ -476,6 +477,21 @@ func TestOptionalUnsignedProtectedUploadPublishesImmediately(t *testing.T) {
 	assert.True(t, state.Inner.FileIndex.HasFile(artifactPath))
 }
 
+func TestMavenRejectsExecutableBeforePublication(t *testing.T) {
+	for _, name := range []string{"demo.exe", "demo.jar", "demo.jar.asc", "demo.exe.sha256"} {
+		t.Run(name, func(t *testing.T) {
+			state, _, repo, storagePath := setupGPGUploadState(t)
+			repo.RequireGPGSignature = false
+			artifactPath := filepath.Join(storagePath, repo.Name, "org", "example", "demo", "1.0", name)
+			_, err := ProcessUploadedFile(context.Background(), state, repo,
+				preparedTestUpload(t, artifactPath, "", []byte("MZ executable must not be published")))
+			require.ErrorIs(t, err, artifactpolicy.ErrDisallowed)
+			assert.NoFileExists(t, artifactPath)
+			assert.False(t, state.Inner.FileIndex.HasFile(artifactPath))
+		})
+	}
+}
+
 func TestOptionalUnsignedUploadCannotReplaceActiveGPGRelease(t *testing.T) {
 	state, _, repo, storagePath := setupGPGUploadState(t)
 	artifactPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0", "demo-1.0.pom")
@@ -497,7 +513,7 @@ func TestStandaloneSignatureTemporarilyHidesExistingArtifact(t *testing.T) {
 	signer := registerTestSigner(t, db, "alice")
 	artifactPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0", "demo-1.0.jar")
 	_, err := ProcessUploadedFile(context.Background(), state, repo,
-		preparedTestUpload(t, artifactPath, "", []byte("existing artifact")))
+		preparedTestUpload(t, artifactPath, "", mavenTestArchive(t, "existing artifact")))
 	require.NoError(t, err)
 	require.True(t, state.Inner.FileIndex.HasFile(artifactPath))
 
@@ -525,7 +541,7 @@ func TestGPGReleaseBlacklistRestoresAcrossRestartAndRebuild(t *testing.T) {
 	state, db, repo, storagePath := setupGPGUploadState(t)
 	artifactPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0", "demo-1.0.module")
 	_, err := ProcessUploadedFile(context.Background(), state, repo,
-		preparedTestUpload(t, artifactPath, "alice", []byte("module")))
+		preparedTestUpload(t, artifactPath, "alice", []byte(`{"formatVersion":"1.1"}`)))
 	require.NoError(t, err)
 
 	// Simulate an object that a watcher or rebuild could discover while the
@@ -548,7 +564,7 @@ func TestGPGReleaseBlacklistRestoresAcrossRestartAndRebuild(t *testing.T) {
 func TestRequiredGPGPolicyDoesNotCoverOtherFileTypes(t *testing.T) {
 	state, _, repo, storagePath := setupGPGUploadState(t)
 	zipPath := filepath.Join(storagePath, "releases", "org", "example", "demo", "1.0", "demo-1.0.zip")
-	upload := preparedTestUpload(t, zipPath, "", []byte("archive"))
+	upload := preparedTestUpload(t, zipPath, "", mavenTestArchive(t, "archive"))
 	result, err := ProcessUploadedFile(context.Background(), state, repo, upload)
 	require.NoError(t, err)
 	assert.False(t, result.Pending)
@@ -580,4 +596,46 @@ func TestPreparedUploadRejectsConcurrentRepositoryEngineChange(t *testing.T) {
 	_, err := ProcessUploadedFile(context.Background(), state, originalRepo, upload)
 	assert.ErrorIs(t, err, ErrRepositoryFormatChanged)
 	assert.NoFileExists(t, target)
+}
+
+func TestMalformedMavenContentCannotConsumeQuotaOrEnterSignatureQueue(t *testing.T) {
+	for _, scenario := range []struct {
+		filename, contents string
+	}{
+		{"demo-1.0.jar", "PK\x03\x04not an archive"},
+		{"demo-1.0.pom", "<project>"},
+		{"demo-1.0.module", "not JSON"},
+	} {
+		t.Run(scenario.filename, func(t *testing.T) {
+			state, db, repo, storagePath := setupGPGUploadState(t)
+			require.NoError(t, db.CreateToken(&core.AccessToken{Name: "alice"}, "Alice", time.Now().UnixMilli()))
+			registerTestSigner(t, db, "alice")
+			next := state.Inner.Config.Load().DeepCopy()
+			next.PublicationQuota = config.PublicationQuotaConfig{
+				FileLimit: 10, ByteLimit: 1024, PublicationLimit: 10, Period: core.PublicationQuotaPeriodMonth,
+			}
+			state.Inner.Config.Store(next)
+			path := filepath.Join(storagePath, repo.Name, "org", "example", "demo", "1.0", scenario.filename)
+			upload := preparedTestUpload(t, path, "alice", []byte(scenario.contents))
+			_, err := ProcessUploadedFile(t.Context(), state, repo, upload)
+			require.ErrorIs(t, err, artifactpolicy.ErrDisallowed)
+			assert.NoFileExists(t, path)
+			assert.False(t, state.Inner.FileIndex.HasFile(path))
+			assert.False(t, state.Inner.FileIndex.IsBlocked(path))
+			release, err := db.GetActiveGPGRelease(gpg.ArtifactKey(repo.Name, "org/example/demo/1.0/"+scenario.filename))
+			require.NoError(t, err)
+			assert.Nil(t, release)
+			quota := next.PublicationQuota
+			status, err := db.GetPublicationQuotaStatus(core.PublicationQuotaSubject{
+				OwnerType: core.PublicationQuotaOwnerUser, OwnerKey: "alice",
+			}, core.PublicationQuotaLimits{
+				FileLimit: quota.FileLimit, ByteLimit: quota.ByteLimit,
+				PublicationLimit: quota.PublicationLimit, Period: quota.Period,
+			}, time.Now().UnixMilli())
+			require.NoError(t, err)
+			assert.Zero(t, status.FilesUsed)
+			assert.Zero(t, status.BytesUsed)
+			assert.Zero(t, status.PublicationsUsed)
+		})
+	}
 }

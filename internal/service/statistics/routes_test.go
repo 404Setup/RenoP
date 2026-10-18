@@ -11,6 +11,7 @@
 package statistics
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -18,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"renop/pkg/id"
 
@@ -29,7 +30,9 @@ import (
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/service/auth"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func statisticsTestToken(t *testing.T, db *database.DB, username string, scopes []string) string {
@@ -94,8 +97,10 @@ func TestStatisticsRoutesRequireScopedAPITokensAndStableUserBoundaries(t *testin
 	require.NoError(t, response.Body.Close())
 	response = statisticsRequest(t, app, "/api/statistics", aliceSecret)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var own core.DownloadStatisticsPage
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&own))
+	var own pb.DownloadStatisticsPage
+	respBytes, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(respBytes, &own))
 	require.NoError(t, response.Body.Close())
 	assert.Equal(t, int64(2), own.Count)
 	require.Len(t, own.Records, 1)
@@ -116,9 +121,11 @@ func TestStatisticsRoutesRequireScopedAPITokensAndStableUserBoundaries(t *testin
 
 	response = statisticsRequest(t, app, "/api/statistics/system?group_by=user", adminSecret)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var system core.DownloadStatisticsPage
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&system))
+	var system pb.DownloadStatisticsPage
+	respBytes, err = io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(respBytes, &system))
 	require.NoError(t, response.Body.Close())
 	assert.Equal(t, int64(3), system.Count)
-	assert.Equal(t, 2, system.Total)
+	assert.Equal(t, int32(2), system.Total)
 }

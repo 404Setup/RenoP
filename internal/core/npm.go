@@ -61,22 +61,31 @@ type NPMPackage struct {
 
 // NPMVersion stores one immutable npm version and its canonical tarball metadata.
 type NPMVersion struct {
-	Repository   string          `json:"-"`
-	Package      string          `json:"-"`
-	Version      string          `json:"version"`
-	Locks        []*ResourceLock `json:"locks,omitempty"`
-	ManifestJSON string          `json:"-"`
-	Publisher    string          `json:"publisher"`
-	TarballPath  string          `json:"-"`
-	Shasum       string          `json:"shasum"`
-	Integrity    string          `json:"integrity"`
-	Size         int64           `json:"size"`
-	Deprecated   string          `json:"deprecated,omitempty"`
-	Unpublished  bool            `json:"unpublished"`
-	Mirrored     bool            `json:"mirrored"`
-	ReviewStatus string          `json:"review_status,omitempty"`
-	ReviewID     string          `json:"review_id,omitempty"`
-	CreatedAt    int64           `json:"created_at"`
+	Repository      string          `json:"-"`
+	Package         string          `json:"-"`
+	Version         string          `json:"version"`
+	Locks           []*ResourceLock `json:"locks,omitempty"`
+	ManifestJSON    string          `json:"-"`
+	Publisher       string          `json:"publisher"`
+	TarballPath     string          `json:"-"`
+	PNPRPath        string          `json:"-"`
+	Shasum          string          `json:"shasum"`
+	Integrity       string          `json:"integrity"`
+	Size            int64           `json:"size"`
+	TarShasum       string          `json:"tar_shasum,omitempty"`
+	TarIntegrity    string          `json:"tar_integrity,omitempty"`
+	TarSize         int64           `json:"tar_size,omitempty"`
+	ZstSize         int64           `json:"zst_size,omitempty"`
+	PNPRReady       bool            `json:"pnpr_ready,omitempty"`
+	Signed          bool            `json:"signed,omitempty"`
+	UpstreamTarball string          `json:"-"`
+	UpstreamIsPNPR  bool            `json:"-"`
+	Deprecated      string          `json:"deprecated,omitempty"`
+	Unpublished     bool            `json:"unpublished"`
+	Mirrored        bool            `json:"mirrored"`
+	ReviewStatus    string          `json:"review_status,omitempty"`
+	ReviewID        string          `json:"review_id,omitempty"`
+	CreatedAt       int64           `json:"created_at"`
 }
 
 // NPMMember is one npm package-team membership.

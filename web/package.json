@@ -2,8 +2,9 @@
   "name": "renop-web",
   "version": "1.0.0",
   "private": true,
+  "license": "LGPL-3.0-only",
   "type": "module",
-  "packageManager": "pnpm@12.4.1",
+  "packageManager": "pnpm@12.18.0",
   "description": "RenoP official website",
   "scripts": {
     "build": "node ./build.mjs",
@@ -18,12 +19,13 @@
   },
   "devDependencies": {
     "lightningcss": "^1.33.0",
-    "rolldown": "^1.2.12"
+    "rolldown": "^1.2.16"
   },
   "dependencies": {
+    "@renop/proto": "workspace:*",
     "@renop/ui": "workspace:*",
     "brotli-compress": "^2.2.2",
     "fflate": "^0.8.3",
-    "marked": "^18.1.0"
+    "marked": "^18.1.3"
   }
 }

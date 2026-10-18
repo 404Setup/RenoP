@@ -11,7 +11,8 @@ Maven リポジトリを作成し、アカウントメニューで成果物の�
 L0-L4 チームはすべての Maven リポジトリで共有されます。読み取りには公開範囲（Visibility）、公開にはリポジトリの書き込み権限とドメインの
 公開レベルの両方が必要です。
 
-自動化（CI/CD）には `repository:read` や `repository:publish` 権限を持つ有効期限付き API トークンの利用を推奨します。HTTP Basic 認証の
+自動化（CI/CD）には `repository:read` や `repository:publish` 権限を持つ有効期限付き API トークンの利用を推奨します。HTTP
+Basic 認証の
 ユーザー名はアカウント名、パスワードには API トークンを指定します。
 
 ## Maven
@@ -24,17 +25,14 @@ L0-L4 チームはすべての Maven リポジトリで共有されます。読�
         <id>renop-releases</id>
         <name>RenoP Releases</name>
         <url>https://packages.example.com/releases</url>
-        <releases>
-            <enabled>true</enabled>
-        </releases>
-        <snapshots>
-            <enabled>false</enabled>
-        </snapshots>
+        <releases><enabled>true</enabled></releases>
+        <snapshots><enabled>false</enabled></snapshots>
     </repository>
 </repositories>
 ```
 
-Snapshot が必要な場合は 2 つ目のリポジトリ定義を追加します。`HIDDEN` は正確な URL で解決できますが一覧には表示されず、`PRIVATE`
+Snapshot が必要な場合は 2 つ目のリポジトリ定義を追加します。`HIDDEN` は正確な URL で解決できますが一覧には表示されず、
+`PRIVATE`
 の読み取りには認証情報が必要です。
 
 ### 公開先 (`pom.xml`)
@@ -49,7 +47,8 @@ Snapshot が必要な場合は 2 つ目のリポジトリ定義を追加しま�
 </distributionManagement>
 ```
 
-`groupId` は公開者が管理する検証済みドメインの配下である必要があります。クラシックとモダンのレイアウトは同じクライアント URL と
+`groupId` は公開者が管理する検証済みドメインの配下である必要があります。クラシックとモダンのレイアウトは同じクライアント
+URL と
 公開規則を使用します。
 
 ### 認証情報 (`~/.m2/settings.xml`)
@@ -121,4 +120,5 @@ publishing {
 
 URL: `https://packages.example.com/javadoc/{repo}/{group}/{artifact}/{version}/index.html`
 
-Javadoc の有無によって認可規則が変わることはありません。画面上の署名済み表示は、ファイル名ではなくバックエンドの GPG 署名記録に基づいて判定されます。
+Javadoc の有無によって認可規則が変わることはありません。画面上の署名済み表示は、ファイル名ではなくバックエンドの GPG
+署名記録に基づいて判定されます。

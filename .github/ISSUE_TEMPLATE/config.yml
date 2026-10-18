@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability
+    url: https://github.com/404Setup/RenoP/security/advisories/new
+    about: Do not file public issues for security vulnerabilities. Use GitHub Security Advisories as described in SECURITY.md.
+  - name: Documentation & Troubleshooting
+    url: https://renop.pkg.one/docs/guides/troubleshooting
+    about: Check setup guides, client configuration references, and common deployment solutions before opening an issue.

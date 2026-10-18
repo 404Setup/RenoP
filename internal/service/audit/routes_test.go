@@ -23,9 +23,10 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/internal/httpx/protohttp"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func newTestAuditDB(t *testing.T) *database.DB {

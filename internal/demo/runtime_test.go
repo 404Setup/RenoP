@@ -8,6 +8,8 @@
  * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
  */
 
+//go:build demo
+
 package demo
 
 import (
@@ -18,6 +20,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"renop/internal/pbconv"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
@@ -27,6 +30,7 @@ import (
 	"renop/internal/api"
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
 	"renop/internal/service/maven"
@@ -39,9 +43,9 @@ import (
 	"renop/internal/service/superteam"
 	"renop/internal/service/ticket"
 	"renop/internal/service/token"
-	"renop/internal/testutil"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func demoTestPaths(t *testing.T) string {
@@ -71,9 +75,8 @@ func demoTestApp(t *testing.T, state *core.AppState) *fiber.App {
 	ticket.SetupRoutes(apiRoutes, state)
 	message.SetupRoutes(apiRoutes, state)
 	publicationquota.SetupRoutes(apiRoutes, state)
-	previousFallback := storage.HTMLFallback
-	storage.HTMLFallback = func(c fiber.Ctx, _ *core.AppState) error { return c.SendString("demo application shell") }
-	t.Cleanup(func() { storage.HTMLFallback = previousFallback })
+	previousFallback := storage.SetHTMLFallback(func(c fiber.Ctx, _ *core.AppState) error { return c.SendString("demo application shell") })
+	t.Cleanup(func() { storage.SetHTMLFallback(previousFallback) })
 	storage.SetupRoutes(app, state)
 	return app
 }
@@ -204,12 +207,12 @@ func TestDemoTempPersistsOnlySettingsAndRepositoryDefinitions(t *testing.T) {
 	app := demoTestApp(t, state)
 	cookie := demoLogin(t, app, state)
 	cfg := state.Inner.Config.Load()
-	server := pb.FromServerConfig(cfg.Server, cfg.Database, cfg.AuditLog)
+	server := pbconv.FromServerConfig(cfg.Server, cfg.Database, cfg.AuditLog)
 	server.Port = 43123
 	require.Equal(t, 200, demoRequest(t, app, "PUT", "/api/settings/domain/server", server, cookie).StatusCode)
 	repo := &pb.Repository{Name: "showcase", Format: "files", Visibility: "PUBLIC"}
 	require.Equal(t, 200, demoRequest(t, app, "PUT", "/api/settings/repositories/showcase", repo, cookie).StatusCode)
-	storage := pb.FromStorageConfig(state.Inner.Config.Load())
+	storage := pbconv.FromStorageConfig(state.Inner.Config.Load())
 	storage.StoragePath = filepath.Join(filepath.Dir(databasePath()), "presentation-only-storage")
 	require.Equal(t, 200, demoRequest(t, app, "PUT", "/api/settings/domain/storage", storage, cookie).StatusCode)
 	require.Equal(t, 403, demoRequest(t, app, "DELETE", "/api/auth/logs", nil, cookie).StatusCode)
@@ -220,7 +223,7 @@ func TestDemoTempPersistsOnlySettingsAndRepositoryDefinitions(t *testing.T) {
 	defer restarted.GetDB().(io.Closer).Close()
 	require.EqualValues(t, 43123, restarted.Inner.Config.Load().Server.Port)
 	require.NotNil(t, restarted.Inner.Config.Load().Maven.Repositories["showcase"])
-	require.Equal(t, storage.StoragePath, pb.FromStorageConfig(restarted.Inner.Config.Load()).StoragePath)
+	require.Equal(t, storage.StoragePath, pbconv.FromStorageConfig(restarted.Inner.Config.Load()).StoragePath)
 	_, err = os.Stat(storage.StoragePath)
 	require.True(t, os.IsNotExist(err))
 }

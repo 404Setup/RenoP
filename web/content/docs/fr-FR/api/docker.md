@@ -67,6 +67,28 @@ Le JSON d’un manifeste est limité à 4 Mio. La même limite s’applique aux 
 objets Disk/S3 persistés ; tout contenu trop volumineux est refusé avant analyse ou mise en cache.
 Le digest SHA-256 déclaré doit également correspondre exactement aux octets JSON avant persistance ou diffusion.
 
+Un manifeste exige `schemaVersion: 2`, un descripteur `config` et un tableau `layers` ; un index exige un tableau
+`manifests`. Chaque descripteur indique un type de média, une taille en octets positive ou nulle et un digest SHA-256
+canonique. Les tableaux vides sont acceptés et les types inconnus de configuration ou de couche restent opaques.
+Le descripteur facultatif `subject` suit les mêmes contrôles ; les artefacts OCI à configuration vide exigent aussi
+`artifactType`. Un `Content-Type` propre au manifeste doit correspondre au corps ; les paramètres de jeu de caractères
+sont acceptés. Les manifestes invalides sont refusés avant les quotas, le stockage ou la revue de publication.
+
+Les blobs référencés doivent exister dans le stockage et la base, être liés à l'image cible et avoir la taille déclarée.
+Les enfants d'un index doivent déjà être publiés dans cette image ; leur JSON stocké, type de média, taille et digest
+doivent correspondre. Les références imbriquées sont vérifiées sur au plus 32 niveaux, avec un budget de 64 MiB de JSON
+de manifestes uniques. Ces contrôles sont répétés à l'approbation. Un contenu absent produit `MANIFEST_BLOB_UNKNOWN` ;
+des métadonnées incohérentes produisent `MANIFEST_INVALID`, tous deux avec HTTP 400. Une approbation refusée laisse la
+revue en attente. Un `subject` valide peut désigner un manifeste qui n'a pas encore été envoyé.
+Chaque vérification admet au plus 100 000 références uniques de blobs et de manifestes.
+
+Le montage exige le droit actuel de lecture de l'image source et les scopes/cibles de lecture de l'identifiant.
+Un jeton bearer Docker doit également autoriser `pull` sur la source ; le seul droit de pousser vers la cible ne suffit
+pas. L'autorité du jeton API est vérifiée dans les réglages actuels. Le montage répond 201 seulement si le blob existe
+dans le stockage cible avec des métadonnées cohérentes. Entre dépôts de stockage distincts, son absence produit 202
+avec une session d'envoi normale, sans créer une référence sans contenu. Toute incohérence de stockage entraîne un
+refus.
+
 ---
 
 ## Blobs

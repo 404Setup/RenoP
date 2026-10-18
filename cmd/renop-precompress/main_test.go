@@ -24,7 +24,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/molecule-man/go-brrr"
 
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func decodeSidecar(t *testing.T, path, encoding string) []byte {

@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+message UpdateState {
+  string status = 1;
+  string latest_version = 2;
+  string download_url = 3;
+  int32 progress = 4;
+  string error_message = 5;
+  int64 size = 6;
+  int64 estimated_disk_space = 7;
+  string release_date = 8;
+  string release_notes = 9;
+  string commit_sha = 10;
+  bool is_release = 11;
+  bool has_update = 12;
+}
+
+message UpdateTarget {
+  string os = 1;
+  string arch = 2;
+  string file = 3;
+  string sha256 = 4;
+  int64 size = 5;
+  int64 uncompressed_size = 6;
+  string format = 7;
+  string executable = 8;
+}
+
+message UpdateReleaseEntry {
+  string version = 1;
+  string commit = 2;
+  string build_version = 3;
+  string channel = 4;
+  string published_at = 5;
+  string changelog = 6;
+  map<string, string> changelogs = 7;
+  bool downloadable = 8;
+  repeated UpdateTarget supported_targets = 9;
+}
+
+message UpdateInfo {
+  string latest_release_build_version = 1;
+  int32 latest_release_index = 2;
+  string latest_nightly_build_version = 3;
+  int32 latest_nightly_index = 4;
+  repeated UpdateReleaseEntry releases = 5;
+}

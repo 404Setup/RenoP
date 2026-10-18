@@ -19,6 +19,7 @@ import (
 	"os"
 	"renop/pkg/hex"
 	"renop/pkg/id"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
+	"renop/internal/database/drivercheck"
 )
 
 func newClickHouseTestDatabase(t *testing.T) *database.DB {
@@ -378,9 +380,21 @@ func TestClickHouseNativeUsernameRename(t *testing.T) {
 
 func TestClickHouseNativeDriverContract(t *testing.T) {
 	db := newClickHouseTestDatabase(t)
-	results, err := database.RunDriverCheck(context.Background(), db)
+	results, err := drivercheck.Run(context.Background(), db)
 	require.NoError(t, err)
-	require.Len(t, results, 19)
+	require.Len(t, results, 27)
+}
+
+func TestClickHouseNativeEscapedLikePatterns(t *testing.T) {
+	db := newClickHouseTestDatabase(t)
+	for _, value := range []string{"literal%_!", `literal\path`, "plain"} {
+		pattern := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(value)
+		var matched bool
+		require.NoError(t, db.QueryRow(`SELECT candidate LIKE ? ESCAPE '!' FROM (SELECT ? AS candidate)`, pattern, value).Scan(&matched))
+		require.True(t, matched, value)
+		require.NoError(t, db.QueryRow(`SELECT candidate LIKE ? ESCAPE '!' FROM (SELECT ? AS candidate)`, pattern, value+"different").Scan(&matched))
+		require.False(t, matched, value)
+	}
 }
 
 func TestClickHouseNativeSchemaCopyMigrationPreservesRows(t *testing.T) {

@@ -1,0 +1,3 @@
+<component name="DependencyValidationManager">
+  <scope name="src" pattern="file[Renop]:assets//*||file[Renop]:cmd//*||file[Renop]:internal//*||file:server.go||file:build.ps1||file[Renop]:scripts//*||file[Renop]:.github//*||file[Renop]:pkg/id/*||file[Renop]:packages/renop-ui//*||file[Renop]:packages/renop-i18n//*||file[Renop]:packages/renop-html//*" />
+</component>

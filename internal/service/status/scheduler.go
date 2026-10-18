@@ -25,8 +25,8 @@ import (
 
 	"renop/internal/configstore"
 	"renop/internal/core"
-	"renop/internal/service/index"
 	"renop/internal/service/updater"
+	"renop/internal/storage/index"
 )
 
 const maxStatusSnapshots = 15
@@ -45,6 +45,7 @@ type CachedMemoryState struct {
 var (
 	CachedMemory atomic.Pointer[CachedMemoryState]
 
+	hardwareOnce        sync.Once
 	cachedLogicalCores  int
 	cachedPhysicalCores int
 	cachedTotalMemory   uint64
@@ -53,30 +54,37 @@ var (
 	cachedFixedSize     uint64
 	fixedSizesOnce      sync.Once
 	cachedStorageSize   uint64
-	storageDirty        atomic.Bool
+	storageClean        atomic.Bool
 	lastDiskUpdate      time.Time
 	lastDiskUpdateMutex sync.Mutex
 	cachedDiskUsed      uint64
 )
 
-func init() {
-	storageDirty.Store(true)
-	index.OnStorageUpdated = MarkStorageUpdated
-	updater.CanAllocateDiskSpace = func(req uint64) bool {
+func initHardwareInfo() {
+	hardwareOnce.Do(func() {
+		cachedLogicalCores = runtime.NumCPU()
+		cachedPhysicalCores = cachedLogicalCores
+		if counts, err := cpu.Counts(false); err == nil {
+			cachedPhysicalCores = counts
+		}
+		if v, err := mem.VirtualMemory(); err == nil {
+			cachedTotalMemory = v.Total
+		}
+	})
+}
+
+// WireHooks connects storage file-index notifications and updater disk-space checks.
+func WireHooks(fileIndex *index.FileIndex) {
+	if fileIndex != nil {
+		fileIndex.SetOnStorageUpdated(MarkStorageUpdated)
+	}
+	updater.SetDiskSpaceChecker(func(req uint64) bool {
 		return CanAllocateDiskSpace(nil, req)
-	}
-	cachedLogicalCores = runtime.NumCPU()
-	cachedPhysicalCores = cachedLogicalCores
-	if counts, err := cpu.Counts(false); err == nil {
-		cachedPhysicalCores = counts
-	}
-	if v, err := mem.VirtualMemory(); err == nil {
-		cachedTotalMemory = v.Total
-	}
+	})
 }
 
 func MarkStorageUpdated() {
-	storageDirty.Store(true)
+	storageClean.Store(false)
 }
 
 // walkStorageBytes is the slow fallback when no file index is available.
@@ -194,7 +202,7 @@ func UpdateDiskStats(state *core.AppState) (renopUsed, diskUsed, diskTotal uint6
 		return
 	}
 
-	if storageDirty.Swap(false) || cachedStorageSize == 0 {
+	if !storageClean.Swap(true) || cachedStorageSize == 0 {
 		if state != nil && state.Inner.FileIndex != nil {
 			cachedStorageSize = state.Inner.FileIndex.TotalFileBytes()
 		} else {
@@ -227,6 +235,7 @@ func UpdateStatusSnapshot(state *core.AppState) {
 	if state == nil || state.Inner == nil {
 		return
 	}
+	initHardwareInfo()
 	usedMemory, vssMemory := processMemoryWithFallback()
 	totalMemory := cachedTotalMemory
 	if totalMemory == 0 {

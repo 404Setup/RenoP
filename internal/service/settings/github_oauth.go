@@ -21,7 +21,11 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 const maxGitHubOAuthSettingsBody = 16 << 10
@@ -127,7 +131,7 @@ func getGitHubOAuthSettings(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusForbidden).SendString("Forbidden")
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(githubOAuthSettings(state.Inner.Config.Load().Server.GitHubOAuth))
+	return protohttp.Write(c, pbconv.FromGitHubOAuthSettings(state.Inner.Config.Load().Server.GitHubOAuth))
 }
 
 func putGitHubOAuthSettings(c fiber.Ctx, state *core.AppState) error {
@@ -137,9 +141,18 @@ func putGitHubOAuthSettings(c fiber.Ctx, state *core.AppState) error {
 	if len(c.Body()) > maxGitHubOAuthSettingsBody {
 		return c.SendStatus(fiber.StatusRequestEntityTooLarge)
 	}
-	var request githubOAuthSettingsRequest
-	if err := c.Bind().Body(&request); err != nil {
+	var req pb.GitHubOAuthSettings
+	if err := protohttp.ReadLimit(c, &req, maxGitHubOAuthSettingsBody); err != nil {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid GitHub OAuth settings")
+	}
+	request := githubOAuthSettingsRequest{
+		RevocationSecret:      req.RevocationSecret,
+		ClientID:              req.ClientId,
+		ClientSecret:          req.ClientSecret,
+		CallbackURL:           req.CallbackUrl,
+		ClearRevocationSecret: req.ClearRevocationSecret,
+		Enabled:               req.Enabled,
+		ClearClientSecret:     req.ClearClientSecret,
 	}
 
 	state.Inner.ConfigWriteLock.Lock()
@@ -166,5 +179,5 @@ func putGitHubOAuthSettings(c fiber.Ctx, state *core.AppState) error {
 		Details: "Updated GitHub OAuth settings", AuthMethod: authMethod, SessionID: sessionID, IP: ip,
 	})
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(githubOAuthSettings(nextGitHub))
+	return protohttp.Write(c, pbconv.FromGitHubOAuthSettings(nextGitHub))
 }

@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestIsArtifactAllowedPrefixBoundary(t *testing.T) {
@@ -526,4 +526,15 @@ func TestMirrorProxySelectorMigration(t *testing.T) {
 
 func contains(value, needle string) bool {
 	return strings.Contains(value, needle)
+}
+
+func TestServerConfigUnixSocket(t *testing.T) {
+	data := []byte(`{"unix_socket": "/run/renop/renop.sock"}`)
+	var cfg ServerConfig
+	if err := json.UnmarshalOf(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.UnixSocket != "/run/renop/renop.sock" {
+		t.Fatalf("expected unix socket to be /run/renop/renop.sock, got %q", cfg.UnixSocket)
+	}
 }

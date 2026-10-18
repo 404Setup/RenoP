@@ -31,10 +31,35 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/emmansun/base64"
-
+	"github.com/MoeForge/moego/base64"
 	"github.com/goccy/go-json"
+
+	"renop/pkg/securenet"
 )
+
+var secureCipherSuites = []uint16{
+	tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305,
+	tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,
+}
+
+func secureTLSConfig() *tls.Config {
+	return &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		CipherSuites:       secureCipherSuites,
+		Renegotiation:      tls.RenegotiateNever,
+		InsecureSkipVerify: false,
+	}
+}
+
+func secureTLSConfigWithServerName(serverName string) *tls.Config {
+	cfg := secureTLSConfig()
+	cfg.ServerName = serverName
+	return cfg
+}
 
 // MaxBodyBytes bounds each rendered message and each provider response body.
 const MaxBodyBytes = 128 << 10
@@ -129,17 +154,34 @@ type Client struct{ HTTP *http.Client }
 // NewClient accepts the application's proxy-configured transport.
 func NewClient(transport http.RoundTripper) *Client {
 	if transport == nil {
-		transport = &http.Transport{Proxy: http.ProxyFromEnvironment, MaxIdleConns: 4, MaxIdleConnsPerHost: 1, MaxConnsPerHost: 1, IdleConnTimeout: time.Minute, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 20 * time.Second, MaxResponseHeaderBytes: 16 << 10, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+		transport = securenet.HardenTransport(&http.Transport{
+			Proxy:                  securenet.WrapProxyFunc(http.ProxyFromEnvironment),
+			DialContext:            securenet.DialContext(10*time.Second, 30*time.Second),
+			MaxIdleConns:           4,
+			MaxIdleConnsPerHost:    1,
+			MaxConnsPerHost:        1,
+			IdleConnTimeout:        time.Minute,
+			TLSHandshakeTimeout:    10 * time.Second,
+			ResponseHeaderTimeout:  20 * time.Second,
+			MaxResponseHeaderBytes: 16 << 10,
+			TLSClientConfig:        secureTLSConfig(),
+		})
+	} else if httpTransport, ok := transport.(*http.Transport); ok {
+		securenet.HardenTransport(httpTransport)
 	}
-	return &Client{HTTP: &http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &Client{
+		HTTP: &http.Client{
+			Transport: transport,
+			Timeout:   30 * time.Second,
+			CheckRedirect: securenet.WrapCheckRedirect(func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			}),
+		},
+	}
 }
 
-// Close releases idle connections when the queue worker exits or proxy settings change.
-func (c *Client) Close() {
-	if c != nil && c.HTTP != nil {
-		c.HTTP.CloseIdleConnections()
-	}
-}
+// Close is retained for compatibility; shared mail clients keep pooled connections alive.
+func (c *Client) Close() {}
 
 func (c *Client) request(ctx context.Context, method, endpoint string, body []byte, headers http.Header) (map[string]any, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
@@ -310,9 +352,9 @@ type explicitPlainSMTPAuth struct{ smtp.Auth }
 
 func (a explicitPlainSMTPAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
 	// Plain authentication is permitted only when the administrator explicitly selects plain SMTP.
-	copy := *server
-	copy.TLS = true
-	return a.Auth.Start(&copy)
+	info := *server
+	info.TLS = true
+	return a.Auth.Start(&info)
 }
 
 func (a *loginSMTPAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
@@ -335,14 +377,15 @@ func (a *loginSMTPAuth) Next(_ []byte, more bool) ([]byte, error) {
 	return nil, errors.New("unexpected SMTP authentication challenge")
 }
 
+var smtpDialContext = securenet.DialContext(10*time.Second, 30*time.Second)
+
 func (c *Client) sendSMTP(ctx context.Context, a Account, m Message) (Result, error) {
 	body, err := m.MIME(a)
 	if err != nil {
 		return Result{}, &SendError{Code: "mail_message_invalid", NotCharged: true}
 	}
-	dialer := net.Dialer{Timeout: 10 * time.Second}
 	address := net.JoinHostPort(a.SMTPHost, strconv.Itoa(a.SMTPPort))
-	conn, err := dialer.DialContext(ctx, "tcp", address)
+	conn, err := smtpDialContext(ctx, "tcp", address)
 	if err != nil {
 		return Result{}, &SendError{Code: "mail_connection_failed", NotCharged: true}
 	}
@@ -357,7 +400,7 @@ func (c *Client) sendSMTP(ctx context.Context, a Account, m Message) (Result, er
 	rawConn := conn
 	stop := context.AfterFunc(ctx, func() { _ = rawConn.Close() })
 	defer stop()
-	tlsConfig := &tls.Config{ServerName: a.SMTPHost, MinVersion: tls.VersionTLS12}
+	tlsConfig := secureTLSConfigWithServerName(a.SMTPHost)
 	if transport, ok := c.HTTP.Transport.(*http.Transport); ok && transport.TLSClientConfig != nil {
 		tlsConfig.RootCAs = transport.TLSClientConfig.RootCAs
 	}

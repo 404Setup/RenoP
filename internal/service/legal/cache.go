@@ -12,6 +12,7 @@ package legal
 
 import (
 	"crypto/sha256"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,9 +21,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"renop/internal/config"
-	"renop/internal/utils/protohttp"
+	"renop/internal/httpx/protohttp"
 	"renop/pkg/hex"
-	"renop/pkg/pb"
+	"renop/pkg/locale"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 type legalDocument struct{ content, etag string }
@@ -31,6 +34,7 @@ type legalSnapshot struct {
 	config       *config.Config
 	documents    map[string]legalDocument
 	translations map[string]map[string]legalDocument
+	languageKeys []string
 	metadata     []byte
 	etag         string
 }
@@ -85,6 +89,10 @@ func (cache *legalCache) load(cfg *config.Config) (*legalSnapshot, error) {
 			value.translations[lowerLang] = trDocs
 		}
 	}
+	for language := range value.translations {
+		value.languageKeys = append(value.languageKeys, language)
+	}
+	sort.Strings(value.languageKeys)
 	contentRevision := contentETag(value.documents["privacy-policy"].etag + value.documents["terms-of-service"].etag + value.documents["legal-notice"].etag)
 	var err error
 	value.metadata, err = proto.Marshal(&pb.LegalMetadata{Revision: cfg.Legal.Revision(), CookieBanner: cfg.Legal.CookieBanner, ContentRevision: contentRevision})
@@ -149,10 +157,16 @@ func (value *legalSnapshot) serveDocument(c fiber.Ctx, name string) error {
 				document = doc
 			}
 		} else {
+			canonical := locale.Match(reqLang)
 			primary, _, _ := strings.Cut(reqLang, "-")
-			for k, trDocs := range value.translations {
-				kPrimary, _, _ := strings.Cut(k, "-")
-				if kPrimary == primary {
+			candidates := value.languageKeys
+			if canonical != "" {
+				candidates = append([]string{strings.ToLower(canonical)}, candidates...)
+			}
+			for _, candidate := range candidates {
+				trDocs := value.translations[candidate]
+				candidatePrimary, _, _ := strings.Cut(candidate, "-")
+				if canonical != "" && locale.Match(candidate) == canonical || canonical == "" && candidatePrimary == primary {
 					if doc, hasDoc := trDocs[name]; hasDoc && doc.content != "" {
 						document = doc
 						break

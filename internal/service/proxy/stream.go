@@ -19,11 +19,12 @@ import (
 	"sync"
 	"time"
 
-	"renop/internal/artifactstore"
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/storage/artifactstore"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
 	"renop/pkg/id"
+	"renop/pkg/sysmem"
 )
 
 var errInsufficientProxyDiskSpace = errors.New("insufficient disk space for proxy cache")
@@ -141,7 +142,7 @@ func (p *proxyStreamReader) Close() error {
 				p.inFlightMgr.UnlockPath(p.pathStr, p.dl, success)
 			}
 			p.releasePermit()
-			utils.ScheduleNetworkWorkingSetTrim()
+			sysmem.ScheduleNetworkWorkingSetTrim()
 			if p.cancel != nil {
 				p.cancel()
 			}

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -170,4 +171,108 @@ func TestDiagnoseOutboundHTTPSMemory(t *testing.T) {
 		after.HeapAlloc, after.Sys, after.HeapSys, after.StackSys, after.MCacheSys, after.MSpanSys, after.OtherSys)
 	t.Logf("Delta:  HeapAlloc=%d Sys=%d",
 		int64(after.HeapAlloc)-int64(before.HeapAlloc), int64(after.Sys)-int64(before.Sys))
+}
+
+func TestAntiMITMSecureTLSConfig(t *testing.T) {
+	cfg := SecureTLSConfig()
+	if cfg.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("expected MinVersion TLS 1.2, got: %x", cfg.MinVersion)
+	}
+	if cfg.Renegotiation != tls.RenegotiateNever {
+		t.Fatalf("expected RenegotiateNever, got: %v", cfg.Renegotiation)
+	}
+	if cfg.InsecureSkipVerify {
+		t.Fatal("InsecureSkipVerify must be false for Anti-MITM protection")
+	}
+	if len(cfg.CipherSuites) == 0 {
+		t.Fatal("CipherSuites must not be empty")
+	}
+	for _, cs := range cfg.CipherSuites {
+		// Verify every cipher suite is in SecureCipherSuites
+		found := slices.Contains(SecureCipherSuites, cs)
+		if !found {
+			t.Fatalf("insecure cipher suite detected: %x", cs)
+		}
+	}
+}
+
+func TestAntiMITMCheckRedirectPreventsDowngrade(t *testing.T) {
+	prev, _ := http.NewRequest(http.MethodGet, "https://secure.example.com/api/data", nil)
+	next, _ := http.NewRequest(http.MethodGet, "http://secure.example.com/api/data", nil)
+
+	err := AntiMITMCheckRedirect(next, []*http.Request{prev})
+	if err == nil {
+		t.Fatal("AntiMITMCheckRedirect should reject HTTPS to HTTP downgrade")
+	}
+}
+
+func TestAntiMITMCheckRedirectStripsCrossOriginCredentials(t *testing.T) {
+	prev, _ := http.NewRequest(http.MethodGet, "https://secure.example.com/api/data", nil)
+	prev.Header.Set("Authorization", "Bearer sensitive-token")
+	prev.Header.Set("Cookie", "session=secret")
+	prev.Header.Set("Proxy-Authorization", "Basic user:pass")
+	prev.Header.Set("X-Renop-Internal", "internal-val")
+
+	next, _ := http.NewRequest(http.MethodGet, "https://cdn.example.org/asset", nil)
+	next.Header = prev.Header.Clone()
+
+	err := AntiMITMCheckRedirect(next, []*http.Request{prev})
+	if err != nil {
+		t.Fatalf("AntiMITMCheckRedirect failed: %v", err)
+	}
+	if next.Header.Get("Authorization") != "" {
+		t.Fatal("Authorization header must be stripped on cross-origin redirect")
+	}
+	if next.Header.Get("Cookie") != "" {
+		t.Fatal("Cookie header must be stripped on cross-origin redirect")
+	}
+	if next.Header.Get("Proxy-Authorization") != "" {
+		t.Fatal("Proxy-Authorization header must be stripped on cross-origin redirect")
+	}
+	if next.Header.Get("X-Renop-Internal") != "" {
+		t.Fatal("X-Renop-* header must be stripped on cross-origin redirect")
+	}
+}
+
+func TestAntiMITMCheckRedirectAllowsSameOrigin(t *testing.T) {
+	prev, _ := http.NewRequest(http.MethodGet, "https://secure.example.com:443/v1/auth", nil)
+	prev.Header.Set("Authorization", "Bearer valid-token")
+
+	next, _ := http.NewRequest(http.MethodGet, "https://secure.example.com/v2/auth", nil)
+	next.Header = prev.Header.Clone()
+
+	err := AntiMITMCheckRedirect(next, []*http.Request{prev})
+	if err != nil {
+		t.Fatalf("same-origin redirect should be permitted: %v", err)
+	}
+	if next.Header.Get("Authorization") != "Bearer valid-token" {
+		t.Fatal("Authorization header should be preserved on same-origin redirect")
+	}
+}
+
+func TestAntiMITMCheckRedirectBoundsHops(t *testing.T) {
+	prev, _ := http.NewRequest(http.MethodGet, "https://secure.example.com/1", nil)
+	via := make([]*http.Request, 10)
+	for i := range via {
+		via[i] = prev
+	}
+	next, _ := http.NewRequest(http.MethodGet, "https://secure.example.com/11", nil)
+	err := AntiMITMCheckRedirect(next, via)
+	if err == nil {
+		t.Fatal("AntiMITMCheckRedirect should stop after 10 redirects")
+	}
+}
+
+func TestOutboundClientIsCachedAndEnforcesHSTSRedirect(t *testing.T) {
+	c1 := OutboundClient(7 * time.Second)
+	c2 := OutboundClient(7 * time.Second)
+	if c1 != c2 {
+		t.Fatal("OutboundClient should return cached *http.Client for identical timeout")
+	}
+
+	prev, _ := http.NewRequest(http.MethodGet, "http://example.com/start", nil)
+	next, _ := http.NewRequest(http.MethodGet, "http://github.com/404Setup/renop", nil)
+	if err := AntiMITMCheckRedirect(next, []*http.Request{prev}); err == nil {
+		t.Fatal("AntiMITMCheckRedirect should reject redirect to plaintext HSTS host")
+	}
 }

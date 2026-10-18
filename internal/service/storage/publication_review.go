@@ -23,8 +23,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
 )
 
@@ -37,8 +36,8 @@ type mavenPublicationPreparation struct {
 
 func prepareMavenPublication(state *core.AppState, repo *config.Repository, localFilePath string) (mavenPublicationPreparation, error) {
 	var preparation mavenPublicationPreparation
-	if state == nil || state.Inner == nil || repo == nil ||
-		repo.NormalizedFormat() != config.RepositoryFormatMaven || MavenPublicationReviewCandidate == nil {
+	proto, ok := LookupProtocolByRepo(repo)
+	if state == nil || state.Inner == nil || repo == nil || !ok || proto.IsPublicationReviewFile == nil {
 		return preparation, nil
 	}
 	cfg := state.Inner.Config.Load()
@@ -51,7 +50,7 @@ func prepareMavenPublication(state *core.AppState, repo *config.Repository, loca
 		return preparation, core.ErrReviewInvalidRequest
 	}
 	preparation.relative = filepath.ToSlash(relative)
-	preparation.candidate = MavenPublicationReviewCandidate(preparation.relative)
+	preparation.candidate = proto.IsPublicationReviewFile(preparation.relative)
 	preparation.strict = repo.PublicationReviewPolicy() != config.PublicationReviewOff
 	if preparation.candidate && preparation.strict {
 		if state.Inner.FileIndex == nil {
@@ -76,11 +75,12 @@ func abortMavenPublication(state *core.AppState, localFilePath string, preparati
 func finishMavenPublication(state *core.AppState, repo *config.Repository, upload *PreparedUpload,
 	preparation mavenPublicationPreparation,
 ) (*core.PublicationReviewResult, error) {
-	if !preparation.candidate || MavenPublicationProcessor == nil {
+	proto, ok := LookupProtocolByRepo(repo)
+	if !preparation.candidate || !ok || proto.ProcessPublicationReview == nil {
 		abortMavenPublication(state, upload.LocalFilePath, preparation)
 		return &core.PublicationReviewResult{}, nil
 	}
-	result, err := MavenPublicationProcessor(state, repo, upload.Username, []*core.ReviewFile{{
+	result, err := proto.ProcessPublicationReview(state, repo, upload.Username, []*core.ReviewFile{{
 		Path: preparation.relative, Size: upload.FileSize, AddedAt: time.Now().UnixMilli(),
 	}})
 	if err != nil {
@@ -268,18 +268,11 @@ func ServePublicationReviewFile(c fiber.Ctx, state *core.AppState, file *core.Re
 		return err
 	}
 	cfg := state.Inner.Config.Load()
-	if repo := cfg.Maven.Repositories[file.Repository]; repo != nil && repo.NormalizedFormat() == config.RepositoryFormatMaven {
-		release := repositorygate.AcquireMutation(file.Repository)
-		defer release()
-		if state.GetDB() == nil {
-			return core.ErrDatabaseUnavailable
-		}
-		locks, err := state.GetDB().GetMavenPathLocks(file.Repository, file.Path, false)
-		if err != nil {
-			return err
-		}
-		if core.ReadLocked(locks) {
-			return core.ErrReviewFileNotFound
+	if repo := cfg.Maven.Repositories[file.Repository]; repo != nil {
+		if proto, ok := LookupProtocolByRepo(repo); ok && proto.CheckReviewFileLock != nil {
+			if err := proto.CheckReviewFileLock(state, repo, file); err != nil {
+				return err
+			}
 		}
 	}
 	name := strings.ReplaceAll(file.Name, `"`, "")

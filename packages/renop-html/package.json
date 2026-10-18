@@ -1,0 +1,30 @@
+{
+  "name": "renop-html",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MPL-2.0",
+  "packageManager": "pnpm@12.18.0",
+  "description": "RenoP frontend sources and Rolldown bundle config",
+  "scripts": {
+    "proto": "node ./build.mjs --proto-only",
+    "check:i18n": "node ./build.mjs --i18n-only",
+    "build": "node ./build.mjs",
+    "build:bundle": "node ./build.mjs",
+    "test": "node --test ./test/*.test.mjs"
+  },
+  "devDependencies": {
+    "lightningcss": "^1.33.0",
+    "protobufjs-cli": "^2.7.1",
+    "rolldown": "^1.2.16"
+  },
+  "dependencies": {
+    "@renop/proto": "workspace:*",
+    "@renop/ui": "workspace:*",
+    "fflate": "^0.8.3",
+    "marked": "^18.1.3",
+    "protobufjs": "^8.8.1",
+    "renop-i18n": "workspace:*",
+    "renop-ts-sdk": "workspace:*"
+  }
+}

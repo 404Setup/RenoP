@@ -17,10 +17,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	"renop/internal/config"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func TestMigrationPersistsPrivateSettingsAndNeverReimports(t *testing.T) {

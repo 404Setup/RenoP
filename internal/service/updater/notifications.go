@@ -20,7 +20,7 @@ import (
 
 	"renop/internal/core"
 	"renop/internal/service/message"
-	"renop/internal/version"
+	"renop/pkg/version"
 )
 
 const (

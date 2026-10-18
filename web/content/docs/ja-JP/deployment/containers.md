@@ -87,7 +87,7 @@ spec:
 
 ## ローカルビルド
 
-リポジトリ指定の Go、Node.js 24、pnpm、protoc を使用します。共有ソースを一度準備し、各アーキテクチャをコンパイルします。Dockerfile
+リポジトリ指定の Go、Node.js 26 以降、指定バージョンの pnpm、protoc を使用します。共有ソースを一度準備し、各アーキテクチャをコンパイルします。Dockerfile
 は `container-bin/<arch>/renop` を利用し、別の実行ファイルをダウンロードしたり異なる Go ツールチェーンで再ビルドしたりしません。
 
 ```powershell

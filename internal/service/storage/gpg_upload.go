@@ -27,7 +27,8 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/service/gpg"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/artifactpolicy"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
 )
 
@@ -475,10 +476,22 @@ func processUploadedFileWithReviewLocked(ctx context.Context, state *core.AppSta
 	if state == nil || state.Inner == nil || repo == nil || upload == nil {
 		return GPGUploadResult{}, errors.New("invalid prepared upload")
 	}
-	if repo.Engine().ManagedNative {
-		return processNativePublication(ctx, state, repo, upload)
+	proto, hasProto := LookupProtocolByRepo(repo)
+	if hasProto && proto.ProcessUpload != nil {
+		return proto.ProcessUpload(ctx, state, repo, upload)
 	}
-	if upload != nil && repo.NormalizedFormat() == config.RepositoryFormatMaven && MavenMutationGuard != nil {
+	currentRepo, err := currentUploadRepository(state, repo)
+	if err != nil {
+		return GPGUploadResult{}, err
+	}
+	repo = currentRepo
+	proto, _ = LookupProtocolByRepo(repo)
+	if proto.ValidateUploadFile != nil {
+		if err := proto.ValidateUploadFile(upload.LocalFilePath, upload.TempPath); err != nil {
+			return GPGUploadResult{}, err
+		}
+	}
+	if upload != nil && proto.MutationGuard != nil {
 		cfg := state.Inner.Config.Load()
 		if cfg == nil {
 			return GPGUploadResult{}, core.ErrDatabaseUnavailable
@@ -487,7 +500,7 @@ func processUploadedFileWithReviewLocked(ctx context.Context, state *core.AppSta
 		if err != nil {
 			return GPGUploadResult{}, err
 		}
-		if err := MavenMutationGuard(state, repo, filepath.ToSlash(relative)); err != nil {
+		if err := proto.MutationGuard(state, repo, filepath.ToSlash(relative)); err != nil {
 			return GPGUploadResult{}, err
 		}
 	}
@@ -525,6 +538,21 @@ func processUploadedFileWithReviewLocked(ctx context.Context, state *core.AppSta
 	return result, nil
 }
 
+func currentUploadRepository(state *core.AppState, repo *config.Repository) (*config.Repository, error) {
+	cfg := state.Inner.Config.Load()
+	if cfg == nil {
+		return nil, ErrGPGRepositoryMissing
+	}
+	currentRepo := cfg.Maven.Repositories[repo.Name]
+	if currentRepo == nil {
+		return nil, ErrGPGRepositoryMissing
+	}
+	if currentRepo.NormalizedFormat() != repo.NormalizedFormat() {
+		return nil, ErrRepositoryFormatChanged
+	}
+	return currentRepo, nil
+}
+
 func processUploadedFileLocked(ctx context.Context, state *core.AppState, repo *config.Repository, upload *PreparedUpload) (GPGUploadResult, error) {
 	if state == nil || state.Inner == nil || repo == nil || upload == nil || upload.TempPath == "" {
 		return GPGUploadResult{}, errors.New("invalid prepared upload")
@@ -532,16 +560,9 @@ func processUploadedFileLocked(ctx context.Context, state *core.AppState, repo *
 	if err := ctx.Err(); err != nil {
 		return GPGUploadResult{}, err
 	}
-	cfg := state.Inner.Config.Load()
-	if cfg == nil {
-		return GPGUploadResult{}, ErrGPGRepositoryMissing
-	}
-	currentRepo := cfg.Maven.Repositories[repo.Name]
-	if currentRepo == nil {
-		return GPGUploadResult{}, ErrGPGRepositoryMissing
-	}
-	if currentRepo.NormalizedFormat() != repo.NormalizedFormat() {
-		return GPGUploadResult{}, ErrRepositoryFormatChanged
+	currentRepo, err := currentUploadRepository(state, repo)
+	if err != nil {
+		return GPGUploadResult{}, err
 	}
 	repo = currentRepo
 	if repo.Engine().NativeFileLayout {
@@ -566,7 +587,7 @@ func processUploadedFileLocked(ctx context.Context, state *core.AppState, repo *
 	if err != nil {
 		return GPGUploadResult{}, err
 	}
-	cfg = state.Inner.Config.Load()
+	cfg := state.Inner.Config.Load()
 	currentRepo, exists := cfg.Maven.Repositories[repository]
 	if !exists || currentRepo == nil {
 		return GPGUploadResult{}, ErrGPGRepositoryMissing
@@ -630,6 +651,8 @@ func processUploadedFileLocked(ctx context.Context, state *core.AppState, repo *
 
 func GPGUploadErrorResponse(err error) (int, string) {
 	switch {
+	case errors.Is(err, artifactpolicy.ErrDisallowed):
+		return http.StatusBadRequest, artifactpolicy.ErrDisallowed.Error()
 	case errors.Is(err, ErrNativePackageInvalid):
 		return http.StatusBadRequest, ErrNativePackageInvalid.Error()
 	case errors.Is(err, core.ErrRepositoryCapacity):

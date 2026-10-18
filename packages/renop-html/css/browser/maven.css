@@ -1,0 +1,301 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+/* Maven protocol specific styles (shell, hero, catalog, versions, commands, team unified in protocol.css) */
+
+.maven-verification-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    padding: 0.85rem 1.1rem;
+    border-radius: 0.65rem;
+    background: color-mix(in srgb, var(--text-color) 3%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+    margin-bottom: 1rem;
+}
+
+.maven-verification-panel > p {
+    margin: 0;
+    font-size: 0.84rem;
+    color: color-mix(in srgb, var(--text-color) 80%, transparent);
+}
+
+.maven-verification-target,
+.maven-verification-code {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.45rem;
+    background: color-mix(in srgb, var(--text-color) 4%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+    font-size: 0.82rem;
+}
+
+.maven-verification-target code,
+.maven-verification-code code {
+    font-family: var(--font-mono, monospace);
+    font-size: 0.8rem;
+    color: var(--text-color);
+    word-break: break-all;
+}
+
+.maven-dependency-list,
+.maven-version-file-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.maven-dependency-row,
+.maven-version-file-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.55rem 0.75rem;
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--text-color) 2.5%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+}
+
+.maven-dependency-coordinate,
+.maven-version-file-name {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-family: var(--font-mono, monospace);
+    font-size: 0.82rem;
+    color: var(--text-color);
+    font-weight: 600;
+}
+
+.maven-dependency-meta,
+.maven-version-file-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    font-size: 0.76rem;
+    color: color-mix(in srgb, var(--text-color) 65%, transparent);
+}
+
+.maven-dependency-badge,
+.maven-file-classifier {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.12rem 0.4rem;
+    border-radius: 0.35rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    background: color-mix(in srgb, var(--text-color) 6%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+    color: var(--text-color);
+}
+
+.maven-dependency-badge.is-optional {
+    color: #0284c7;
+    background: color-mix(in srgb, #0284c7 10%, transparent);
+    border-color: color-mix(in srgb, #0284c7 25%, transparent);
+}
+
+html.dark .maven-dependency-badge.is-optional {
+    color: #38bdf8;
+}
+
+.maven-version-files {
+    margin-top: 0.5rem;
+    padding: 0.4rem 0.65rem;
+    border-radius: 0.45rem;
+    background: color-mix(in srgb, var(--text-color) 2%, transparent);
+    border: 1px dashed color-mix(in srgb, var(--border-color) 65%, transparent);
+}
+
+.maven-version-files > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--link-hover-color);
+    cursor: pointer;
+    user-select: none;
+}
+
+.maven-version-files > summary:hover {
+    text-decoration: underline;
+}
+
+.maven-version-files-body {
+    margin-top: 0.55rem;
+}
+
+.maven-domain-center-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.85rem;
+}
+
+.maven-domain-center-toolbar h3 {
+    margin: 0 0 0.2rem 0;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--text-color);
+}
+
+.maven-domain-center-toolbar p {
+    margin: 0;
+    font-size: 0.82rem;
+    color: color-mix(in srgb, var(--text-color) 65%, transparent);
+}
+
+.maven-domain-filter-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 1rem;
+}
+
+.maven-domain-filter-label {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: color-mix(in srgb, var(--text-color) 60%, transparent);
+    margin-right: 0.2rem;
+}
+
+.maven-domain-filter {
+    padding: 0.22rem 0.55rem;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+    background: transparent;
+    color: color-mix(in srgb, var(--text-color) 70%, transparent);
+    font-size: 0.74rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.maven-domain-filter:hover {
+    border-color: var(--link-hover-color);
+    color: var(--text-color);
+}
+
+.maven-domain-filter.is-active {
+    background: color-mix(in srgb, var(--link-hover-color) 12%, transparent);
+    border-color: var(--link-hover-color);
+    color: var(--link-hover-color);
+    font-weight: 600;
+}
+
+.maven-dialog-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.5rem 0;
+}
+
+.maven-dialog-form textarea {
+    width: 100%;
+    padding: 0.75rem 0.85rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--border-color);
+    background: var(--input-bg, var(--card-bg));
+    color: var(--text-color);
+    font-size: 0.85rem;
+    box-sizing: border-box;
+    resize: vertical;
+}
+
+.maven-dialog-form textarea:focus {
+    outline: none;
+    border-color: var(--link-hover-color);
+}
+
+.maven-domain-results {
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+}
+
+.maven-domain-results > * {
+    transition: opacity 0.16s ease;
+}
+
+.maven-domain-results.is-entering > * {
+    animation: protocolFadeIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.maven-domain-results.is-updating > * {
+    opacity: 0.72;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .maven-domain-results.is-entering > * {
+        animation: none;
+    }
+}
+
+.maven-team-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.maven-team-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid var(--border-color);
+    border-radius: 0.55rem;
+    background: var(--card-bg);
+}
+
+.maven-team-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.maven-level-select {
+    min-width: 130px;
+}
+
+.maven-invite-form {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin-top: 1rem;
+    padding: 0.85rem;
+    border: 1px dashed var(--border-color);
+    border-radius: 0.55rem;
+}
+
+.maven-invite-form input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.45rem 0.65rem;
+    border: 1px solid var(--border-color);
+    border-radius: 0.45rem;
+    background: var(--input-bg, var(--card-bg));
+    color: var(--text-color);
+    font: inherit;
+    font-size: 0.82rem;
+}
+
+.maven-import-code {
+    background: var(--snippet-bg, #0b1120);
+}

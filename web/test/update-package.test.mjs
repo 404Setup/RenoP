@@ -1,11 +1,11 @@
 /*
- * Copyright (c) 2026 404Setup. All rights reserved.
+ * Copyright (C) 2026  404Setup.
  *
- * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
  *
- * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
  *
- * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ * You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
 import test from 'node:test';
@@ -20,10 +20,10 @@ import {fileURLToPath} from 'node:url';
 import {brotliCompressSync} from 'node:zlib';
 import {spawn, spawnSync} from 'node:child_process';
 import {unzipSync} from 'fflate';
-import {FileDetails} from '../../internal/service/frontend/renop-html/js/proto/index.js';
+import {FileDetails, UpdateInfo} from '@renop/proto';
 
-import {chooseUpdateDownloadWorkers, isBrotliUpdateTarget, legacyZipFilename,} from '../js/lib/update-package.js';
-import {brotliExecutableToZip} from '../js/lib/brotli-zip.js';
+import {chooseUpdateDownloadWorkers, isBrotliUpdateTarget, legacyZipFilename,} from '../js/lib/update-package.ts';
+import {brotliExecutableToZip} from '../js/lib/brotli-zip.ts';
 
 test('Brotli update targets are recognized from metadata or extension', () => {
     assert.equal(isBrotliUpdateTarget({file: 'renop-linux-amd64.br'}), true);
@@ -55,34 +55,35 @@ test('pure JS Brotli conversion produces a standard executable ZIP', () => {
 
 test('release tooling decouples bounded compilation from raw Brotli packaging', () => {
     const repositoryRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-    const build = readFileSync(resolve(repositoryRoot, 'build.ps1'), 'utf8');
+    const build = readFileSync(resolve(repositoryRoot, 'pkg/automation/builder/builder.go'), 'utf8');
     const targetWorker = readFileSync(resolve(repositoryRoot, 'scripts/build-target.ps1'), 'utf8');
     const compressionWorker = readFileSync(resolve(repositoryRoot, 'scripts/compress-target.ps1'), 'utf8');
-    const publish = readFileSync(resolve(repositoryRoot, '.github/scripts/publish-update.ps1'), 'utf8');
+    const actionsWorker = readFileSync(resolve(repositoryRoot, 'cmd/renop-actions/build_workers.go'), 'utf8');
+    const publishLauncher = readFileSync(resolve(repositoryRoot, '.github/scripts/publish-update.ps1'), 'utf8');
+    const publish = readFileSync(resolve(repositoryRoot, 'pkg/automation/releasepublish/publish.go'), 'utf8');
     const workflow = readFileSync(resolve(repositoryRoot, '.github/workflows/build.yml'), 'utf8');
-    assert.match(build, /go install \.\/cmd\/renop-brotli/);
-    assert.match(build, /Join-Path \$dist "\$name\.br"/);
-    assert.match(build, /\[ValidateRange\(1, 4\)\]/);
-    assert.match(build, /\[ValidateRange\(1, 8\)\]/);
-    assert.match(build, /\$activeCompileWorkers\.Count -lt \$BuildConcurrency/);
-    assert.match(build, /\$activeCompressionWorkers\.Count -lt \$CompressionConcurrency/);
-    assert.match(build, /Start-TargetWorker -Job \$job -WorkerScript \$workerScript -Phase compile/);
-    assert.match(build, /Start-TargetWorker -Job \$job -WorkerScript \$compressionWorkerScript -Phase compress/);
-    assert.match(targetWorker, /& go build/);
+    assert.match(build, /compileSem := make\(chan struct\{\}, opts\.BuildConcurrency\)/);
+    assert.match(build, /compressSem := make\(chan struct\{\}, opts\.CompressionConcurrency\)/);
+    assert.match(build, /compressBrotliFile\(j\.BinaryPath, j\.ArchivePath, 11\)/);
+    assert.match(targetWorker, /go run \.\/cmd\/renop-actions -step build-target -spec-path \$spec/);
     assert.doesNotMatch(targetWorker, /brotli|quality 11/i);
-    assert.match(compressionWorker, /& \$brotliTool/);
-    assert.match(compressionWorker, /-quality 11/);
-    assert.match(build, /version\.PreviousCommit=\$previousCommitFull/);
+    assert.match(compressionWorker, /go run \.\/cmd\/renop-actions -step compress-target -spec-path \$spec/);
+    assert.match(actionsWorker, /exec\.Command\("go", "build", "-ldflags", spec\.Ldflags, "-o", spec\.BinaryPath, "\."\)/);
+    assert.match(actionsWorker, /compressExecutableBrotliWithHash\(spec\.BinaryPath, spec\.ArchivePath, 11\)/);
+    assert.match(actionsWorker, /io\.MultiWriter\(temporary, hasher\)/);
+    assert.match(build, /version\.PreviousCommit=/);
     assert.doesNotMatch(build, /Compress-Archive/);
-    assert.match(publish, /-Filter '\*\.br'/);
+    assert.match(publishLauncher, /-step', 'publish-update'/);
+    assert.match(publish, /strings\.HasSuffix\(entry\.Name\(\), "\.br"\)/);
     assert.match(publish, /application\/x-brotli/);
     assert.match(publish, /previous_commit/);
     assert.match(workflow, /dist\/\*\.br/);
-    assert.match(workflow, /^\s+THIRD_PARTY_NOTICES\.md$/m);
-    assert.doesNotMatch(publish, /README\.md|THIRD_PARTY_NOTICES\.md|LICENSE/);
+    assert.match(workflow, /^\s+license\.zip$/m);
+    assert.doesNotMatch(publishLauncher, /README\.md|THIRD_PARTY_NOTICES\.md|LICENSE/);
+    assert.doesNotMatch(publish.slice(publish.indexOf("package releasepublish")), /README\.md|THIRD_PARTY_NOTICES\.md|LICENSE/);
     assert.match(workflow, /previous_commit/);
-    assert.match(publish, /\$nightlyPackageRetention = 1/);
-    assert.match(publish, /Get-NightlyReleases -CurrentRelease \$currentRelease -ExistingReleases/);
+    assert.match(publish, /const nightlyPackageRetention = 1/);
+    assert.match(publish, /GetNightlyReleases\("", currentRelease, existingReleases\)/);
 });
 
 test('Actions matrices compile every target before packaging and assemble only a complete verified payload', () => {
@@ -90,15 +91,15 @@ test('Actions matrices compile every target before packaging and assemble only a
     const workflow = readFileSync(resolve(repositoryRoot, '.github/workflows/build.yml'), 'utf8');
     const compile = workflow.slice(workflow.indexOf('  build:'), workflow.indexOf('  package:'));
     const packaging = workflow.slice(workflow.indexOf('  package:'), workflow.indexOf('  assemble:'));
-    assert.match(compile, /needs: \[metadata, prepare\]/);
-    assert.match(packaging, /needs: \[metadata, build\]/);
+    assert.match(compile, /needs: \[\s*metadata,\s*prepare\s*\]/);
+    assert.match(packaging, /needs: \[\s*metadata,\s*build\s*\]/);
     for (const job of [compile, packaging]) {
         assert.match(job, /fail-fast: false/);
         assert.match(job, /include: \$\{\{ fromJSON\(needs.metadata.outputs.targets\) \}\}/);
         assert.doesNotMatch(job, /max-parallel:|continue-on-error:/);
     }
     assert.match(compile, /-Target \$env:BUILD_TARGET -SkipPreparation -nb/);
-    assert.match(workflow, /needs: \[metadata, assemble\]/);
+    assert.match(workflow, /needs: \[\s*metadata,\s*assemble\s*\]/);
     assert.doesNotMatch(workflow, /pattern: ['"]\*['"]/);
     const directory = mkdtempSync(resolve(tmpdir(), 'renop-matrix-test-'));
     try {
@@ -107,7 +108,7 @@ test('Actions matrices compile every target before packaging and assemble only a
             {cwd: repositoryRoot, encoding: 'utf8'});
         assert.equal(matrix.status, 0, matrix.stderr);
         const targets = JSON.parse(matrix.stdout);
-        assert.equal(targets.length, 31);
+        assert.equal(targets.length, 29);
         assert.equal(new Set(targets.map(t => t.GOOS + '/' + t.GOARCH)).size, targets.length);
         const packages = resolve(directory, 'packages');
         mkdirSync(packages);
@@ -152,7 +153,7 @@ test('Actions matrices compile every target before packaging and assemble only a
         rmSync(resolve(packages, `${target.GOOS}-${target.GOARCH}.json`));
         const missing = run('missing');
         assert.notEqual(missing.status, 0);
-        assert.match(missing.stderr, /Expected exactly 31/);
+        assert.match(missing.stderr, /Expected exactly 29/);
     } finally {
         assert.equal(dirname(directory), resolve(tmpdir()));
         assert.match(directory.split(/[\\/]/).at(-1), /^renop-matrix-test-/);
@@ -173,8 +174,10 @@ test('publishing cleans actual SHA directories, recovers orphans, and verifies d
         return result.stdout.trim();
     };
     const server = createServer(async (request, response) => {
-        let body = '';
-        for await (const chunk of request) body += chunk;
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const bodyBuffer = Buffer.concat(chunks);
+        const body = bodyBuffer.toString('utf8');
         requests.push([request.method, request.url]);
         if (request.method === 'GET' && request.url.startsWith('/api/repositories/details/')) {
             if (mode === 'inventory-failure') {
@@ -195,7 +198,11 @@ test('publishing cleans actual SHA directories, recovers orphans, and verifies d
                 ]
             }));
         } else if (request.method === 'PUT') {
-            if (request.url.endsWith('/info.json')) published = JSON.parse(body);
+            if (request.url.endsWith('/info.pb')) {
+                published = UpdateInfo.toObject(UpdateInfo.decode(bodyBuffer), {defaults: true});
+            } else if (request.url.endsWith('/info.json')) {
+                published = JSON.parse(body);
+            }
             response.writeHead(mode === 'upload-failure' ? 500 : 201).end();
         } else {
             assert.equal(request.method, 'DELETE');
@@ -214,7 +221,7 @@ test('publishing cleans actual SHA directories, recovers orphans, and verifies d
         git('config', 'core.abbrev', '7');
         for (let i = 0; i < 8; i++) {
             git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
-                'commit', '--quiet', '--allow-empty', '-m', `fix: published ${i}`);
+                'commit', '--quiet', '--allow-empty', '-m', `run: create nightly - fix: published ${i}`);
             commits.push(git('rev-parse', 'HEAD'));
         }
         mkdirSync(resolve(directory, 'dist'));
@@ -223,7 +230,7 @@ test('publishing cleans actual SHA directories, recovers orphans, and verifies d
         const run = () => new Promise((resolve, reject) => {
             const child = spawn('pwsh', ['-NoProfile', '-File', `${repositoryRoot}/.github/scripts/publish-update.ps1`,
                     '-Channel', 'nightly', '-IndexTool', indexTool, '-DistDir', `${directory}/dist`, '-Version', commits.at(-1).slice(0, 7),
-                    '-Commit', commits.at(-1), '-Changelog', 'fixture', '-BaseUrl', `http://127.0.0.1:${server.address().port}`],
+                    '-Commit', commits.at(-1), '-Changelog', 'fixture', '-BaseUrl', `http://127.0.0.1:${server.address().port}`, '-Force'],
                 {
                     cwd: directory,
                     env: loopbackTestEnvironment({
@@ -246,11 +253,13 @@ test('publishing cleans actual SHA directories, recovers orphans, and verifies d
         directories = commits.map(commit => commit.slice(0, 8)).concat('deadbeef');
         const success = await run();
         assert.equal(success.code, 0, success.output);
+        assert.ok(requests.some(([method, path]) => method === 'PUT' && path.endsWith('.br')));
+        assert.ok(!requests.some(([method, path]) => method === 'PUT' && path.endsWith('.br.sig')));
         assert.equal(published.releases[0].commit, commits.at(-1));
         const obsolete = commits.toReversed().slice(1, 8).map(commit => `/update/renop/nightly/${commit.slice(0, 8)}`);
         assert.deepEqual(requests.filter(([method]) => method === 'DELETE').map(([, path]) => path), obsolete);
         const firstDelete = requests.findIndex(([method]) => method === 'DELETE');
-        assert.ok(firstDelete > requests.findIndex(([method, path]) => method === 'PUT' && path.endsWith('/info.json')));
+        assert.ok(firstDelete > requests.findIndex(([method, path]) => method === 'PUT' && (path.endsWith('/info.pb') || path.endsWith('/info.json'))));
         // A second publication must rediscover the orphan that was never in info.json.
         requests.length = 0;
         const resumed = await run();
@@ -276,13 +285,13 @@ test('publishing cleans actual SHA directories, recovers orphans, and verifies d
 
 test('Go protobuf generation includes API and durable session schemas', () => {
     const repositoryRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
-    const build = readFileSync(resolve(repositoryRoot, 'build.ps1'), 'utf8');
+    const build = readFileSync(resolve(repositoryRoot, 'pkg/automation/builder/builder.go'), 'utf8');
     for (const path of [
-        'proto/api/v1/api.proto',
-        'proto/storage/v1/session.proto',
+        'api.proto',
+        'session.proto',
         'pkg/pb/api.pb.go',
         'pkg/pb/session.pb.go',
-    ]) assert.ok(build.includes(path), `build.ps1 is missing ${path}`);
+    ]) assert.ok(build.includes(path), `builder.go is missing ${path}`);
 });
 
 test('nightly metadata rebuilds targets and missing releases in Git order', () => {

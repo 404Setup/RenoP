@@ -11,6 +11,7 @@
 package captcha
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -18,12 +19,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -145,11 +149,27 @@ func TestBrowserApprovalsAreBoundSingleUseAndAutomationExempt(t *testing.T) {
 	require.Equal(t, config.CaptchaManualMail, denied.Header.Get(ScopeHeader))
 	require.Zero(t, mutations)
 	approval := func() string {
-		response := request("/verify", `{"scope":"manual_mail","provider":"turnstile","site_key":"site","response":"solved"}`, "", "", nonce)
+		body, err := proto.Marshal(&pb.CaptchaVerifyRequest{
+			Scope:    "manual_mail",
+			Provider: "turnstile",
+			SiteKey:  "site",
+			Response: "solved",
+		})
+		require.NoError(t, err)
+		req := httptest.NewRequest("POST", "/verify", bytes.NewReader(body))
+		req.Header.Set("Content-Type", protohttp.ContentType)
+		if nonce != nil {
+			req.AddCookie(nonce)
+		}
+		response, err := app.Test(req)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = response.Body.Close() })
 		require.Equal(t, 200, response.StatusCode)
-		var value map[string]any
-		require.NoError(t, json.NewDecoder(response.Body).Decode(&value))
-		return value["proof"].(string)
+		respData, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		var verifyResp pb.CaptchaVerifyResponse
+		require.NoError(t, proto.Unmarshal(respData, &verifyResp))
+		return verifyResp.Proof
 	}
 	proof := approval()
 	require.Equal(t, 204, request("/protected", "", proof, "", nonce).StatusCode)

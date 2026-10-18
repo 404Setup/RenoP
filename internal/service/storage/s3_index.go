@@ -17,9 +17,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"renop/internal/artifactstore"
 	"renop/internal/config"
-	"renop/internal/service/index"
+	"renop/internal/storage/artifactstore"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
 	"renop/pkg/hex"
 

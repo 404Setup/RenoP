@@ -21,10 +21,11 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/auth"
 	"renop/internal/service/token"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 // debugModeActive is latched at process start from server.debug_mode.

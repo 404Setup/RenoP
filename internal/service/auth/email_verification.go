@@ -22,14 +22,14 @@ import (
 	"strings"
 	"time"
 
-	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/locale"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/mail"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
-	"renop/internal/service/captcha"
 	"renop/internal/service/mailqueue"
-	"renop/internal/utils"
+	"renop/pkg/locale"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -102,8 +102,11 @@ func providerEmailErrorCode(err error) string {
 }
 
 func queueProfileEmailVerification(c fiber.Ctx, state *core.AppState, username, email string, alias bool) error {
-	if err := captcha.Require(c, state, config.CaptchaManualMail); err != nil {
-		return err
+	if err := mailqueue.ValidateManualMailRequest(c, state, email); err != nil {
+		if errors.Is(err, mailqueue.ErrMailFloodDetected) {
+			return nil
+		}
+		return emailVerificationError(c, err)
 	}
 	cfg := state.Inner.Config.Load()
 	profile, err := state.GetDB().GetUserProfile(username)
@@ -121,7 +124,7 @@ func queueProfileEmailVerification(c fiber.Ctx, state *core.AppState, username, 
 		return emailVerificationError(c, err)
 	}
 	session := c.Locals("current_session_id").(string)
-	ip := utils.ExtractIP(c, &cfg.Server)
+	ip := httpx.ExtractIP(c, &cfg.Server)
 	job, receipt, err := mailqueue.Prepare(cfg.Mail, mailqueue.Request{
 		To: email, Username: username, Actor: username, Scene: "email_verify", IP: ip, Manual: true,
 		ExpiresAt: time.Now().Add(10 * time.Minute).UnixMilli(), Data: mail.TemplateData{Locale: language, Code: code},
@@ -181,5 +184,5 @@ func confirmProfileEmailVerification(c fiber.Ctx, state *core.AppState) error {
 		return emailVerificationError(c, err)
 	}
 	recordPrivateEmailChange(c, state, user.Username)
-	return c.JSON(accountSecurityWithConfig(state, security))
+	return protohttp.Write(c, pbconv.AccountSecurityMessage(accountSecurityWithConfig(state, security)))
 }

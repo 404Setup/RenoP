@@ -35,7 +35,7 @@ func TestAuditActionsHaveEveryLocaleTranslation(t *testing.T) {
 		seen[action] = struct{}{}
 	}
 
-	localeRoot := filepath.Join("renop-html", "js", "i18n")
+	localeRoot := filepath.Join("..", "..", "..", "packages", "renop-i18n", "js", "i18n")
 	locales, err := os.ReadDir(localeRoot)
 	if err != nil {
 		t.Fatal(err)

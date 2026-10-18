@@ -20,10 +20,12 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
 	"renop/internal/service/token"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 type userProfileUpdateRequest struct {
@@ -60,18 +62,27 @@ func updateOwnUserProfileLinks(c fiber.Ctx, state *core.AppState) error {
 	if user == nil || user.Username == "" || strings.EqualFold(user.Username, "guest") {
 		return c.Status(fiber.StatusUnauthorized).SendString("Unauthorized")
 	}
-	if len(c.Body()) > 10<<10 {
-		return c.Status(fiber.StatusRequestEntityTooLarge).SendString("Profile links are too large")
-	}
-	var links core.UserProfileLinks
+	var request pb.UserProfileLinks
 	var valid bool
-	if err := c.Bind().Body(&links); err != nil {
-		return c.Status(fiber.StatusBadRequest).SendString("Invalid profile links")
+	if err := protohttp.ReadLimit(c, &request, 10<<10); err != nil {
+		return err
+	}
+	links := core.UserProfileLinks{Website: request.Website, GitHub: request.Github,
+		Discord: request.Discord, CustomName: request.CustomName, CustomURL: request.CustomUrl}
+	if request.Visibility != nil {
+		links.Visibility = &core.ProfileLinkVisibility{GitHub: request.Visibility.Github, GitLab: request.Visibility.Gitlab}
+	}
+	if len(request.Providers) != 0 {
+		return fiber.ErrBadRequest
 	}
 	if links, valid = core.NormalizeUserProfileLinks(links); !valid {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid profile links")
 	}
-	updated, err := state.GetDB().UpdateUserProfileLinks(user.Username, links, time.Now().UnixMilli())
+	db := state.GetDB()
+	if db == nil {
+		return fiber.ErrServiceUnavailable
+	}
+	updated, err := db.UpdateUserProfileLinks(user.Username, links, time.Now().UnixMilli())
 	if errors.Is(err, core.ErrUserProfileNotFound) {
 		return c.Status(fiber.StatusNotFound).SendString("User profile not found")
 	}
@@ -88,7 +99,7 @@ func updateOwnUserProfileLinks(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.SendStatus(fiber.StatusServiceUnavailable)
 	}
-	return c.JSON(publicLinks)
+	return protohttp.Write(c, toPBUserProfileLinks(publicLinks))
 }
 
 func publicUserProfile(c fiber.Ctx, state *core.AppState) error {
@@ -137,7 +148,7 @@ func publicUserProfile(c fiber.Ctx, state *core.AppState) error {
 	response.DockerImageCount = len(dockerMemberships)
 	response.NPMPackageCount = len(npmMemberships)
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(response)
+	return protohttp.Write(c, toPBUserProfileDto(response))
 }
 
 func publicUserMemberships(c fiber.Ctx, state *core.AppState) error {
@@ -167,7 +178,7 @@ func publicUserMemberships(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to load package memberships")
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(fiber.Map{"memberships": memberships})
+	return protohttp.Write(c, pbconv.FromUserPackageMemberships(memberships))
 }
 
 func publicUserSuperTeams(c fiber.Ctx, state *core.AppState) error {
@@ -201,7 +212,7 @@ func publicUserSuperTeams(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to load global team memberships")
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(fiber.Map{"teams": teams, "total": total, "limit": limit, "offset": offset})
+	return protohttp.Write(c, pbconv.FromUserSuperTeams(teams, total, limit, offset))
 }
 
 func visibleUserPackageMemberships(c fiber.Ctx, state *core.AppState, profile *core.UserProfile, format string) ([]*core.UserPackageMembership, error) {
@@ -304,6 +315,49 @@ func toPBUserProfileLinks(l core.UserProfileLinks) *pb.UserProfileLinks {
 }
 
 func toPBUserProfileDto(r userProfileResponse) *pb.UserProfileDto {
+	var gh *pb.GitHubProfileStatus
+	if r.GitHub != nil {
+		gh = &pb.GitHubProfileStatus{
+			GithubLogin:    r.GitHub.GitHubLogin,
+			AuthorizedAt:   r.GitHub.AuthorizedAt,
+			PrincipalCount: int32(r.GitHub.PrincipalCount),
+			Configured:     r.GitHub.Configured,
+			Linked:         r.GitHub.Linked,
+			CanDisconnect:  r.GitHub.CanDisconnect,
+		}
+	}
+	var st *pb.SuperTeamLimitStatus
+	if r.SuperTeamLimits != nil {
+		st = &pb.SuperTeamLimitStatus{
+			CreateLimit:          int32(r.SuperTeamLimits.CreateLimit),
+			JoinLimit:            int32(r.SuperTeamLimits.JoinLimit),
+			CreatedCount:         int32(r.SuperTeamLimits.CreatedCount),
+			JoinedCount:          int32(r.SuperTeamLimits.JoinedCount),
+			CreateLimitInherited: r.SuperTeamLimits.CreateLimitInherited,
+			JoinLimitInherited:   r.SuperTeamLimits.JoinLimitInherited,
+		}
+	}
+	var pq *pb.PublicationQuotaStatus
+	if r.PublicationQuota != nil {
+		pq = &pb.PublicationQuotaStatus{
+			OwnerType:            r.PublicationQuota.OwnerType,
+			OwnerKey:             r.PublicationQuota.OwnerKey,
+			FileLimit:            r.PublicationQuota.FileLimit,
+			ByteLimit:            r.PublicationQuota.ByteLimit,
+			PublicationLimit:     r.PublicationQuota.PublicationLimit,
+			Period:               r.PublicationQuota.Period,
+			PeriodStart:          r.PublicationQuota.PeriodStart,
+			PeriodEnd:            r.PublicationQuota.PeriodEnd,
+			FilesUsed:            r.PublicationQuota.FilesUsed,
+			BytesUsed:            r.PublicationQuota.BytesUsed,
+			PublicationsUsed:     r.PublicationQuota.PublicationsUsed,
+			FilesReserved:        r.PublicationQuota.FilesReserved,
+			BytesReserved:        r.PublicationQuota.BytesReserved,
+			PublicationsReserved: r.PublicationQuota.PublicationsReserved,
+			Inherited:            r.PublicationQuota.Inherited,
+			Unlimited:            r.PublicationQuota.Unlimited,
+		}
+	}
 	return &pb.UserProfileDto{
 		Private:                      r.Private,
 		UserId:                       r.UserID,
@@ -323,6 +377,9 @@ func toPBUserProfileDto(r userProfileResponse) *pb.UserProfileDto {
 		AvatarUrl:                    r.AvatarURL,
 		AvatarMaxSizeBytes:           r.AvatarMaxSizeBytes,
 		DeletedAt:                    r.DeletedAt,
+		Github:                       gh,
+		SuperTeamLimits:              st,
+		PublicationQuota:             pq,
 	}
 }
 
@@ -356,7 +413,13 @@ func publicUserProfiles(c fiber.Ctx, state *core.AppState) error {
 	response := make([]userProfileResponse, 0, len(profiles))
 	for _, username := range usernames {
 		profile := profiles[strings.ToLower(strings.TrimSpace(username))]
+		if profile == nil {
+			continue
+		}
 		if !canReadUserProfile(current, profile) {
+			resp := profileResponse(profile, false, time.Now().UnixMilli())
+			resp.Links = core.UserProfileLinks{}
+			response = append(response, resp)
 			continue
 		}
 		own := current != nil && strings.EqualFold(current.Username, profile.Username)
@@ -385,7 +448,7 @@ func ownUserProfile(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to load private profile details")
 	}
 	response.AdministratorView = user.IsManager()
-	return c.JSON(response)
+	return protohttp.Write(c, toPBUserProfileDto(response))
 }
 
 func updateOwnUserProfile(c fiber.Ctx, state *core.AppState, opChan chan<- token.TokenOp) error {
@@ -396,8 +459,8 @@ func updateOwnUserProfile(c fiber.Ctx, state *core.AppState, opChan chan<- token
 	if len(c.Body()) > 1024 {
 		return c.Status(fiber.StatusRequestEntityTooLarge).SendString("Profile update is too large")
 	}
-	var request userProfileUpdateRequest
-	if err := c.Bind().Body(&request); err != nil || (request.Username == nil && request.Nickname == nil) {
+	var request pb.UpdateUserProfileRequest
+	if err := protohttp.ReadLimit(c, &request, 1024); err != nil || (request.Username == nil && request.Nickname == nil) {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid profile update")
 	}
 	db := state.GetDB()
@@ -435,7 +498,7 @@ func updateOwnUserProfile(c fiber.Ctx, state *core.AppState, opChan chan<- token
 		}
 		response.AdministratorView = user.IsManager()
 		c.Set(fiber.HeaderCacheControl, "no-store")
-		return c.JSON(response)
+		return protohttp.Write(c, toPBUserProfileDto(response))
 	}
 
 	changedAt := time.Now().UnixMilli()
@@ -465,7 +528,7 @@ func updateOwnUserProfile(c fiber.Ctx, state *core.AppState, opChan chan<- token
 		return c.SendStatus(fiber.StatusServiceUnavailable)
 	}
 	response.AdministratorView = user.IsManager()
-	return c.JSON(response)
+	return protohttp.Write(c, toPBUserProfileDto(response))
 }
 
 func profileResponseWithPrivateDetails(state *core.AppState, profile *core.UserProfile, own, private bool,
@@ -485,7 +548,11 @@ func profileResponseWithPrivateDetails(state *core.AppState, profile *core.UserP
 			return userProfileResponse{}, err
 		}
 		response.GitHub = &github
-		response.AvatarMaxSizeBytes = state.Inner.Config.Load().Server.AvatarMaxSizeBytes
+		limit := state.Inner.Config.Load().Server.AvatarMaxSizeBytes
+		if limit < config.MinAvatarMaxSizeBytes || limit > config.MaxAvatarMaxSizeBytes || limit == 1048576 {
+			limit = config.DefaultAvatarMaxSizeBytes
+		}
+		response.AvatarMaxSizeBytes = limit
 	}
 	if !private {
 		return response, nil

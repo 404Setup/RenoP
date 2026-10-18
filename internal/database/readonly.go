@@ -10,40 +10,21 @@
 
 package database
 
-import (
-	"database/sql"
-	"net/url"
-	"path/filepath"
-	"strings"
-)
+import pkgdb "renop/pkg/db"
 
 // OpenReadOnlySQLite opens an existing preset database without migrations, journals, or data changes.
 // Both the file access mode and every connection's query_only pragma reject writes.
 func OpenReadOnlySQLite(path string) (*DB, error) {
-	abs, err := filepath.Abs(path)
+	connection, err := pkgdb.OpenReadOnlySQLite(path)
 	if err != nil {
 		return nil, err
 	}
-	uriPath := filepath.ToSlash(abs)
-	if !strings.HasPrefix(uriPath, "/") {
-		uriPath = "/" + uriPath
-	}
-	u := url.URL{Scheme: "file", Path: uriPath}
-	query := u.Query()
-	query.Set("mode", "ro")
-	query.Add("_pragma", "query_only(1)")
-	query.Add("_pragma", "busy_timeout(5000)")
-	query.Add("_pragma", "trusted_schema(0)")
-	u.RawQuery = query.Encode()
-	connection, err := sql.Open("sqlite", u.String())
-	if err != nil {
-		return nil, err
-	}
-	connection.SetMaxOpenConns(4)
-	connection.SetMaxIdleConns(4)
-	if err := connection.Ping(); err != nil {
-		_ = connection.Close()
-		return nil, err
-	}
-	return newDatabaseCaches(&DB{SQLDB: connection, Dialect: NewDialect("sqlite"), readOnly: true}), nil
+	dialect := NewDialect("sqlite")
+	return newDatabaseCaches(&DB{
+		DialectName: dialect.Name(),
+		ReadOnly:    true,
+		SQLDB:       connection,
+		RebindFn:    dialect.Rebind,
+		Dialect:     dialect,
+	}), nil
 }

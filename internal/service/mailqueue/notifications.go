@@ -12,6 +12,7 @@ package mailqueue
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -82,7 +83,29 @@ func (w *worker) notifications(control mail.Control, now time.Time) error {
 			}
 		}
 		if scene != "" && entry.CreatedAt >= control.EnabledSince && entry.CreatedAt > now.Add(-24*time.Hour).UnixMilli() {
-			_, err = Enqueue(w.state, Request{ID: "audit-" + strconv.FormatInt(entry.ID, 10), Username: entry.Username, Actor: entry.Operator, Scene: scene, Data: mail.TemplateData{}})
+			var data mail.TemplateData
+			if scene == "unusual_login" {
+				device := "Unknown Device"
+				if idx := strings.Index(entry.Details, "; device: "); idx >= 0 {
+					device = strings.TrimSpace(entry.Details[idx+len("; device: "):])
+				}
+				loginTime := time.UnixMilli(entry.CreatedAt).UTC().Format("2006-01-02 15:04:05 UTC")
+				authMethod := entry.AuthMethod
+				if authMethod == "" {
+					authMethod = "Password"
+				}
+				var userLocale string
+				if profile, err := db.GetUserProfile(entry.Username); err == nil && profile != nil {
+					userLocale = profile.Locale
+				}
+				detail := fmt.Sprintf("IP Address: %s\nLogin Time: %s\nDevice: %s\nLogin Method: %s", entry.IP, loginTime, device, authMethod)
+				data = mail.TemplateData{
+					Locale:   userLocale,
+					Username: entry.Username,
+					Detail:   detail,
+				}
+			}
+			_, err = Enqueue(w.state, Request{ID: "audit-" + strconv.FormatInt(entry.ID, 10), Username: entry.Username, Actor: entry.Operator, Scene: scene, Data: data})
 			if err != nil && !ignorableNotification(err) {
 				return err
 			}

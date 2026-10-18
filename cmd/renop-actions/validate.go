@@ -26,6 +26,7 @@ func runValidatePayload(args []string) error {
 	fs := flag.NewFlagSet("validate-payload", flag.ContinueOnError)
 	distDir := fs.String("dist-dir", "", "Build output directory")
 	DistDir := fs.String("DistDir", "", "Alias for dist-dir")
+	requireSignatures := fs.Bool("require-signatures", false, "Require signed packages")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -99,6 +100,14 @@ func runValidatePayload(args []string) error {
 
 	manifestFilesSet := make(map[string]struct{})
 	for _, t := range manifest.Targets {
+		if filepath.Base(t.File) != t.File {
+			return errors.New("invalid manifest package name")
+		}
+		if *requireSignatures {
+			if err := validateReleaseSignature(filepath.Join(dDir, t.File), t.OS, t.Arch); err != nil {
+				return err
+			}
+		}
 		manifestFilesSet[t.File] = struct{}{}
 	}
 	var manifestFiles []string

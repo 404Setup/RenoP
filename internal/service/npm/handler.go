@@ -23,7 +23,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/service/auth"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/repositorygate"
 )
 
 // Handler routes npm registry requests while package blobs remain in shared storage.
@@ -123,7 +123,14 @@ func (handler Handler) tarballAllowed(c fiber.Ctx, state *core.AppState, repo *c
 		return false, nil
 	}
 	for _, version := range details.Versions {
-		if version != nil && !version.Unpublished && version.TarballPath == decoded {
+		if version == nil || version.Unpublished {
+			continue
+		}
+		if version.TarballPath == decoded {
+			return true, nil
+		}
+		if repo.PNPREnabled && !(version.Signed && !version.UpstreamIsPNPR) &&
+			canonicalPNPRTarballPath(pkg.Name, version.Version) == decoded {
 			return true, nil
 		}
 	}
@@ -177,7 +184,10 @@ func handleSearch(c fiber.Ctx, state *core.AppState, repo *config.Repository) er
 	if state.GetDB() == nil {
 		return npmError(c, fiber.StatusServiceUnavailable, "database unavailable", "npm search is unavailable")
 	}
-	allowed, accessErr := CanReadRepository(state, auth.GetUser(c), repo, "", true)
+	allowed, accessErr := CanReadRepository(state, auth.GetUser(c), repo, "", false)
+	if accessErr == nil && !allowed && strings.EqualFold(repo.Visibility, "HIDDEN") {
+		allowed = true
+	}
 	if accessErr != nil || !allowed {
 		return npmError(c, fiber.StatusNotFound, "not_found", "npm repository was not found")
 	}
@@ -306,7 +316,22 @@ func (handler Handler) Handle(c fiber.Ctx, state *core.AppState, repo *config.Re
 			return true, npmError(c, fiber.StatusServiceUnavailable, "metadata failure", "npm tarball access is unavailable")
 		}
 		if !allowed {
+			if strings.Contains(c.Get(fiber.HeaderAccept), "text/html") {
+				return false, nil
+			}
 			return true, npmError(c, fiber.StatusNotFound, "not_found", "npm tarball was not found")
+		}
+		if _, _, ext, ok := classifyTarballPathExt(requestPath); ok && ext == ".tar.zst" {
+			return true, npmError(c, fiber.StatusNotFound, "not_found", "npm tarball was not found")
+		}
+		if _, pnprVer, isPNPR := ClassifyPNPRTarballPath(requestPath); isPNPR {
+			return true, servePNPRTarball(c, state, repo, handler.Store, storagePath, requestPath, packageName, pnprVer)
+		}
+		if _, tgzVer, isTGZ := ClassifyTarballPath(requestPath); isTGZ {
+			handled, proxyErr := serveOrProxyNPMTarball(c, state, repo, handler.Store, storagePath, requestPath, packageName, tgzVer)
+			if handled {
+				return true, proxyErr
+			}
 		}
 		return false, nil
 	}

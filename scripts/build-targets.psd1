@@ -16,8 +16,6 @@
         @{ GOOS = 'linux'; GOARCH = 'amd64v3' },
         @{ GOOS = 'linux'; GOARCH = 'amd64v4' },
         @{ GOOS = 'linux'; GOARCH = 'arm64' },
-        @{ GOOS = 'linux'; GOARCH = 'loong64' },
-        @{ GOOS = 'linux'; GOARCH = 'riscv64' },
         @{ GOOS = 'netbsd'; GOARCH = 'amd64' },
         @{ GOOS = 'netbsd'; GOARCH = 'amd64v2' },
         @{ GOOS = 'netbsd'; GOARCH = 'amd64v3' },

@@ -2,14 +2,14 @@
 title: Introduction
 order: 1
 category: Getting Started
-description: RenoP as an integrated self-hosted package publication platform
+description: Package clients, storage, databases and permissions
 ---
 
 # Introduction to RenoP
 
-RenoP is an integrated, self-hosted package publication and distribution server. Its model is closer to a private
-Central-style service than to a Maven-only repository: one Go process embeds the management UI, identity, teams,
-verification workflows, package catalogs, mirrors, storage, audit, and updates.
+RenoP serves package repositories and files from a single Go process. The management UI is embedded; package clients
+connect through their own protocols. Configure accounts, teams, publication reviews, storage and upstream mirrors on the
+same server.
 
 ## Supported protocols
 
@@ -19,12 +19,14 @@ verification workflows, package catalogs, mirrors, storage, audit, and updates.
 - **npm**: Explicit package reservation, immutable versions, scoped private packages, dist-tags, teams, and mirrors.
 - **Docker / OCI**: Distribution v2, explicit image reservation, private image teams, chunked blobs, cross-repository
   mounts, multi-architecture manifests, and upstream mirrors.
+- **Conan / Conda**: Native package publication, metadata inspection, client downloads, and repository access control.
+- **APK / apt / rpm-yum**: Native package ingestion, package indexes, and configurable repository signing.
 - **Files**: Unstructured replaceable file storage with mirrors and no generated Maven metadata or signature workflow.
 
 ## Storage and databases
 
 - **Storage**: Streaming local Disk or repository-specific S3-compatible object storage.
-- **Database**: Embedded SQLite by default, with external MySQL and PostgreSQL support.
+- **Database**: Embedded SQLite by default, with external MySQL, PostgreSQL, and native ClickHouse support.
 - **Consistency**: Repository gates coordinate uploads, deletes, mirror commits, GPG publication, and engine/storage
   changes without reading large objects fully into memory.
 
@@ -43,7 +45,7 @@ verification workflows, package catalogs, mirrors, storage, audit, and updates.
 
 - [Installation](./install.md) — Release packages, platform selection, and source builds
 - [Quickstart](./quickstart.md) — First startup, administrator bootstrap, and repository creation
-- [Architecture](./architecture.md) — Modules, authorization, storage, and asynchronous work
+- [Security Model](../security/security-model.md) — Identity, authorization, and publication boundaries
 - [Configuration](../configuration/overview.md) — Validated settings and environment overrides
 - [Maven & Gradle](../guides/maven-client.md) — Verified domains and JVM client setup
 - [Cargo](../guides/cargo-registry.md) — Sparse registry and crate lifecycle

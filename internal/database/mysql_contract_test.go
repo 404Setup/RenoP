@@ -8,10 +8,12 @@
  * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
  */
 
-package database
+package database_test
 
 import (
 	"context"
+	"renop/internal/database"
+	"renop/internal/database/drivercheck"
 	"strings"
 	"testing"
 	"time"
@@ -25,9 +27,9 @@ func TestMySQLDriverContract(t *testing.T) {
 	db, _ := newMySQLTestDatabase(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	results, err := RunDriverCheck(ctx, db)
+	results, err := drivercheck.Run(ctx, db)
 	require.NoError(t, err)
-	require.Len(t, results, 24)
+	require.Len(t, results, 27)
 }
 
 func TestMySQLMavenFullLengthKeysAndUnicodeMetadata(t *testing.T) {
@@ -66,7 +68,7 @@ func TestMySQLMavenFullLengthKeysAndUnicodeMetadata(t *testing.T) {
 	}
 	require.NoError(t, db.DeleteMavenVersionMetadata(repository, group, artifact.ArtifactID, versions[0]))
 	require.NoError(t, db.Close())
-	reopened, err := InitDB(cfg)
+	reopened, err := database.InitDB(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	details, err = reopened.GetMavenArtifactDetails(repository, group, artifact.ArtifactID)
@@ -84,7 +86,7 @@ func TestMySQLExistingMavenVersionTableIsPreserved(t *testing.T) {
 		VALUES ('legacy', 'example.test', 'artifact', ?, '', 1, 1)`, "版本-1")
 	require.NoError(t, err)
 	require.NoError(t, db.Close())
-	reopened, err := InitDB(cfg)
+	reopened, err := database.InitDB(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	var version string

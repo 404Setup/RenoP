@@ -26,14 +26,15 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/auth"
 	"renop/internal/service/maven"
-	"renop/internal/service/repositorygate"
 	"renop/internal/service/status"
 	"renop/internal/service/storage"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func ResolveBasePath(state *core.AppState, repoName string, path string) (string, error) {

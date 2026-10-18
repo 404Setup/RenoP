@@ -23,7 +23,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/mail"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func TestEmailPasswordResetLifecycle(t *testing.T) {

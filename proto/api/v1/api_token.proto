@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+message APITokenTargetValues {
+  repeated string values = 1;
+}
+
+message IPPolicyRule {
+  string kind = 1;
+  string value = 2;
+  double latitude = 3;
+  double longitude = 4;
+  double radius_km = 5;
+}
+
+message APITokenIPPolicy {
+  bool enabled = 1;
+  bool common_nearby = 2;
+  repeated IPPolicyRule rules = 3;
+}
+
+message APITokenRequest {
+  string name = 1;
+  repeated string scopes = 2;
+  map<string, APITokenTargetValues> targets = 3;
+  optional int64 expires_at = 4;
+}
+
+message APITokenDetails {
+  string id = 1;
+  string name = 2;
+  repeated string scopes = 3;
+  map<string, APITokenTargetValues> targets = 4;
+  int64 created_at = 5;
+  optional int64 expires_at = 6;
+  bool disabled = 7;
+  APITokenIPPolicy ip_policy = 8;
+}
+
+message APITokenList {
+  repeated APITokenDetails tokens = 1;
+  int32 limit = 2;
+}
+
+message APITokenResult {
+  APITokenDetails token = 1;
+  string secret = 2;
+}
+
+message APITokenState {
+  optional bool disabled = 1;
+}
+
+message APITokenScopes {
+  repeated string scopes = 1;
+  map<string, string> target_kinds = 2;
+  int32 target_limit = 3;
+}

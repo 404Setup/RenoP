@@ -11,6 +11,7 @@
 package auth
 
 import (
+	"renop/internal/security"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/audit"
 	"renop/internal/service/legal"
 	"renop/internal/utils"
@@ -39,9 +41,13 @@ func issueBrowserSession(c fiber.Ctx, state *core.AppState, user *config.User, m
 		return err
 	}
 	cfg := state.Inner.Config.Load()
-	ip := utils.ExtractIP(c, &cfg.Server)
+	ip := httpx.ExtractIP(c, &cfg.Server)
 	if db := state.GetDB(); db != nil {
-		if banned, err := db.IsAccountIPBanned(user.Username, ip); err == nil && banned {
+		banned, err := db.IsAccountIPBanned(user.Username, ip)
+		if err != nil {
+			return fiber.ErrServiceUnavailable
+		}
+		if banned {
 			c.Set("X-Renop-Error-Code", "ACCOUNT_IP_BANNED")
 			return fiber.NewError(fiber.StatusForbidden, "IP is restricted from logging into this account")
 		}
@@ -50,11 +56,17 @@ func issueBrowserSession(c fiber.Ctx, state *core.AppState, user *config.User, m
 	if err != nil {
 		return err
 	}
+	location, err := prepareLoginSecurity(c, state, user.Username)
+	if err != nil {
+		return err
+	}
 	sessionToken := id.New()
 	publicID := id.New()
 	now := time.Now().UnixMilli()
 	credentialID, _ := c.Locals("verified_fido_credential").([]byte)
+	clientInfo := extractClientInfo(c)
 	session := &core.Session{
+		Environment:            requestEnvironment(c, state),
 		AuthenticationSnapshot: snapshot,
 		FidoCredentialID:       credentialID,
 		PublicID:               publicID,
@@ -63,6 +75,12 @@ func issueBrowserSession(c fiber.Ctx, state *core.AppState, user *config.User, m
 		UserAgent:              utils.Intern(c.Get(fiber.HeaderUserAgent, "Unknown")),
 		CreatedAt:              now,
 		LoginMethod:            method,
+		OS:                     clientInfo.OSName,
+		OSVersion:              clientInfo.OSVersion,
+		Browser:                clientInfo.Browser,
+		BrowserVersion:         clientInfo.BrowserVersion,
+		DeviceModel:            clientInfo.Model,
+		Architecture:           clientInfo.Architecture,
 	}
 	session.LastActive.Store(now)
 	if proof, _ := c.Locals("oauth_session_proof").(*oauthSessionProof); proof != nil {
@@ -75,7 +93,14 @@ func issueBrowserSession(c fiber.Ctx, state *core.AppState, user *config.User, m
 	if err := state.SaveSession(session, sessionToken); err != nil {
 		return err
 	}
+	if db, ok := state.GetDB().(loginSecurityDB); ok && !state.IsDemo() {
+		if err := db.UpdateLoginSecurity(user.Username, func(profile *security.LoginProfile) error { profile.Learn(location, now); return nil }); err != nil {
+			_, _ = state.RevokeSession(sessionToken)
+			return err
+		}
+	}
 	setSessionCookie(c, sessionToken, int(core.SessionIdleTimeoutMillis/1000))
+	c.Locals("current_session_id", sessionToken)
 	authMethod := "Password"
 	primary, factor, _ := strings.Cut(method, "+")
 	switch primary {
@@ -83,6 +108,8 @@ func issueBrowserSession(c fiber.Ctx, state *core.AppState, user *config.User, m
 		authMethod = "FIDO"
 	case "github":
 		authMethod = "GitHub"
+	case "email_code":
+		authMethod = "EmailCode"
 	}
 	if after, ok := strings.CutPrefix(primary, "oauth:"); ok {
 		authMethod = "OAuth " + after
@@ -93,9 +120,14 @@ func issueBrowserSession(c fiber.Ctx, state *core.AppState, user *config.User, m
 	if factor == "passkey" {
 		authMethod += " + Passkey"
 	}
+	device := httpx.FormatUserAgentDevice(c.Get(fiber.HeaderUserAgent, "Unknown"))
+	details := "User logged in successfully; accepted policy " + legal.AcceptedRevision(c)
+	if device != "" && device != "Unknown Device" {
+		details += "; device: " + device
+	}
 	audit.Log(state, &core.AuditLogEntry{
 		Username: user.Username, Operator: user.Username, Action: audit.ActionLogin,
-		Details: "User logged in successfully; accepted policy " + legal.AcceptedRevision(c), AuthMethod: authMethod, SessionID: publicID, IP: ip,
+		Details: details, AuthMethod: authMethod, SessionID: publicID, IP: ip,
 	})
 	return nil
 }

@@ -22,8 +22,8 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/service/index"
-	"renop/internal/testutil"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
 )
 
 func TestUpgradeLegacyRepositoryImportsCatalogWithoutGrantingTeamAccess(t *testing.T) {

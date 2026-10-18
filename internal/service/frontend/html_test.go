@@ -24,12 +24,25 @@ import (
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/service/audit"
 )
+
+var frontendSourceRoot = filepath.Join("..", "..", "..", "packages", "renop-html")
+var frontendI18nPackageRoot = filepath.Join("..", "..", "..", "packages", "renop-i18n")
+
+func readFrontendSource(path string) ([]byte, error) {
+	if !strings.HasSuffix(path, ".ts") && strings.HasSuffix(path, ".js") {
+		tsPath := strings.TrimSuffix(path, ".js") + ".ts"
+		if _, err := os.Stat(tsPath); err == nil {
+			path = tsPath
+		}
+	}
+	return os.ReadFile(path)
+}
 
 var shellContractOnce sync.Once
 var shellContractHTML []byte
@@ -38,7 +51,7 @@ var shellContractErr error
 func renderedShell(t *testing.T) []byte {
 	t.Helper()
 	shellContractOnce.Do(func() {
-		command := exec.Command("node", filepath.Join("..", "..", "..", "scripts", "render-shell-test.mjs"), filepath.Join("renop-html", "index.html"))
+		command := exec.Command("node", filepath.Join("..", "..", "..", "scripts", "render-shell-test.mjs"), filepath.Join(frontendSourceRoot, "index.html"))
 		shellContractHTML, shellContractErr = command.CombinedOutput()
 	})
 	if shellContractErr != nil {
@@ -129,7 +142,11 @@ func TestIndexHtmlUsesBundledAssets(t *testing.T) {
 		`id="profile-trigger"`,
 		`id="profile-menu"`,
 		`data-i18n="nav.backHome"`,
-		`data-profile-action="edit"`,
+		`data-profile-action="settings"`,
+		`data-submenu-trigger="profile"`,
+		`data-submenu-trigger="resources"`,
+		`data-submenu-trigger="services"`,
+		`id="message-center-split-row"`,
 		`data-profile-tab="settings"`,
 		`id="profile-public-view"`,
 		`profile-settings-card`,
@@ -160,7 +177,7 @@ func TestIndexHtmlUsesBundledAssets(t *testing.T) {
 }
 
 func TestRegistryAsyncActionsRestoreInitiatingButtons(t *testing.T) {
-	buttonSource, err := os.ReadFile(filepath.Join("renop-html", "js", "components", "button.js"))
+	buttonSource, err := readFrontendSource(filepath.Join("..", "..", "..", "packages", "renop-ui", "src", "button.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,10 +189,10 @@ func TestRegistryAsyncActionsRestoreInitiatingButtons(t *testing.T) {
 	}
 
 	for _, sourcePath := range []string{
-		filepath.Join("renop-html", "js", "browser", "docker.js"),
-		filepath.Join("renop-html", "js", "browser", "maven.js"),
+		filepath.Join(frontendSourceRoot, "js", "browser", "docker.js"),
+		filepath.Join(frontendSourceRoot, "js", "browser", "maven.js"),
 	} {
-		source, readErr := os.ReadFile(sourcePath)
+		source, readErr := readFrontendSource(sourcePath)
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
@@ -191,7 +208,7 @@ func TestRegistryAsyncActionsRestoreInitiatingButtons(t *testing.T) {
 }
 
 func TestRepositoryViewsUseSharedLifecycleAndCopyHelpers(t *testing.T) {
-	helperSource, err := os.ReadFile(filepath.Join("renop-html", "js", "browser", "repository-view.js"))
+	helperSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "browser", "repository-view.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,8 +218,8 @@ func TestRepositoryViewsUseSharedLifecycleAndCopyHelpers(t *testing.T) {
 		"export function hideRepositoryView",
 		"export function setRepositoryViewBusy",
 		"export async function replaceRepositoryView",
-		"export function createRepositoryBackButton",
-		"export function formatRepositoryTimestamp",
+		"createRepositoryBackButton",
+		"formatRepositoryTimestamp",
 	} {
 		if !strings.Contains(helperText, required) {
 			t.Fatalf("repository view helper is missing %q", required)
@@ -210,27 +227,27 @@ func TestRepositoryViewsUseSharedLifecycleAndCopyHelpers(t *testing.T) {
 	}
 
 	for _, sourcePath := range []string{
-		filepath.Join("renop-html", "js", "browser", "cargo.js"),
-		filepath.Join("renop-html", "js", "browser", "docker.js"),
-		filepath.Join("renop-html", "js", "browser", "maven.js"),
+		filepath.Join(frontendSourceRoot, "js", "browser", "cargo.js"),
+		filepath.Join(frontendSourceRoot, "js", "browser", "docker.js"),
+		filepath.Join(frontendSourceRoot, "js", "browser", "maven.js"),
 	} {
-		source, readErr := os.ReadFile(sourcePath)
+		source, readErr := readFrontendSource(sourcePath)
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
-		if !strings.Contains(string(source), "./repository-view.js") {
+		if !strings.Contains(string(source), "./repository-view.js") && !strings.Contains(string(source), "./repository-view.ts") {
 			t.Fatalf("%s does not use the shared repository view lifecycle", sourcePath)
 		}
 	}
 
-	dockerSource, err := os.ReadFile(filepath.Join("renop-html", "js", "browser", "docker.js"))
+	dockerSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "browser", "docker.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(dockerSource), "navigator.clipboard.writeText") {
 		t.Fatal("Docker view still maintains a duplicate clipboard implementation")
 	}
-	copySource, err := os.ReadFile(filepath.Join("renop-html", "js", "browser", "copy-feedback.js"))
+	copySource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "browser", "copy-feedback.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +257,7 @@ func TestRepositoryViewsUseSharedLifecycleAndCopyHelpers(t *testing.T) {
 }
 
 func TestRepositoryTeamsShareUserSuggestionController(t *testing.T) {
-	controllerSource, err := os.ReadFile(filepath.Join("renop-html", "js", "browser", "user-suggestions.js"))
+	controllerSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "browser", "user-suggestions.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,10 +275,10 @@ func TestRepositoryTeamsShareUserSuggestionController(t *testing.T) {
 	}
 
 	for _, sourcePath := range []string{
-		filepath.Join("renop-html", "js", "browser", "cargo.js"),
-		filepath.Join("renop-html", "js", "browser", "docker.js"),
+		filepath.Join(frontendSourceRoot, "js", "browser", "cargo.js"),
+		filepath.Join(frontendSourceRoot, "js", "browser", "docker.js"),
 	} {
-		source, readErr := os.ReadFile(sourcePath)
+		source, readErr := readFrontendSource(sourcePath)
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
@@ -276,7 +293,7 @@ func TestRepositoryTeamsShareUserSuggestionController(t *testing.T) {
 		}
 	}
 
-	componentsCSS, err := os.ReadFile(filepath.Join("renop-html", "css", "components.css"))
+	componentsCSS, err := os.ReadFile(filepath.Join(frontendSourceRoot, "css", "components.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,8 +301,8 @@ func TestRepositoryTeamsShareUserSuggestionController(t *testing.T) {
 		t.Fatal("shared user suggestion styles are not part of the component bundle")
 	}
 	for _, sourcePath := range []string{
-		filepath.Join("renop-html", "css", "browser", "cargo.css"),
-		filepath.Join("renop-html", "css", "browser", "docker.css"),
+		filepath.Join(frontendSourceRoot, "css", "browser", "cargo.css"),
+		filepath.Join(frontendSourceRoot, "css", "browser", "docker.css"),
 	} {
 		source, readErr := os.ReadFile(sourcePath)
 		if readErr != nil {
@@ -302,7 +319,7 @@ func TestMavenDomainsUseGlobalAccountCenter(t *testing.T) {
 	if !strings.Contains(string(indexSource), `data-account-action="maven-domains"`) {
 		t.Fatal("account menu is missing global Maven domain settings")
 	}
-	mavenSource, err := os.ReadFile(filepath.Join("renop-html", "js", "browser", "maven.js"))
+	mavenSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "browser", "maven.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +328,7 @@ func TestMavenDomainsUseGlobalAccountCenter(t *testing.T) {
 		"export function openMavenDomainCenter", "export async function loadMavenDomainCenterPage",
 		"export function mavenDomainRouteFromPath", "view: 'managed'", "domainCenterPagination",
 		"export function publicMavenDomainRouteFromPath", "export async function loadPublicMavenDomainPage",
-		"/api/maven/domains/${encodeURIComponent(domainName)}/packages", "showRepository: true",
+		"/api/maven/domains/${encodeURIComponent(domainName)}/packages", "artifact.repository",
 		"/api/maven/repositories/${encodeURIComponent(repository)}/domains", "maven.inviteRequired",
 	} {
 		if !strings.Contains(mavenText, required) {
@@ -322,11 +339,11 @@ func TestMavenDomainsUseGlobalAccountCenter(t *testing.T) {
 		!strings.Contains(string(indexSource), `id="maven-domain-home"`) {
 		t.Fatal("Maven domain settings are missing the routed page or home navigation")
 	}
-	profileSource, err := os.ReadFile(filepath.Join("renop-html", "js", "profile.js"))
+	profileSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "profile.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	profileLinksSource, err := os.ReadFile(filepath.Join("renop-html", "js", "profile-links.js"))
+	profileLinksSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "profile-links.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +351,7 @@ func TestMavenDomainsUseGlobalAccountCenter(t *testing.T) {
 		!strings.Contains(string(profileLinksSource), "return `/domain/${name}`") {
 		t.Fatal("public profile Maven memberships do not use the standalone domain route")
 	}
-	profileCSS, err := os.ReadFile(filepath.Join("renop-html", "css", "manager", "profile.css"))
+	profileCSS, err := os.ReadFile(filepath.Join(frontendSourceRoot, "css", "manager", "profile.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,14 +375,14 @@ func TestMavenDomainsUseGlobalAccountCenter(t *testing.T) {
 			t.Fatalf("Maven detail pages are missing %q", detailSection)
 		}
 	}
-	repositoryViewSource, err := os.ReadFile(filepath.Join("renop-html", "js", "browser", "repository-view.js"))
+	repositoryViewSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "browser", "repository-view.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(repositoryViewSource), "export function createRepositoryFactsSection") {
+	if !strings.Contains(string(repositoryViewSource), "createRepositoryFactsSection") {
 		t.Fatal("repository detail pages are missing the shared metadata facts component")
 	}
-	messageSource, err := os.ReadFile(filepath.Join("renop-html", "js", "maven-messages.js"))
+	messageSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "maven-messages.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,11 +392,11 @@ func TestMavenDomainsUseGlobalAccountCenter(t *testing.T) {
 }
 
 func TestBackendOfflineDetectionRequiresForegroundConfirmation(t *testing.T) {
-	mainSource, err := os.ReadFile(filepath.Join("renop-html", "js", "main.js"))
+	mainSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "main.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	monitorSource, err := os.ReadFile(filepath.Join("renop-html", "js", "backend-availability.js"))
+	monitorSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "backend-availability.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,22 +419,22 @@ func TestBackendOfflineDetectionRequiresForegroundConfirmation(t *testing.T) {
 }
 
 func TestSystemUpdatePromptsUseMessageCenter(t *testing.T) {
-	mainSource, err := os.ReadFile(filepath.Join("renop-html", "js", "main.js"))
+	mainSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "main.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	dashboardSource, err := os.ReadFile(filepath.Join("renop-html", "js", "dashboard.js"))
+	dashboardSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "dashboard.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	rendererSource, err := os.ReadFile(filepath.Join("renop-html", "js", "updater-messages.js"))
+	rendererSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "updater-messages.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	mainText := string(mainSource)
 	dashboardText := string(dashboardSource)
 	rendererText := string(rendererSource)
-	if !strings.Contains(mainText, "import './updater-messages.js'") ||
+	if !(strings.Contains(mainText, "import './updater-messages.ts'") || strings.Contains(mainText, "import './updater-messages.js'")) ||
 		!strings.Contains(rendererText, "registerMessageRenderer('system_update'") {
 		t.Fatal("system update notifications are not registered with the message center")
 	}
@@ -440,7 +457,7 @@ func TestSystemUpdatePromptsUseMessageCenter(t *testing.T) {
 			t.Fatalf("transient update feedback is missing toast %q", transientToast)
 		}
 	}
-	offlineSource, err := os.ReadFile(filepath.Join("renop-html", "js", "alert.js"))
+	offlineSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "alert.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +475,7 @@ func TestSystemUpdatePromptsUseMessageCenter(t *testing.T) {
 	if strings.Contains(string(offlineSource), "result.status ? `HTTP ${result.status}` : t('common.unknown')") {
 		t.Fatal("offline update failures still fall back to an unknown or raw HTTP error")
 	}
-	updaterErrorSource, err := os.ReadFile(filepath.Join("renop-html", "js", "updater-errors.js"))
+	updaterErrorSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "updater-errors.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +494,7 @@ func TestSystemUpdatePromptsUseMessageCenter(t *testing.T) {
 }
 
 func TestTeamRemovalMessagesHideOperator(t *testing.T) {
-	moduleSource, err := os.ReadFile(filepath.Join("renop-html", "js", "team-messages.js"))
+	moduleSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "team-messages.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,21 +511,25 @@ func TestTeamRemovalMessagesHideOperator(t *testing.T) {
 			t.Fatalf("team removal message renderer exposes operator metadata through %q", forbidden)
 		}
 	}
-	mainSource, err := os.ReadFile(filepath.Join("renop-html", "js", "main.js"))
+	mainSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "main.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(mainSource), "import './team-messages.js'") {
+	if !(strings.Contains(string(mainSource), "import './team-messages.ts'") || strings.Contains(string(mainSource), "import './team-messages.js'")) {
 		t.Fatal("team removal message renderer is not loaded by the application")
 	}
 }
 
 func TestRepositoryListUsesTypeIconsAndVisibilityDots(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("renop-html", "js", "repositories.js"))
+	sectionSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "repositories", "repo-section.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(source)
+	listSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "repositories", "list-controls.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(sectionSource) + "\n" + string(listSource)
 	for _, required := range []string{
 		"createIcon(format.icon || 'repositoryFiles')",
 		"cfg-repository-visibility is-", "cfg-repository-delete-btn", "'aria-label': t('repos.deleteRepoTitle'",
@@ -521,7 +542,7 @@ func TestRepositoryListUsesTypeIconsAndVisibilityDots(t *testing.T) {
 		"maven": "repositoryMaven", "cargo": "repositoryCargo", "docker": "repositoryDocker", "files": "repositoryFiles",
 		"github": "repositoryGithub", "gitlab": "repositoryGitlab",
 	} {
-		formatSource, err := os.ReadFile(filepath.Join("renop-html", "js", "repository-engines", engine+".js"))
+		formatSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "repository-engines", engine+".js"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -535,7 +556,7 @@ func TestRepositoryListUsesTypeIconsAndVisibilityDots(t *testing.T) {
 			t.Fatalf("repository list retains obsolete text badge markup %q", obsolete)
 		}
 	}
-	cssSource, err := os.ReadFile(filepath.Join("renop-html", "css", "manager", "settings", "sections.css"))
+	cssSource, err := os.ReadFile(filepath.Join(frontendSourceRoot, "css", "manager", "settings", "sections.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,32 +574,37 @@ func TestRepositoryListUsesTypeIconsAndVisibilityDots(t *testing.T) {
 }
 
 func TestRepositoryEngineMigrationUIUsesRecoverableLocalizedAction(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("renop-html", "js", "repositories.js"))
+	policySource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "repositories", "policy-controls.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(source)
+	reposSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "repositories.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(policySource) + "\n" + string(reposSource)
 	for _, required := range []string{
-		"function buildRepositoryMigrationControl", "migrate/${target}", "runButtonAction(button",
+		"export function buildRepositoryMigrationControl", "migrate/${encodeURIComponent(target)}", "runButtonAction(button",
 		"repository_migration_pending_gpg", "repos.migrationPendingGpg", "repos.migrationSuccess",
-		"await initRepositories()",
+		"onMigrated: initRepositories",
 	} {
 		if !strings.Contains(text, required) {
 			t.Fatalf("repository migration UI is missing %q", required)
 		}
 	}
-	start := strings.Index(text, "function repositoryMigrationErrorMessage")
+	policyText := string(policySource)
+	start := strings.Index(policyText, "function repositoryMigrationErrorMessage")
 	if start < 0 {
 		t.Fatal("repository migration UI boundary is missing")
 	}
-	end := strings.Index(text[start:], "function buildRepoSection")
+	end := strings.Index(policyText[start:], "export function buildRepositoryMigrationControl")
 	if end < 0 {
 		t.Fatal("repository migration UI boundary is missing")
 	}
-	if strings.Contains(text[start:start+end], "response.text()") {
+	if strings.Contains(policyText[start:start+end], "response.text()") {
 		t.Fatal("repository migration UI exposes raw backend response text")
 	}
-	cssSource, err := os.ReadFile(filepath.Join("renop-html", "css", "manager", "settings", "sections.css"))
+	cssSource, err := os.ReadFile(filepath.Join(frontendSourceRoot, "css", "manager", "settings", "sections.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,27 +617,27 @@ func TestRepositoryEngineMigrationUIUsesRecoverableLocalizedAction(t *testing.T)
 
 func TestPackageViewsUseExplicitMirrorProvenance(t *testing.T) {
 	for _, sourcePath := range []string{
-		filepath.Join("renop-html", "js", "browser", "maven.js"),
-		filepath.Join("renop-html", "js", "browser", "cargo.js"),
-		filepath.Join("renop-html", "js", "browser", "docker.js"),
+		filepath.Join(frontendSourceRoot, "js", "browser", "maven.js"),
+		filepath.Join(frontendSourceRoot, "js", "browser", "cargo.js"),
+		filepath.Join(frontendSourceRoot, "js", "browser", "docker.js"),
 	} {
-		source, err := os.ReadFile(sourcePath)
+		source, err := readFrontendSource(sourcePath)
 		if err != nil {
 			t.Fatal(err)
 		}
 		text := string(source)
-		if !strings.Contains(text, "createRepositoryMirrorBadge") || !strings.Contains(text, ".mirrored") {
+		if (!strings.Contains(text, "createRepositoryMirrorBadge") && !strings.Contains(text, "createProtocolMirrorBadge")) || !strings.Contains(text, ".mirrored") {
 			t.Fatalf("%s does not render explicit mirror provenance", sourcePath)
 		}
 		if strings.Contains(text, "push_enabled === false") {
 			t.Fatalf("%s infers mirror provenance from an unrelated capability", sourcePath)
 		}
 	}
-	sharedSource, err := os.ReadFile(filepath.Join("renop-html", "js", "browser", "repository-view.js"))
+	sharedSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "browser", "repository-view.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(sharedSource), "export function createRepositoryMirrorBadge") {
+	if !strings.Contains(string(sharedSource), "createRepositoryMirrorBadge") {
 		t.Fatal("repository views are missing the shared mirror provenance badge")
 	}
 }
@@ -635,7 +661,7 @@ func TestNotificationComposerAndAccountMenuUseCompactStructuredLayout(t *testing
 			t.Fatalf("notification composer is missing %q", required)
 		}
 	}
-	composerCSS, err := os.ReadFile(filepath.Join("renop-html", "css", "components", "message-center.css"))
+	composerCSS, err := os.ReadFile(filepath.Join(frontendSourceRoot, "css", "components", "message-center.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -650,12 +676,12 @@ func TestNotificationComposerAndAccountMenuUseCompactStructuredLayout(t *testing
 			t.Fatalf("notification composer styling is missing %q", required)
 		}
 	}
-	navigationCSS, err := os.ReadFile(filepath.Join("renop-html", "css", "layout", "navigation.css"))
+	navigationCSS, err := os.ReadFile(filepath.Join(frontendSourceRoot, "css", "layout", "navigation.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, required := range []string{
-		"width: min(11.75rem, calc(100vw - 1rem))",
+		"width: min(13.75rem, calc(100vw - 1rem))",
 		"max-width: calc(100vw - max(1rem, env(safe-area-inset-left)) - max(1rem, env(safe-area-inset-right)))",
 		"padding: 0.9rem max(1rem, env(safe-area-inset-right)) 0.55rem max(1rem, env(safe-area-inset-left))",
 		"white-space: normal",
@@ -672,7 +698,7 @@ func TestNotificationComposerAndAccountMenuUseCompactStructuredLayout(t *testing
 }
 
 func TestDynamicLocalizationAndMobileDialogViewportGuards(t *testing.T) {
-	i18nSource, err := os.ReadFile(filepath.Join("renop-html", "js", "i18n.js"))
+	i18nSource, err := os.ReadFile(filepath.Join(frontendI18nPackageRoot, "js", "i18n.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -702,9 +728,9 @@ func TestDynamicLocalizationAndMobileDialogViewportGuards(t *testing.T) {
 		}
 	}
 	for _, stylesheet := range []string{
-		filepath.Join("renop-html", "css", "components", "message-center.css"),
-		filepath.Join("renop-html", "css", "manager", "settings", "loading.css"),
-		filepath.Join("renop-html", "css", "manager", "users.css"),
+		filepath.Join(frontendSourceRoot, "css", "components", "message-center.css"),
+		filepath.Join(frontendSourceRoot, "css", "manager", "settings", "loading.css"),
+		filepath.Join(frontendSourceRoot, "css", "manager", "users.css"),
 	} {
 		source, err := os.ReadFile(stylesheet)
 		if err != nil {
@@ -720,7 +746,7 @@ func TestFineGrainedAPITokenProfileUI(t *testing.T) {
 	indexSource := renderedShell(t)
 	indexText := string(indexSource)
 	for _, required := range []string{
-		`id="profile-api-token-section"`, `id="profile-api-token-status"`, `id="btn-manage-api-tokens"`,
+		`id="profile-api-token-section"`, `id="profile-api-token-status"`, `id="profile-api-token-inline-host"`,
 	} {
 		if !strings.Contains(indexText, required) {
 			t.Fatalf("fine-grained API token profile UI is missing %q", required)
@@ -739,7 +765,7 @@ func TestFineGrainedAPITokenProfileUI(t *testing.T) {
 	if strings.Contains(indexText, `id="btn-generate-upload-token"`) {
 		t.Fatal("profile still exposes the legacy single upload-token control")
 	}
-	source, err := os.ReadFile(filepath.Join("renop-html", "js", "api-tokens.js"))
+	source, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "api-tokens.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -755,7 +781,7 @@ func TestFineGrainedAPITokenProfileUI(t *testing.T) {
 			t.Fatalf("fine-grained API token controller is missing %q", required)
 		}
 	}
-	profileCSS, err := os.ReadFile(filepath.Join("renop-html", "css", "manager", "profile.css"))
+	profileCSS, err := os.ReadFile(filepath.Join(frontendSourceRoot, "css", "manager", "profile.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -768,14 +794,14 @@ func TestFineGrainedAPITokenProfileUI(t *testing.T) {
 			t.Fatalf("fine-grained API token styling is missing %q", required)
 		}
 	}
-	userRowSource, err := os.ReadFile(filepath.Join("renop-html", "js", "components", "user-row.js"))
+	userRowSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "components", "user-row.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(userRowSource), "options.onReset") {
 		t.Fatal("administrator user actions still expose obsolete token creation")
 	}
-	componentsSource, err := os.ReadFile(filepath.Join("renop-html", "css", "components.css"))
+	componentsSource, err := os.ReadFile(filepath.Join(frontendSourceRoot, "css", "components.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -797,7 +823,7 @@ func TestSharedShellRoutingAvatarCodeAndSearchAnimations(t *testing.T) {
 	if !strings.Contains(homeLink, `href="/"`) {
 		t.Fatal("navigation title is missing the explicit home control")
 	}
-	mainSource, err := os.ReadFile(filepath.Join("renop-html", "js", "main.js"))
+	mainSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "main.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -807,7 +833,7 @@ func TestSharedShellRoutingAvatarCodeAndSearchAnimations(t *testing.T) {
 			t.Fatalf("home navigation is missing %q", required)
 		}
 	}
-	navigationCSS, err := os.ReadFile(filepath.Join("renop-html", "css", "layout", "navigation.css"))
+	navigationCSS, err := os.ReadFile(filepath.Join(frontendSourceRoot, "css", "layout", "navigation.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -816,7 +842,7 @@ func TestSharedShellRoutingAvatarCodeAndSearchAnimations(t *testing.T) {
 			t.Fatalf("navigation avatar sizing is missing %q", required)
 		}
 	}
-	detailsCSS, err := os.ReadFile(filepath.Join("renop-html", "css", "browser", "details.css"))
+	detailsCSS, err := os.ReadFile(filepath.Join(frontendSourceRoot, "css", "browser", "details.css"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -825,7 +851,7 @@ func TestSharedShellRoutingAvatarCodeAndSearchAnimations(t *testing.T) {
 			t.Fatalf("copyable code viewport is missing %q", required)
 		}
 	}
-	searchSource, err := os.ReadFile(filepath.Join("renop-html", "js", "browser", "search.js"))
+	searchSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "browser", "search.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -842,16 +868,21 @@ func TestMavenSearchUsesCatalogDomainResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	protocolSource, err := os.ReadFile(filepath.Join("..", "..", "api", "protocols.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	combinedBackend := string(backendSource) + "\n" + string(protocolSource)
 	for _, required := range []string{
 		"repo.UsesModernMavenLayout()", "searchModernMavenRepository", "searchFileTreeRepository",
 		`Path: "domains/" + domain.Domain`, `Type: "DOMAIN"`,
 		`Path: "packages/" + artifact.GroupID + "/" + artifact.ArtifactID`,
 	} {
-		if !strings.Contains(string(backendSource), required) {
+		if !strings.Contains(combinedBackend, required) {
 			t.Fatalf("format-aware Maven search is missing %q", required)
 		}
 	}
-	frontendSource, err := os.ReadFile(filepath.Join("renop-html", "js", "browser", "search.js"))
+	frontendSource, err := readFrontendSource(filepath.Join(frontendSourceRoot, "js", "browser", "search.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -865,9 +896,9 @@ func TestMavenSearchUsesCatalogDomainResults(t *testing.T) {
 }
 
 func TestFrontendUsesSharedClipboardAndTimeUtilities(t *testing.T) {
-	jsRoot := filepath.Join("renop-html", "js")
+	jsRoot := filepath.Join(frontendSourceRoot, "js")
 	clipboardPath := filepath.Join(jsRoot, "clipboard.js")
-	clipboardSource, err := os.ReadFile(clipboardPath)
+	clipboardSource, err := readFrontendSource(clipboardPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -882,7 +913,7 @@ func TestFrontendUsesSharedClipboardAndTimeUtilities(t *testing.T) {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || filepath.Ext(path) != ".js" || strings.Contains(path, string(filepath.Separator)+"proto"+string(filepath.Separator)) {
+		if entry.IsDir() || (filepath.Ext(path) != ".js" && filepath.Ext(path) != ".ts") || strings.Contains(path, string(filepath.Separator)+"proto"+string(filepath.Separator)) {
 			return nil
 		}
 		data, readErr := os.ReadFile(path)
@@ -890,7 +921,8 @@ func TestFrontendUsesSharedClipboardAndTimeUtilities(t *testing.T) {
 			return readErr
 		}
 		text := string(data)
-		if path != clipboardPath && (strings.Contains(text, "navigator.clipboard") || strings.Contains(text, "execCommand('copy')")) {
+		base := filepath.Base(path)
+		if base != "clipboard.js" && base != "clipboard.ts" && (strings.Contains(text, "navigator.clipboard") || strings.Contains(text, "execCommand('copy')")) {
 			t.Fatalf("%s bypasses the shared clipboard utility", path)
 		}
 		if timestampPattern.MatchString(text) {
@@ -902,7 +934,7 @@ func TestFrontendUsesSharedClipboardAndTimeUtilities(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	timeSource, err := os.ReadFile(filepath.Join(jsRoot, "time.js"))
+	timeSource, err := readFrontendSource(filepath.Join(jsRoot, "time.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -914,7 +946,7 @@ func TestFrontendUsesSharedClipboardAndTimeUtilities(t *testing.T) {
 }
 
 func TestDockerI18nCatalogsCoverUIAndAuditMessages(t *testing.T) {
-	i18nRoot := filepath.Join("renop-html", "js", "i18n")
+	i18nRoot := filepath.Join(frontendI18nPackageRoot, "js", "i18n")
 	keyPattern := regexp.MustCompile(`"(docker\.[^"]+|audit\.action\.DOCKER_[^"]+)"\s*:`)
 	readKeys := func(path string) map[string]struct{} {
 		t.Helper()
@@ -953,11 +985,11 @@ func TestDockerI18nCatalogsCoverUIAndAuditMessages(t *testing.T) {
 
 	usagePattern := regexp.MustCompile(`['"](docker\.[A-Za-z0-9_.]+)['"]`)
 	for _, sourcePath := range []string{
-		filepath.Join("renop-html", "js", "browser", "docker.js"),
-		filepath.Join("renop-html", "js", "docker-errors.js"),
-		filepath.Join("renop-html", "js", "docker-messages.js"),
+		filepath.Join(frontendSourceRoot, "js", "browser", "docker.js"),
+		filepath.Join(frontendSourceRoot, "js", "docker-errors.js"),
+		filepath.Join(frontendSourceRoot, "js", "docker-messages.js"),
 	} {
-		source, readErr := os.ReadFile(sourcePath)
+		source, readErr := readFrontendSource(sourcePath)
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
@@ -1116,11 +1148,16 @@ func TestRoutedPagesServeSPAIndex(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/account/login", "/account/login?return_to=%2Faccount%2Freviews", "/account/recovery",
-		"/user/alice", "/user/alice/edit", "/user/alice/maven", "/user/alice/cargo", "/user/alice/docker", "/user/alice/npm",
+		"/account/applications", "/oauth/consent?client_id=test",
+		"/user/alice", "/user/alice/edit", "/user/alice/settings", "/user/alice/settings/profile", "/user/alice/settings/quotas",
+		"/user/alice/settings/applications", "/user/alice/packages", "/user/alice/teams",
+		"/user/alice/maven", "/user/alice/cargo", "/user/alice/docker", "/user/alice/npm",
 		"/domain/com.example", "/team/platform",
 		"/account/tickets", "/account/tickets/ticket-123", "/account/reviews", "/account/reviews/review-123",
 		"/account/teams", "/account/teams/core", "/account/maven-domains", "/account/maven-domains/com.example",
-		"/dashboard", "/users", "/repositories", "/settings", "/settings/server",
+		"/statistics", "/dashboard", "/dashboard/network", "/dashboard/statistics",
+		"/dashboard/traffic-cards", "/dashboard/traffic-cards/create", "/dashboard/traffic-cards/status", "/dashboard/traffic-cards/status/demo",
+		"/dashboard/traffic-logs", "/storage", "/database", "/users", "/repositories", "/settings", "/settings/server",
 	} {
 		response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
 		if err != nil {

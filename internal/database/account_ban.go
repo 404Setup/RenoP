@@ -83,8 +83,8 @@ func (db *DB) SetAccountBan(username string, ban *core.AccountBan, banIPs ...boo
 	if err := db.saveTokenInTx(tx, username, token); err != nil {
 		return err
 	}
+	var addresses []string
 	if ban == nil || len(banIPs) > 0 || !retainIPs {
-		var addresses []string
 		if ban != nil && len(banIPs) > 0 && banIPs[0] {
 			addresses, err = accountBanIPsTx(tx, userID, username, retainIPs)
 			if err != nil {
@@ -97,8 +97,16 @@ func (db *DB) SetAccountBan(username string, ban *core.AccountBan, banIPs ...boo
 		if _, err := tx.Exec(`DELETE FROM account_ip_bans WHERE user_id = ?`, userID); err != nil {
 			return fmt.Errorf("replace account IP restrictions: %w", err)
 		}
-		for _, ip := range addresses {
-			if _, err := tx.Exec(`INSERT INTO account_ip_bans (user_id, ip) VALUES (?, ?)`, userID, ip); err != nil {
+		const ipBatchSize = 200
+		for start := 0; start < len(addresses); start += ipBatchSize {
+			end := min(start+ipBatchSize, len(addresses))
+			batch := addresses[start:end]
+			placeholders := strings.TrimSuffix(strings.Repeat("(?, ?), ", len(batch)), ", ")
+			args := make([]any, 0, len(batch)*2)
+			for _, ip := range batch {
+				args = append(args, userID, ip)
+			}
+			if _, err := tx.Exec(`INSERT INTO account_ip_bans (user_id, ip) VALUES `+placeholders, args...); err != nil {
 				return fmt.Errorf("save account IP restriction: %w", err)
 			}
 		}
@@ -116,6 +124,15 @@ func (db *DB) SetAccountBan(username string, ban *core.AccountBan, banIPs ...boo
 		db.sessionCache.DeleteFunc(func(_ string, session *core.Session) bool {
 			return session == nil || strings.EqualFold(session.Username, username)
 		})
+	}
+	if db.ipBanCache != nil {
+		prefix := "acc:" + username + ":"
+		db.ipBanCache.DeleteFunc(func(key string, _ int64) bool {
+			return strings.HasPrefix(key, prefix)
+		})
+		for _, addr := range addresses {
+			db.ipBanCache.Delete(addr)
+		}
 	}
 	return nil
 }

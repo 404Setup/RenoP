@@ -11,27 +11,31 @@
 package storage
 
 import (
+	"strings"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/service/cargo"
+	cargodocs "renop/internal/service/cargo/docs"
 	"renop/internal/service/proxy"
-	"strings"
-
-	"github.com/gofiber/fiber/v3"
 )
 
 var cargoHandler = cargo.Handler{Store: packageStore{}, UpstreamIndexExists: proxy.UpstreamArtifactExists}
 
-func cargoEngine() repositoryEngine {
-	return repositoryEngine{
-		read: cargo.CanReadRepository,
-		deniedRead: func(c fiber.Ctx, user *config.User, repo *config.Repository, path string) (bool, error) {
+func cargoProtocol() Protocol {
+	return Protocol{
+		ID:   config.RepositoryFormatCargo,
+		Read: cargo.CanReadRepository,
+		DeniedRead: func(c fiber.Ctx, user *config.User, repo *config.Repository, path string) (bool, error) {
 			if path == "config.json" && strings.EqualFold(repo.Visibility, "PRIVATE") && (user == nil || user.Username == "guest") {
 				return true, cargo.SendAuthChallenge(c)
 			}
 			return false, nil
 		},
-		handle: func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, path string, _ bool) (bool, error) {
+		Handle: func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, path string, _ bool) (bool, error) {
 			if handled, err := cargoHandler.Handle(c, state, repo, storagePath, path); handled {
 				return true, err
 			}
@@ -39,6 +43,22 @@ func cargoEngine() repositoryEngine {
 				return true, c.Status(fiber.StatusMethodNotAllowed).SendString("Cargo repositories must be modified through the Cargo registry API")
 			}
 			return false, nil
+		},
+		CheckReadLocks: func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, path string) (func(), bool, error) {
+			handled, err := cargoHandler.HandleReadLocks(c, state, repo, storagePath, path)
+			return nil, handled, err
+		},
+		RecordMirroredArtifact: func(state *core.AppState, repo *config.Repository, path string, size, modTime int64) error {
+			return cargo.RecordMirroredPath(state, repo, path, size, modTime)
+		},
+		MountPublicRoutes: func(app fiber.Router, state *core.AppState, _ *config.Config) {
+			cargodocs.SetupCargodocRoutes(app, state)
+		},
+		CleanupMetadata: func(state *core.AppState, repoName string) error {
+			if db := state.GetDB(); db != nil {
+				return db.DeleteCargoRepository(repoName, time.Now().UnixMilli())
+			}
+			return nil
 		},
 	}
 }

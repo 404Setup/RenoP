@@ -249,9 +249,10 @@ use the authenticated user-info response.
 
 OAuth-only custom clients include the subject-field path in their identity authority. Changing that field requires
 reconnecting the account binding. If you enabled a custom OAuth-only client from commit `26a1c1a`, reconnect it after
-updating to this isolation rule. OIDC clients continue to use the verified ID-token subject. Cloudflare exposes only
-`sub`, so email and photo import actions are unavailable; registration uses manual account details and a RenoP email
-code.
+updating to this isolation rule. OIDC clients continue to use the verified ID-token subject. Cloudflare uses `sub` as
+identity; its preset does not expose photo import or a profile email-import action.
+When `user-details.read` enables a successful verified-email lookup, registration can use that address without a
+RenoP code. Otherwise registration requires manual account details and a RenoP email code.
 
 Settings reads expose `client_secret_configured` and `api_key_configured`, with secret values blank. A blank write
 preserves a saved credential only for the same ID, provider type, client ID, and token endpoint. `clear_client_secret`
@@ -331,11 +332,18 @@ See [login email aliases](./email-verification.md) for verification, removal, an
 
 ## Provider logout and revocation
 
-Logout revocation is built in for GitHub app tokens, Google, GitLab (including the configured instance), and Stack
-Exchange. For a custom client, Cloudflare, or Microsoft, set `revocation_url` only if that authorization service
+Logout revocation is built in for GitHub app tokens, Google, GitLab (including the configured instance), Cloudflare, and
+Stack
+Exchange. For a custom client or Microsoft, set `revocation_url` only if that authorization service
 publishes an RFC 7009 endpoint. No endpoint is guessed, and provider-wide administrative sign-out is not used. Some
 providers revoke the entire grant even when one token is supplied. Sessions created before token retention was available
 must sign in again to obtain a revocable grant.
+
+An optional `logout_url` supports an explicitly compatible server-to-server POST/Bearer logout endpoint; it is not a
+browser end-session URL. Local sessions are revoked before provider requests, and logout failures do not skip token
+revocation attempts. `perms` is a bounded provider-specific JSON object, not a replacement for `scopes` or a guarantee
+that every provider accepts it. `reuse_authorization` requests OpenID Connect silent login and permits one fresh
+interactive fallback; the provider still decides whether consent is required.
 
 Public provider discovery and private connection status use binary protobuf. The unified settings API uses
 `OAuthSettings`; writes require `replace_providers: true`. Refer to [authentication API](../api/authentication.md) for

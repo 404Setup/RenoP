@@ -24,30 +24,50 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
+	"google.golang.org/protobuf/proto"
 
 	"renop/pkg/id"
 
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/token"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
-func apiTokenJSONRequest(t *testing.T, app *fiber.App, method, path, sessionToken string, body any) *http.Response {
+func apiTokenRequest(t *testing.T, app *fiber.App, method, path, sessionToken string, body any) *http.Response {
 	t.Helper()
-	var payload bytes.Buffer
+	var payload []byte
+	contentType := protohttp.ContentType
 	if body != nil {
-		require.NoError(t, json.NewEncoder(&payload).Encode(body))
+		var err error
+		if message, ok := body.(proto.Message); ok {
+			payload, err = proto.Marshal(message)
+		} else {
+			contentType = fiber.MIMEApplicationJSON
+			payload, err = json.MarshalOf(body)
+		}
+		require.NoError(t, err)
 	}
-	request := httptest.NewRequest(method, path, &payload)
-	request.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	request := httptest.NewRequest(method, path, bytes.NewReader(payload))
+	request.Header.Set(fiber.HeaderContentType, contentType)
 	if sessionToken != "" {
 		request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionToken})
 	}
 	response, err := app.Test(request)
 	require.NoError(t, err)
 	return response
+}
+
+func readAuthProtoResponse(t *testing.T, response *http.Response, message proto.Message) {
+	t.Helper()
+	require.Equal(t, protohttp.ContentType, response.Header.Get(fiber.HeaderContentType))
+	payload, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(payload, message))
 }
 
 func TestFineGrainedAPITokenRoutesAndAuthorizationBoundaries(t *testing.T) {
@@ -88,14 +108,10 @@ func TestFineGrainedAPITokenRoutesAndAuthorizationBoundaries(t *testing.T) {
 	app.Post("/files/artifact", func(c fiber.Ctx) error { return c.SendString(GetUser(c).Username) })
 	app.Get("/automation", func(c fiber.Ctx) error { return c.SendString(GetUser(c).Username) })
 
-	response := apiTokenJSONRequest(t, app, http.MethodGet, "/api/auth/profile/api-tokens/scopes", sessionToken, nil)
+	response := apiTokenRequest(t, app, http.MethodGet, "/api/auth/profile/api-tokens/scopes", sessionToken, nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var scopeResult struct {
-		Scopes      []string          `json:"scopes"`
-		TargetKinds map[string]string `json:"target_kinds"`
-		TargetLimit int               `json:"target_limit"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&scopeResult))
+	var scopeResult pb.APITokenScopes
+	readAuthProtoResponse(t, response, &scopeResult)
 	require.NoError(t, response.Body.Close())
 	assert.Contains(t, scopeResult.Scopes, core.APITokenScopeRepositoryRead)
 	assert.Contains(t, scopeResult.Scopes, core.APITokenScopeTeamManage)
@@ -107,25 +123,26 @@ func TestFineGrainedAPITokenRoutesAndAuthorizationBoundaries(t *testing.T) {
 	assert.NotContains(t, scopeResult.Scopes, core.APITokenScopeAdminSettings)
 	assert.Equal(t, "repository", scopeResult.TargetKinds[core.APITokenScopeRepositoryRead])
 	assert.Equal(t, "team", scopeResult.TargetKinds[core.APITokenScopeTeamManage])
-	assert.Equal(t, core.MaxAPITokenTargets, scopeResult.TargetLimit)
+	assert.EqualValues(t, core.MaxAPITokenTargets, scopeResult.TargetLimit)
 
 	expiresAt := time.Now().Add(24 * time.Hour).UnixMilli()
-	response = apiTokenJSONRequest(t, app, http.MethodPost, "/api/auth/profile/api-tokens", sessionToken, map[string]any{
-		"name": "Read automation", "scopes": []string{core.APITokenScopeRepositoryRead},
-		"targets": map[string][]string{core.APITokenScopeRepositoryRead: {"files"}}, "expires_at": expiresAt,
+	response = apiTokenRequest(t, app, http.MethodPost, "/api/auth/profile/api-tokens", sessionToken,
+		map[string]any{"name": "JSON must not be accepted", "scopes": []string{core.APITokenScopeRepositoryRead}})
+	require.Equal(t, http.StatusUnsupportedMediaType, response.StatusCode)
+	require.NoError(t, response.Body.Close())
+	response = apiTokenRequest(t, app, http.MethodPost, "/api/auth/profile/api-tokens", sessionToken, &pb.APITokenRequest{
+		Name: "Read automation", Scopes: []string{core.APITokenScopeRepositoryRead},
+		Targets: map[string]*pb.APITokenTargetValues{core.APITokenScopeRepositoryRead: {Values: []string{"files"}}}, ExpiresAt: &expiresAt,
 	})
 	require.Equal(t, http.StatusCreated, response.StatusCode)
 	assert.Equal(t, "no-store", response.Header.Get(fiber.HeaderCacheControl))
-	var created struct {
-		Token  core.APIToken `json:"token"`
-		Secret string        `json:"secret"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&created))
+	var created pb.APITokenResult
+	readAuthProtoResponse(t, response, &created)
 	require.NoError(t, response.Body.Close())
 	assert.True(t, len(created.Secret) == len("rnp_pat_")+43)
 	assert.True(t, bytes.HasPrefix([]byte(created.Secret), []byte("rnp_pat_")))
 	assert.Equal(t, []string{core.APITokenScopeRepositoryRead}, created.Token.Scopes)
-	assert.Equal(t, []string{"files"}, created.Token.Targets[core.APITokenScopeRepositoryRead])
+	assert.Equal(t, []string{"files"}, created.Token.Targets[core.APITokenScopeRepositoryRead].Values)
 	request := httptest.NewRequest(http.MethodGet, "/api/auth/profile/api-tokens", nil)
 	request.Header.Set(fiber.HeaderAuthorization, "Bearer "+created.Secret)
 	response, err = app.Test(request)
@@ -173,13 +190,13 @@ func TestFineGrainedAPITokenRoutesAndAuthorizationBoundaries(t *testing.T) {
 
 	request = httptest.NewRequest(http.MethodGet, "/automation", nil)
 	request.SetBasicAuth("alice", created.Secret)
-	response, err = app.Test(request)
+	response, err = app.Test(request, fiber.TestConfig{Timeout: 10 * time.Second})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 	request = httptest.NewRequest(http.MethodGet, "/files/artifact", nil)
 	request.SetBasicAuth("alice", created.Secret)
-	response, err = app.Test(request)
+	response, err = app.Test(request, fiber.TestConfig{Timeout: 10 * time.Second})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, response.StatusCode)
 	require.NoError(t, response.Body.Close())
@@ -197,60 +214,58 @@ func TestFineGrainedAPITokenRoutesAndAuthorizationBoundaries(t *testing.T) {
 	assert.Equal(t, http.StatusOK, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 
-	response = apiTokenJSONRequest(t, app, http.MethodPost, "/api/auth/profile/api-tokens", sessionToken, map[string]any{
-		"name": "Escalation", "scopes": []string{core.APITokenScopeAdminSettings},
+	response = apiTokenRequest(t, app, http.MethodPost, "/api/auth/profile/api-tokens", sessionToken, &pb.APITokenRequest{
+		Name: "Escalation", Scopes: []string{core.APITokenScopeAdminSettings},
 	})
 	assert.Equal(t, http.StatusBadRequest, response.StatusCode)
 	require.NoError(t, response.Body.Close())
-	response = apiTokenJSONRequest(t, app, http.MethodPost, "/api/auth/profile/api-tokens", sessionToken, map[string]any{
-		"name": core.LegacyAPITokenNamePrefix + "spoof", "scopes": []string{core.APITokenScopeRepositoryRead},
+	response = apiTokenRequest(t, app, http.MethodPost, "/api/auth/profile/api-tokens", sessionToken, &pb.APITokenRequest{
+		Name: core.LegacyAPITokenNamePrefix + "spoof", Scopes: []string{core.APITokenScopeRepositoryRead},
 	})
 	assert.Equal(t, http.StatusBadRequest, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 
-	response = apiTokenJSONRequest(t, app, http.MethodGet, "/api/auth/profile/api-tokens", sessionToken, nil)
+	response = apiTokenRequest(t, app, http.MethodGet, "/api/auth/profile/api-tokens", sessionToken, nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var listed struct {
-		Tokens []core.APIToken `json:"tokens"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&listed))
+	var listed pb.APITokenList
+	readAuthProtoResponse(t, response, &listed)
 	require.NoError(t, response.Body.Close())
 	require.Len(t, listed.Tokens, 1)
-	assert.NotContains(t, string(mustJSONMarshal(t, listed)), created.Secret)
+	assert.NotContains(t, string(mustJSONMarshal(t, &listed)), created.Secret)
 
-	response = apiTokenJSONRequest(t, app, http.MethodPut,
-		"/api/auth/profile/api-tokens/"+created.Token.ID+"/state", sessionToken,
-		map[string]any{"disabled": true})
+	response = apiTokenRequest(t, app, http.MethodPut,
+		"/api/auth/profile/api-tokens/"+created.Token.Id+"/state", sessionToken,
+		&pb.APITokenState{Disabled: new(true)})
 	assert.Equal(t, http.StatusOK, response.StatusCode)
 	require.NoError(t, response.Body.Close())
-	response = apiTokenJSONRequest(t, app, http.MethodGet, "/api/auth/profile/api-tokens", sessionToken, nil)
+	response = apiTokenRequest(t, app, http.MethodGet, "/api/auth/profile/api-tokens", sessionToken, nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	listed.Tokens = nil
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&listed))
+	readAuthProtoResponse(t, response, &listed)
 	require.NoError(t, response.Body.Close())
 	require.Len(t, listed.Tokens, 1)
 	assert.True(t, listed.Tokens[0].Disabled)
 	request = httptest.NewRequest(http.MethodGet, "/files/artifact", nil)
 	request.SetBasicAuth("alice", created.Secret)
-	response, err = app.Test(request)
+	response, err = app.Test(request, fiber.TestConfig{Timeout: 10 * time.Second})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusUnauthorized, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 
-	response = apiTokenJSONRequest(t, app, http.MethodPut,
-		"/api/auth/profile/api-tokens/"+created.Token.ID+"/state", sessionToken,
-		map[string]any{"disabled": false})
+	response = apiTokenRequest(t, app, http.MethodPut,
+		"/api/auth/profile/api-tokens/"+created.Token.Id+"/state", sessionToken,
+		&pb.APITokenState{Disabled: new(false)})
 	assert.Equal(t, http.StatusOK, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 	request = httptest.NewRequest(http.MethodGet, "/files/artifact", nil)
 	request.SetBasicAuth("alice", created.Secret)
-	response, err = app.Test(request)
+	response, err = app.Test(request, fiber.TestConfig{Timeout: 10 * time.Second})
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 
-	response = apiTokenJSONRequest(t, app, http.MethodDelete,
-		"/api/auth/profile/api-tokens/"+created.Token.ID, sessionToken, nil)
+	response = apiTokenRequest(t, app, http.MethodDelete,
+		"/api/auth/profile/api-tokens/"+created.Token.Id, sessionToken, nil)
 	assert.Equal(t, http.StatusNoContent, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 	request = httptest.NewRequest(http.MethodGet, "/automation", nil)

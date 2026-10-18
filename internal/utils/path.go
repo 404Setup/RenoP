@@ -14,99 +14,21 @@ package utils
 import (
 	"bytes"
 	"encoding/xml"
-	"errors"
-	"io"
-	"net/url"
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"time"
-	"unicode"
-	"unicode/utf8"
+
+	"renop/pkg/fsutil"
 )
 
 // RemoveAll removes path and any children it contains with retry logic on Windows.
 func RemoveAll(path string) error {
-	var err error
-	for range 5 {
-		err = os.RemoveAll(path)
-		if err == nil || errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if runtime.GOOS != "windows" {
-			return err
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return err
+	return fsutil.RemoveAll(path)
 }
 
 // SafeRename uses native replacement semantics with retry logic on Windows and fallback
 // copy-then-delete across filesystems or transient concurrent locks.
 func SafeRename(oldpath, newpath string) error {
-	if err := os.MkdirAll(filepath.Dir(newpath), 0755); err != nil {
-		return err
-	}
-	var err error
-	for attempt := range 8 {
-		err = os.Rename(oldpath, newpath)
-		if err == nil {
-			return nil
-		}
-		if errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		time.Sleep(time.Duration(10*(attempt+1)) * time.Millisecond)
-	}
-	// Fallback for cross-device links or persistent locking
-	if _, statErr := os.Stat(oldpath); statErr == nil {
-		if copyErr := copyAndReplace(oldpath, newpath); copyErr == nil {
-			_ = os.Remove(oldpath)
-			return nil
-		}
-	}
-	return err
-}
-
-func copyAndReplace(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-
-	parent := filepath.Dir(dst)
-	tmpDst, err := os.CreateTemp(parent, "renop-safe-rename-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmpDst.Name()
-	defer func() {
-		_ = os.Remove(tmpName)
-	}()
-
-	if _, err := io.Copy(tmpDst, in); err != nil {
-		_ = tmpDst.Close()
-		return err
-	}
-	if err := tmpDst.Sync(); err != nil {
-		_ = tmpDst.Close()
-		return err
-	}
-	if err := tmpDst.Close(); err != nil {
-		return err
-	}
-
-	var renameErr error
-	for attempt := range 8 {
-		renameErr = os.Rename(tmpName, dst)
-		if renameErr == nil {
-			return nil
-		}
-		time.Sleep(time.Duration(10*(attempt+1)) * time.Millisecond)
-	}
-	return renameErr
+	return fsutil.SafeRename(oldpath, newpath)
 }
 
 func EscapeXML(s string) string {
@@ -122,76 +44,8 @@ func GetS3Key(path string) string {
 	return s3Key
 }
 
-func isReservedDeviceName(part string) bool {
-	before, _, ok := strings.Cut(part, ".")
-	base := part
-	if ok {
-		base = before
-	}
-	baseLower := strings.ToLower(base)
-	switch baseLower {
-	case "con", "prn", "aux", "nul",
-		"com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
-		"lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9":
-		return true
-	}
-	return false
-}
-
 func SanitizePath(path string) (string, bool) {
-	if path == "" {
-		return "", true
-	}
-	if !utf8.ValidString(path) {
-		return "", false
-	}
-
-	var builder strings.Builder
-	builder.Grow(len(path))
-
-	start := 0
-	n := len(path)
-	for start < n {
-		end := strings.IndexByte(path[start:], '/')
-		var part string
-		if end == -1 {
-			part = path[start:]
-			start = n
-		} else {
-			part = path[start : start+end]
-			start = start + end + 1
-		}
-
-		if part == "" || part == "." {
-			continue
-		}
-
-		decoded, err := url.PathUnescape(part)
-		if err != nil || !utf8.ValidString(decoded) {
-			return "", false
-		}
-		part = decoded
-
-		if part == "" || part == "." {
-			continue
-		}
-		if part == ".." || strings.ContainsAny(part, `/\`) ||
-			strings.HasSuffix(part, " ") || strings.HasSuffix(part, ".") ||
-			isReservedDeviceName(part) {
-			return "", false
-		}
-		for _, r := range part {
-			if unicode.IsControl(r) || strings.ContainsRune(`\:%*?#"<>|`, r) {
-				return "", false
-			}
-		}
-		if builder.Len() > 0 {
-			builder.WriteByte('/')
-		}
-		builder.WriteString(part)
-	}
-
-	return builder.String(), true
+	return fsutil.SanitizePath(path)
 }
 
 func IsValidRepositoryName(name string) bool {
@@ -302,11 +156,5 @@ func IsPreviewableTextFile(path string) bool {
 }
 
 func IsSubPath(basePath, targetPath string) bool {
-	cleanBase := filepath.Clean(basePath)
-	cleanTarget := filepath.Clean(targetPath)
-	rel, err := filepath.Rel(cleanBase, cleanTarget)
-	if err != nil || strings.HasPrefix(rel, "..") || rel == ".." {
-		return false
-	}
-	return true
+	return fsutil.IsSubPath(basePath, targetPath)
 }

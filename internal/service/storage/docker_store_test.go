@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"renop/pkg/hex"
@@ -23,7 +24,7 @@ import (
 
 	"renop/internal/core"
 	"renop/internal/service/docker"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 )
 
 func TestDockerStoreDiskOperations(t *testing.T) {
@@ -154,7 +155,10 @@ func TestDockerStoreDiskOperations(t *testing.T) {
 	if err := store.PutManifest(state, repoName, imageName, wrongManifestDigest, manifestData); !errors.Is(err, docker.ErrManifestDigestMismatch) {
 		t.Fatalf("mismatched PutManifest error = %v", err)
 	}
-	manifestPath := store.(*dockerStore).manifestPath(repoName, imageName, manifestDigest)
+	manifestPath, err := store.(*dockerStore).manifestPath(repoName, imageName, manifestDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o755); err != nil {
 		t.Fatalf("create oversized manifest directory: %v", err)
 	}
@@ -191,5 +195,81 @@ func TestDockerStoreCommitDigestMismatch(t *testing.T) {
 	_, err = store.CommitBlob(state, repoName, uploadUUID, wrongDigest)
 	if err == nil {
 		t.Fatal("expected CommitBlob to fail on digest mismatch")
+	}
+}
+
+func TestDockerStoreMissingUploadDoesNotCreateStagingFile(t *testing.T) {
+	store := NewDockerStore(storageTestTempDir(t))
+	staged, err := store.StageBlob("docker-repo", "existing-upload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.Close(); err != nil {
+		t.Fatal(err)
+	}
+	missing, err := store.GetStagedBlob("docker-repo", "missing-upload")
+	if missing != nil {
+		_ = missing.Close()
+	}
+	if !errors.Is(err, core.ErrDockerBlobUploadNotFound) {
+		t.Fatalf("missing upload error = %v", err)
+	}
+	missingPath, err := store.(*dockerStore).stagingPath("docker-repo", "missing-upload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(missingPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing upload created a staging file: %v", err)
+	}
+}
+
+func TestDockerStoreUploadPathCannotEscapeStaging(t *testing.T) {
+	storagePath := storageTestTempDir(t)
+	store := NewDockerStore(storagePath)
+	protectedPath := filepath.Join(storagePath, "docker-repo", "protected-file")
+	if err := os.MkdirAll(filepath.Dir(protectedPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(protectedPath, []byte("protected"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := store.StageBlob("docker-repo", "existing-upload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := staged.Close(); err != nil {
+		t.Fatal(err)
+	}
+	escaped, err := store.GetStagedBlob("docker-repo", "../protected-file")
+	if escaped != nil {
+		_ = escaped.Close()
+	}
+	if !errors.Is(err, core.ErrDockerBlobUploadNotFound) {
+		t.Fatalf("traversal upload opened a file outside staging: %v", err)
+	}
+}
+
+func TestDockerStoreRejectsEscapingStorageKeys(t *testing.T) {
+	storagePath := storageTestTempDir(t)
+	store := NewDockerStore(storagePath)
+	protectedPath := filepath.Join(storagePath, "protected-file")
+	if err := os.WriteFile(protectedPath, []byte("protected"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reader, _, _, err := store.OpenBlob("docker-repo", "sha256:../../../protected-file")
+	if reader != nil {
+		_ = reader.Close()
+	}
+	if !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("invalid blob digest read outside its storage directory: %v", err)
+	}
+	if err := store.DeleteBlob(core.NewAppState(), "../outside", docker.CalculateDigest(nil)); !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("invalid repository deletion error = %v", err)
+	}
+	if _, _, err := store.OpenManifest("docker-repo", "../../outside", docker.CalculateDigest(nil)); !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("invalid manifest path error = %v", err)
+	}
+	if content, err := os.ReadFile(protectedPath); err != nil || string(content) != "protected" {
+		t.Fatalf("protected file changed: %q, %v", content, err)
 	}
 }

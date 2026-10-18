@@ -125,14 +125,22 @@ func (db *DB) mavenViewerID(username string) (string, error) {
 
 func mavenInspectCondition(alias, userID string, moderated []string, args *[]any) string {
 	*args = append(*args, userID, userID)
-	return `(EXISTS (SELECT 1 FROM maven_domain_members m WHERE m.repository = '' AND m.domain = ` + alias + `.domain AND m.user_id = ?)
-		OR EXISTS (SELECT 1 FROM maven_domains d JOIN super_team_members m ON m.team_prefix = d.super_team_prefix
-		WHERE d.repository = '' AND d.domain = ` + alias + `.domain AND m.user_id = ?)
+	return `(` + alias + `.domain IN (SELECT domain FROM maven_domain_members WHERE repository = '' AND user_id = ?)
+		OR ` + alias + `.domain IN (SELECT d.domain FROM maven_domains d JOIN super_team_members m ON m.team_prefix = d.super_team_prefix
+		WHERE d.repository = '' AND m.user_id = ?)
 		OR ` + resourceRepositoryCondition(alias+".repository", normalizeResourceRepositories(moderated), args) + `)`
 }
 
 // mavenReadCondition includes explicit L0 members and either bound global team.
 func (db *DB) mavenReadCondition(alias, version, userID string, moderated []string, args *[]any) string {
+	if db.ClickHouse != nil {
+		locks := resourceLocksQuery("maven")
+		return `(((` + alias + `.repository, ` + db.mavenResourceName(alias) + `) NOT IN
+			(SELECT repository, resource_name FROM ` + locks + ` WHERE format = 'maven' AND mode = 'read' AND version = '')
+			AND (` + alias + `.repository, ` + db.mavenResourceName(alias) + `, ` + version + `) NOT IN
+			(SELECT repository, resource_name, LOWER(version) FROM ` + locks + ` WHERE format = 'maven' AND mode = 'read'))
+			OR ` + mavenInspectCondition(alias, userID, moderated, args) + `)`
+	}
 	return `(NOT EXISTS (SELECT 1 FROM ` + resourceLocksQuery("maven") + ` l WHERE l.format = 'maven' AND l.mode = 'read'
 		AND l.repository = ` + alias + `.repository AND l.resource_name = ` + db.mavenResourceName(alias) + `
 		AND (l.version = '' OR ` + resourceLockVersionColumn("maven", "l.version") + ` = ` + version + `))

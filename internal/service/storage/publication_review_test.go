@@ -22,24 +22,23 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
-	"renop/internal/testutil/tickettest"
+	"renop/internal/service/ticket/tickettest"
+	"renop/internal/storage/index"
 )
 
 func TestProcessUploadedFileAppliesReviewForChunkedAndDirectCallers(t *testing.T) {
 	state, _, repo, storagePath := setupGPGUploadState(t)
 	repo.RequireGPGSignature = false
 	repo.PublicationReview = config.PublicationReviewEveryVersion
-	previousCandidate := MavenPublicationReviewCandidate
-	previousProcessor := MavenPublicationProcessor
+	previousHooks := GetMavenHooks()
 	t.Cleanup(func() {
-		MavenPublicationReviewCandidate = previousCandidate
-		MavenPublicationProcessor = previousProcessor
+		ConfigureMavenHooks(previousHooks)
 	})
-	MavenPublicationReviewCandidate = func(path string) bool {
+	updatedHooks := previousHooks
+	updatedHooks.PublicationReviewCandidate = func(path string) bool {
 		return path == "com/example/demo/1.0.0/demo-1.0.0.jar"
 	}
-	MavenPublicationProcessor = func(_ *core.AppState, received *config.Repository, username string,
+	updatedHooks.PublicationProcessor = func(_ *core.AppState, received *config.Repository, username string,
 		files []*core.ReviewFile,
 	) (*core.PublicationReviewResult, error) {
 		assert.Equal(t, repo, received)
@@ -48,12 +47,14 @@ func TestProcessUploadedFileAppliesReviewForChunkedAndDirectCallers(t *testing.T
 		assert.Equal(t, "com/example/demo/1.0.0/demo-1.0.0.jar", files[0].Path)
 		return &core.PublicationReviewResult{Pending: true, TaskID: "review-id"}, nil
 	}
+	ConfigureMavenHooks(updatedHooks)
 	tempPath := filepath.Join(storagePath, "chunk.tmp")
-	require.NoError(t, os.WriteFile(tempPath, []byte("artifact"), 0600))
+	artifact := mavenTestArchive(t, "artifact")
+	require.NoError(t, os.WriteFile(tempPath, artifact, 0600))
 	target := filepath.Join(storagePath, "releases", "com", "example", "demo", "1.0.0", "demo-1.0.0.jar")
 	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0755))
 	result, err := ProcessUploadedFile(context.Background(), state, repo, &PreparedUpload{
-		LocalFilePath: target, TempPath: tempPath, Username: "alice", FileSize: 8,
+		LocalFilePath: target, TempPath: tempPath, Username: "alice", FileSize: int64(len(artifact)),
 		ModTime: time.Now().UnixNano(),
 	})
 	require.NoError(t, err)

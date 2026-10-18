@@ -20,15 +20,16 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/captcha"
 	"renop/internal/service/legal"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
@@ -141,6 +142,7 @@ func startOAuth(c fiber.Ctx, state *core.AppState) error {
 	}
 	record := core.TransientAuthState{Provider: p.ID, Intent: intent, ReturnTo: safeOAuthReturnTo(c.Query("return_to")),
 		Verifier: verifier, ConfigHash: oauthConfigurationHash(p), ExpiresAt: time.Now().Add(githubOAuthStateTTL).UnixMilli()}
+	record.NonInteractive = p.ReuseAuthorization && intent == "login" && p.Issuer != "" && c.Query("interactive") != "1"
 	if intent != "login" && intent != "register" {
 		profile, err := currentSessionProfile(c, state)
 		session, _ := c.Locals("current_session_id").(string)
@@ -172,6 +174,10 @@ func startOAuth(c fiber.Ctx, state *core.AppState) error {
 	if state.Inner.ExternalAuthStates == nil || !state.Inner.ExternalAuthStates.Put(raw, record, time.Now().UnixMilli()) {
 		return passwordResetError(c, 503, "oauth_unavailable")
 	}
+	return redirectOAuthAuthorization(c, p, raw, record)
+}
+
+func redirectOAuthAuthorization(c fiber.Ctx, p config.OAuthProviderConfig, raw string, record core.TransientAuthState) error {
 	authorize, _ := url.Parse(p.AuthorizeURL)
 	query := authorize.Query()
 	query.Set("client_id", p.ClientID)
@@ -181,6 +187,12 @@ func startOAuth(c fiber.Ctx, state *core.AppState) error {
 		query.Set("response_mode", "query")
 	}
 	query.Set("state", raw)
+	if p.Perms != "" {
+		query.Set("perms", p.Perms)
+	}
+	if record.NonInteractive {
+		query.Set("prompt", "none")
+	}
 	if scopes := config.NormalizeOAuthScopes(p.Scopes); scopes != "" {
 		query.Set("scope", scopes)
 	}
@@ -188,7 +200,7 @@ func startOAuth(c fiber.Ctx, state *core.AppState) error {
 		query.Set("nonce", raw)
 	}
 	if !p.DisablePKCE {
-		digest := sha256.Sum256([]byte(verifier))
+		digest := sha256.Sum256([]byte(record.Verifier))
 		query.Set("code_challenge", base64.RawURLEncoding.EncodeToString(digest[:]))
 		query.Set("code_challenge_method", "S256")
 	}
@@ -210,7 +222,24 @@ func finishOAuth(c fiber.Ctx, state *core.AppState) error {
 		return providerOAuthRedirect(c, "/account/login", provider, "state_invalid")
 	}
 	result := func(code string) error { return providerOAuthRedirect(c, record.ReturnTo, provider, code) }
-	if c.Query("error") != "" {
+	if oauthError := c.Query("error"); oauthError != "" {
+		p, configured := state.Inner.Config.Load().Server.OAuthProvider(record.Provider)
+		if configured && record.NonInteractive && oauthConfigurationHash(p) == record.ConfigHash &&
+			(oauthError == "interaction_required" || oauthError == "login_required" || oauthError == "consent_required") {
+			next, err := newOAuthState()
+			if err != nil {
+				return result("oauth_unavailable")
+			}
+			verifier, err := newOAuthState()
+			if err != nil {
+				return result("oauth_unavailable")
+			}
+			record.NonInteractive, record.Verifier = false, verifier
+			if !state.Inner.ExternalAuthStates.Put(next, record, time.Now().UnixMilli()) {
+				return result("oauth_unavailable")
+			}
+			return redirectOAuthAuthorization(c, p, next, record)
+		}
 		return result("provider_denied")
 	}
 	cfg := state.Inner.Config.Load()
@@ -226,7 +255,7 @@ func finishOAuth(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return result("exchange_failed")
 	}
-	defer client.CloseIdleConnections()
+	// Reuse cached OAuth HTTP client connections.
 	ctx, cancel := context.WithTimeout(c.Context(), 25*time.Second)
 	defer cancel()
 	proofStartedAt := time.Now().UnixMilli()
@@ -441,6 +470,9 @@ func disconnectOAuth(c fiber.Ctx, state *core.AppState) error {
 		return c.SendStatus(403)
 	}
 	provider := c.Params("provider")
+	if provider == "github" {
+		return deleteProfileGitHub(c, state)
+	}
 	if len(provider) > 32 {
 		return c.SendStatus(404)
 	}

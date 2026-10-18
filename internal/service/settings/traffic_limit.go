@@ -11,16 +11,17 @@
 package settings
 
 import (
-	"strings"
+	"math"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
-	"renop/internal/utils/protohttp"
-	renopPb "renop/pkg/pb"
+
+	renopPb "github.com/404Setup/RenoP/pkg/pb"
 )
 
 func getTrafficLimitSettings(c fiber.Ctx, state *core.AppState) error {
@@ -51,12 +52,11 @@ func getTrafficLimitSettings(c fiber.Ctx, state *core.AppState) error {
 			RecoveryIntervalS: cfg.Authenticated.RecoveryIntervalS,
 		},
 		MultiThreadMultiplier: cfg.MultiThreadMultiplier,
+		StreamTimeoutSeconds:  cfg.StreamTimeoutSeconds,
+		Enhanced:              &renopPb.EnhancedTrafficConfig{Enabled: cfg.Enhanced.Enabled, AnonymousPercent: cfg.Enhanced.AnonymousPercent, Ipv4Slash24: cfg.Enhanced.IPv4Slash24, Ipv4Slash23: cfg.Enhanced.IPv4Slash23, Ipv4Slash16: cfg.Enhanced.IPv4Slash16},
 	}
 
-	if strings.Contains(c.Get(fiber.HeaderAccept), protohttp.ContentType) {
-		return protohttp.Write(c, msg)
-	}
-	return c.JSON(cfg)
+	return protohttp.Write(c, msg)
 }
 
 func putTrafficLimitSettings(c fiber.Ctx, state *core.AppState) error {
@@ -68,7 +68,7 @@ func putTrafficLimitSettings(c fiber.Ctx, state *core.AppState) error {
 	}
 
 	var newConfig config.TrafficLimitConfig
-	if strings.Contains(c.Get(fiber.HeaderContentType), protohttp.ContentType) {
+	{
 		var protoReq renopPb.TrafficLimitConfig
 		if err := protohttp.Read(c, &protoReq); err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString("Invalid traffic limit settings")
@@ -98,14 +98,24 @@ func putTrafficLimitSettings(c fiber.Ctx, state *core.AppState) error {
 			}
 		}
 		newConfig.MultiThreadMultiplier = protoReq.MultiThreadMultiplier
-	} else {
-		if err := c.Bind().Body(&newConfig); err != nil {
-			return c.Status(fiber.StatusBadRequest).SendString("Invalid traffic limit settings")
+		newConfig.StreamTimeoutSeconds = protoReq.StreamTimeoutSeconds
+		if newConfig.StreamTimeoutSeconds == 0 {
+			newConfig.StreamTimeoutSeconds = 30
 		}
+		newConfig.Enhanced = config.DefaultEnhancedTrafficConfig()
+		if enhanced := protoReq.Enhanced; enhanced != nil {
+			newConfig.Enhanced = config.EnhancedTrafficConfig{Enabled: enhanced.Enabled, AnonymousPercent: enhanced.AnonymousPercent, IPv4Slash24: enhanced.Ipv4Slash24, IPv4Slash23: enhanced.Ipv4Slash23, IPv4Slash16: enhanced.Ipv4Slash16}
+		}
+	}
+	if !validTrafficLimit(newConfig) {
+		return c.Status(fiber.StatusBadRequest).SendString("Invalid traffic limit settings")
 	}
 
 	state.Inner.ConfigWriteLock.Lock()
 	current := state.Inner.Config.Load()
+	if current.IPDatabase.Mode == "disabled" || current.IPDatabase.Mode == "" || (newConfig.Authenticated.IsUnlimited() && newConfig.Unauthenticated.IsUnlimited()) {
+		newConfig.Enhanced.Enabled = false
+	}
 	next := current.DeepCopy()
 	next.TrafficLimit = newConfig
 	err := persistConfigSnapshot(next)
@@ -126,5 +136,31 @@ func putTrafficLimitSettings(c fiber.Ctx, state *core.AppState) error {
 	})
 
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(next.TrafficLimit)
+	return getTrafficLimitSettings(c, state)
+}
+
+func validTrafficLimit(cfg config.TrafficLimitConfig) bool {
+	if cfg.StreamTimeoutSeconds < 0 || cfg.StreamTimeoutSeconds > 86400 {
+		return false
+	}
+	if cfg.Enhanced.AnonymousPercent > 100 {
+		return false
+	}
+	if cfg.Enhanced.Enabled && (cfg.Enhanced.AnonymousPercent == 0 || cfg.Enhanced.IPv4Slash24 == 0 || cfg.Enhanced.IPv4Slash23 == 0 || cfg.Enhanced.IPv4Slash16 == 0) {
+		return false
+	}
+	if math.IsNaN(cfg.MultiThreadMultiplier) || math.IsInf(cfg.MultiThreadMultiplier, 0) || cfg.MultiThreadMultiplier < 1 || cfg.MultiThreadMultiplier > 100 {
+		return false
+	}
+	for _, tier := range []config.TrafficQuotaTier{cfg.Unauthenticated, cfg.Authenticated} {
+		for _, amount := range []float64{tier.HourlyLimitMB, tier.DailyLimitMB, tier.MonthlyLimitMB, tier.RecoveryAmountMB} {
+			if math.IsNaN(amount) || math.IsInf(amount, 0) || amount < 0 || amount >= float64(math.MaxInt64)/(1024*1024) {
+				return false
+			}
+		}
+		if tier.RecoveryIntervalS < 0 || tier.RecoveryIntervalS > math.MaxInt64/1000 {
+			return false
+		}
+	}
+	return true
 }

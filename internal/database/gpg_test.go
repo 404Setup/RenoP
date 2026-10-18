@@ -22,7 +22,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func newGPGDatabase(t *testing.T) *database.DB {

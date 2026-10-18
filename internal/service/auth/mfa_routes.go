@@ -14,22 +14,24 @@ import (
 	"crypto/rand"
 	"errors"
 	"net/url"
+	"renop/internal/pbconv"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/legal"
-	"renop/internal/utils/protohttp"
 	"renop/pkg/base32"
-	"renop/pkg/pb"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/skip2/go-qrcode"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 type mfaVerifyTOTPRequest struct {
@@ -65,6 +67,9 @@ func setupMFARoutes(auth fiber.Router, state *core.AppState) {
 }
 
 func readMFARequest[T any](c fiber.Ctx, request *T) error {
+	if len(c.Body()) == 0 {
+		return nil
+	}
 	err := readPasswordResetRequest(c, request)
 	if err != nil && !errors.Is(err, fiber.ErrRequestEntityTooLarge) && !errors.Is(err, fiber.ErrUnsupportedMediaType) {
 		return fiber.ErrBadRequest
@@ -100,8 +105,11 @@ func getMFAChallenge(c fiber.Ctx, state *core.AppState) error {
 		return mfaError(c, err)
 	}
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"totp": mfa.Secret != "", "passkey": mfa.Passkey && challenge.method != "fido",
-		"expires_at": challenge.createdAt.Add(mfaTTL).UnixMilli()})
+	return protohttp.Write(c, &pb.MFAChallengeResponse{
+		Totp:      mfa.Secret != "",
+		Passkey:   mfa.Passkey && challenge.method != "fido",
+		ExpiresAt: challenge.createdAt.Add(mfaTTL).UnixMilli(),
+	})
 }
 
 func completeMFALogin(c fiber.Ctx, state *core.AppState, challenge *mfaChallenge, factor string) error {
@@ -130,15 +138,15 @@ func completeMFALogin(c fiber.Ctx, state *core.AppState, challenge *mfaChallenge
 		return mfaError(c, err)
 	}
 	setPrivateResponseHeaders(c)
-	return protohttp.Write(c, pb.FromSessionDetails(CreateSessionDetails(user, "")))
+	return protohttp.Write(c, pbconv.FromSessionDetails(CreateSessionDetailsForState(state, user, "", CurrentSessionToken(c))))
 }
 
 func verifyMFATOTP(c fiber.Ctx, state *core.AppState) error {
 	if err := legal.RequireConsent(c, state); err != nil {
 		return err
 	}
-	var request mfaVerifyTOTPRequest
-	if err := readMFARequest(c, &request); err != nil {
+	var request pb.MFAVerifyTOTPRequest
+	if err := protohttp.Read(c, &request); err != nil {
 		return err
 	}
 	challenge, mfa, err := currentMFAChallenge(c, state)
@@ -161,10 +169,6 @@ func verifyMFATOTP(c fiber.Ctx, state *core.AppState) error {
 }
 
 func beginMFAPasskey(c fiber.Ctx, state *core.AppState) error {
-	var request struct{}
-	if err := readMFARequest(c, &request); err != nil {
-		return err
-	}
 	challenge, mfa, err := currentMFAChallenge(c, state)
 	if err != nil {
 		return mfaError(c, err)
@@ -190,15 +194,19 @@ func beginMFAPasskey(c fiber.Ctx, state *core.AppState) error {
 		return mfaError(c, core.ErrMFAInvalid)
 	}
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"options": options})
+	optionsJSON, err := json.MarshalOf(options)
+	if err != nil {
+		return mfaError(c, err)
+	}
+	return protohttp.Write(c, &pb.MFAPasskeyBeginResponse{Options: optionsJSON})
 }
 
 func finishMFAPasskey(c fiber.Ctx, state *core.AppState) error {
 	if err := legal.RequireConsent(c, state); err != nil {
 		return err
 	}
-	var request mfaFinishPasskeyRequest
-	if err := readMFARequest(c, &request); err != nil {
+	var request pb.MFAPasskeyFinishRequest
+	if err := protohttp.Read(c, &request); err != nil {
 		return err
 	}
 	challenge, mfa, err := currentMFAChallenge(c, state)
@@ -232,6 +240,10 @@ func recentMFASettingsSession(c fiber.Ctx, state *core.AppState) (string, string
 		return "", "", err
 	}
 	id := c.Locals("current_session_id").(string)
+	if proof, ok := c.Locals("verified_security_mutation").(verifiedSecurityMutation); ok &&
+		proof.state == state && proof.username == user.Username && proof.session == id {
+		return user.Username, id, nil
+	}
 	if c.Cookies(sessionCookieName) != id {
 		return "", "", fiber.ErrForbidden
 	}
@@ -281,12 +293,18 @@ func beginTOTPSetup(c fiber.Ctx, state *core.AppState) error {
 		return mfaError(c, err)
 	}
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"id": id, "secret": secret, "uri": uri, "qr": "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), "expires_at": time.Now().Add(mfaTTL).UnixMilli()})
+	return protohttp.Write(c, &pb.TOTPSetupResponse{
+		Id:        id,
+		Secret:    secret,
+		Uri:       uri,
+		QrDataUrl: "data:image/png;base64," + base64.StdEncoding.EncodeToString(png),
+		ExpiresAt: time.Now().Add(mfaTTL).UnixMilli(),
+	})
 }
 
 func confirmTOTPSetup(c fiber.Ctx, state *core.AppState) error {
-	var request mfaConfirmTOTPRequest
-	if err := readMFARequest(c, &request); err != nil {
+	var request pb.TOTPConfirmRequest
+	if err := protohttp.Read(c, &request); err != nil {
 		return err
 	}
 	username, session, err := recentMFASettingsSession(c, state)
@@ -294,7 +312,7 @@ func confirmTOTPSetup(c fiber.Ctx, state *core.AppState) error {
 		return mfaError(c, err)
 	}
 	mfaChallenges.Lock()
-	entry := mfaChallenges.entries[request.ID]
+	entry := mfaChallenges.entries[request.Id]
 	if entry == nil || entry.state != state || entry.method != "setup" || entry.username != username || entry.session != session || time.Since(entry.createdAt) >= mfaTTL || entry.attempts >= 5 {
 		mfaChallenges.Unlock()
 		return mfaError(c, core.ErrMFAInvalid)
@@ -303,7 +321,7 @@ func confirmTOTPSetup(c fiber.Ctx, state *core.AppState) error {
 	challenge := *entry
 	step := core.VerifyTOTP(challenge.secret, request.Code, time.Now())
 	if step >= 0 {
-		delete(mfaChallenges.entries, request.ID)
+		delete(mfaChallenges.entries, request.Id)
 	}
 	mfaChallenges.Unlock()
 	if step < 0 {
@@ -324,11 +342,11 @@ func confirmTOTPSetup(c fiber.Ctx, state *core.AppState) error {
 }
 
 func updateMFASettings(c fiber.Ctx, state *core.AppState) error {
-	var request mfaUpdateSettingsRequest
-	if err := readMFARequest(c, &request); err != nil {
+	var request pb.UpdateMFASettingsRequest
+	if err := protohttp.Read(c, &request); err != nil {
 		return err
 	}
-	if request.Passkey == nil && request.TOTP == nil || request.TOTP != nil && *request.TOTP {
+	if request.PasskeySecondFactor == nil && request.TotpEnabled == nil || request.TotpEnabled != nil && *request.TotpEnabled {
 		return mfaError(c, core.ErrMFAInvalid)
 	}
 	username, session, err := recentMFASettingsSession(c, state)
@@ -339,10 +357,10 @@ func updateMFASettings(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return mfaError(c, err)
 	}
-	if request.Passkey != nil {
-		mfa.Passkey = *request.Passkey
+	if request.PasskeySecondFactor != nil {
+		mfa.Passkey = *request.PasskeySecondFactor
 	}
-	if request.TOTP != nil {
+	if request.TotpEnabled != nil {
 		mfa.Secret, mfa.LastStep = "", 0
 	}
 	if err := state.GetDB().UpdateMFA(username, mfa.Snapshot, mfa.Secret, mfa.Passkey, mfa.LastStep, session); err != nil {
@@ -362,5 +380,5 @@ func mfaSettingsUpdated(c fiber.Ctx, state *core.AppState, username, detail stri
 		return mfaError(c, err)
 	}
 	setPrivateResponseHeaders(c)
-	return c.JSON(accountSecurityWithConfig(state, security))
+	return protohttp.Write(c, pbconv.AccountSecurityMessage(accountSecurityWithConfig(state, security)))
 }

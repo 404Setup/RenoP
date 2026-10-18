@@ -137,3 +137,60 @@ func handleChecksumFallback(c fiber.Ctx, localFilePath string, state *core.AppSt
 	}
 	return false, nil
 }
+
+// SetChecksumHeaders sets artifact checksum headers (X-Checksum-SHA256, X-Checksum-SHA1, X-Checksum-MD5)
+// when inspecting or downloading a file.
+func SetChecksumHeaders(c fiber.Ctx, localFilePath string, state *core.AppState) {
+	if c == nil || localFilePath == "" || state == nil {
+		return
+	}
+	exts := [...]struct {
+		ext    string
+		header string
+	}{
+		{".sha256", "X-Checksum-SHA256"},
+		{".sha1", "X-Checksum-SHA1"},
+		{".md5", "X-Checksum-MD5"},
+	}
+
+	foundAny := false
+	for _, item := range exts {
+		sidecar := localFilePath + item.ext
+		if state.Inner != nil && state.Inner.FileIndex != nil && state.Inner.FileIndex.HasFile(sidecar) {
+			if data, err := os.ReadFile(sidecar); err == nil {
+				hashStr := strings.TrimSpace(string(data))
+				if hashStr != "" {
+					c.Set(item.header, hashStr)
+					foundAny = true
+				}
+			}
+		}
+	}
+
+	if !foundAny && !IsS3Enabled(localFilePath) {
+		st, err := os.Stat(localFilePath)
+		if err == nil && !st.IsDir() && st.Size() <= 100*1024*1024 {
+			if f, err := os.Open(localFilePath); err == nil {
+				defer f.Close()
+				hMd5 := md5.New()
+				hSha1 := sha1.New()
+				hSha256 := sha256.New()
+				mw := io.MultiWriter(hMd5, hSha1, hSha256)
+				bufPtr := bufferPool128k.Get()
+				_, copyErr := io.CopyBuffer(mw, f, *bufPtr)
+				bufferPool128k.Put(bufPtr)
+				if copyErr == nil {
+					md5Str := hex.EncodeToString(hMd5.Sum(nil))
+					sha1Str := hex.EncodeToString(hSha1.Sum(nil))
+					sha256Str := hex.EncodeToString(hSha256.Sum(nil))
+					c.Set("X-Checksum-SHA256", sha256Str)
+					c.Set("X-Checksum-SHA1", sha1Str)
+					c.Set("X-Checksum-MD5", md5Str)
+					_ = SaveAndUploadChecksum(state, localFilePath, ".sha256", sha256Str)
+					_ = SaveAndUploadChecksum(state, localFilePath, ".sha1", sha1Str)
+					_ = SaveAndUploadChecksum(state, localFilePath, ".md5", md5Str)
+				}
+			}
+		}
+	}
+}

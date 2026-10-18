@@ -36,12 +36,18 @@ func (db *DB) GetSession(sessionToken string) (*core.Session, error) {
 	}
 
 	return db.sessionCache.GetOrLoad(sessionToken, func() (*core.Session, time.Duration, error) {
-		query := `SELECT public_id, username, ip, user_agent, created_at, last_active, login_method FROM sessions WHERE session_token = ?`
+		query := `SELECT public_id, username, ip, user_agent, created_at, last_active, login_method, environment, os, os_version, browser, browser_version, device_model, architecture FROM sessions WHERE session_token = ?`
 		row := db.QueryRow(query, sessionToken)
-		var publicID, username, ip, userAgent, loginMethod string
+		var publicID, username, ip, userAgent, loginMethod, environment string
+		var osName, osVersion, browser, browserVersion, deviceModel, architecture string
 		var createdAt, lastActive int64
-		if scanErr := row.Scan(&publicID, &username, &ip, &userAgent, &createdAt, &lastActive,
-			&loginMethod); errors.Is(scanErr, sql.ErrNoRows) {
+		scanErr := row.Scan(&publicID, &username, &ip, &userAgent, &createdAt, &lastActive,
+			&loginMethod, &environment, &osName, &osVersion, &browser, &browserVersion, &deviceModel, &architecture)
+		if scanErr != nil && !errors.Is(scanErr, sql.ErrNoRows) {
+			fallbackRow := db.QueryRow(`SELECT public_id, username, ip, user_agent, created_at, last_active, login_method, environment FROM sessions WHERE session_token = ?`, sessionToken)
+			scanErr = fallbackRow.Scan(&publicID, &username, &ip, &userAgent, &createdAt, &lastActive, &loginMethod, &environment)
+		}
+		if errors.Is(scanErr, sql.ErrNoRows) {
 			return nil, 30 * time.Second, nil
 		} else if scanErr != nil {
 			return nil, 0, fmt.Errorf("failed to query session (%s...): %w", sessionTokenPrefix(sessionToken), scanErr)
@@ -51,11 +57,49 @@ func (db *DB) GetSession(sessionToken string) (*core.Session, error) {
 		}
 		session := &core.Session{
 			PublicID: publicID, Username: strings.ToLower(username), IP: ip, UserAgent: userAgent,
-			CreatedAt: createdAt, LoginMethod: loginMethod,
+			CreatedAt: createdAt, LoginMethod: loginMethod, Environment: environment,
+			OS: osName, OSVersion: osVersion, Browser: browser, BrowserVersion: browserVersion,
+			DeviceModel: deviceModel, Architecture: architecture,
 		}
 		session.LastActive.Store(lastActive)
 		return session, 15 * time.Minute, nil
 	})
+}
+
+func (db *DB) BindSessionEnvironment(sessionToken, environment string) (string, error) {
+	if len(environment) != 64 || sessionToken == "" {
+		return "", core.ErrMFAInvalid
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE sessions SET environment = ? WHERE session_token = ? AND environment = ''`, environment, sessionToken); err != nil {
+		return "", err
+	}
+	var bound string
+	if err := tx.QueryRow(`SELECT environment FROM sessions WHERE session_token = ?`, sessionToken).Scan(&bound); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	db.sessionCache.Delete(sessionToken)
+	return bound, nil
+}
+
+// UpdateSessionEnvironment updates the bound environment fingerprint of an active session.
+func (db *DB) UpdateSessionEnvironment(sessionToken, environment string) error {
+	if len(environment) != 64 || sessionToken == "" {
+		return core.ErrMFAInvalid
+	}
+	sessionToken = SanitizeInputString(sessionToken, maxSessionTokenLen)
+	if _, err := db.Exec(`UPDATE sessions SET environment = ? WHERE session_token = ?`, environment, sessionToken); err != nil {
+		return err
+	}
+	db.sessionCache.Delete(sessionToken)
+	return nil
 }
 
 func (db *DB) SaveSession(session *core.Session, sessionToken string) error {
@@ -121,6 +165,12 @@ func (db *DB) SaveSession(session *core.Session, sessionToken string) error {
 	if err != nil {
 		return fmt.Errorf("failed to save session (%s): %w", sessionTokenPrefix(sessionToken), err)
 	}
+	if _, err := tx.Exec(`UPDATE sessions SET environment = ?, os = ?, os_version = ?, browser = ?, browser_version = ?, device_model = ?, architecture = ? WHERE session_token = ?`,
+		session.Environment, session.OS, session.OSVersion, session.Browser, session.BrowserVersion, session.DeviceModel, session.Architecture, sessionToken); err != nil {
+		if _, fallbackErr := tx.Exec(`UPDATE sessions SET environment = ? WHERE session_token = ?`, session.Environment, sessionToken); fallbackErr != nil {
+			return fallbackErr
+		}
+	}
 	if session.OAuthGrant != nil {
 		if err := saveSessionOAuthGrantTx(tx, sessionToken, session.OAuthGrant, time.Now().UnixMilli()); err != nil {
 			return err
@@ -148,7 +198,7 @@ func (db *DB) UpdateSessionLastActive(sessionToken string, lastActive int64) err
 	if sess, ok := db.sessionCache.Get(sessionToken); ok && sess != nil {
 		prevActive := sess.LastActive.Load()
 		if lastActive-prevActive < 30000 && prevActive > 0 {
-			sess.LastActive.Store(lastActive)
+			sess.AdvanceLastActive(lastActive)
 			if db.sessionCache.IsRemote() {
 				db.sessionCache.SetIfGeneration(sessionToken, sess, 15*time.Minute, generation)
 			}
@@ -157,12 +207,12 @@ func (db *DB) UpdateSessionLastActive(sessionToken string, lastActive int64) err
 		cachedSession = sess
 	}
 
-	_, err := db.Exec(`UPDATE sessions SET last_active = ? WHERE session_token = ?`, lastActive, sessionToken)
+	_, err := db.Exec(`UPDATE sessions SET last_active = ? WHERE session_token = ? AND last_active < ?`, lastActive, sessionToken, lastActive)
 	if err != nil {
 		return fmt.Errorf("failed to update session last_active (%s...): %w", sessionTokenPrefix(sessionToken), err)
 	}
 	if cachedSession != nil {
-		cachedSession.LastActive.Store(lastActive)
+		cachedSession.AdvanceLastActive(lastActive)
 		if db.sessionCache.IsRemote() {
 			db.sessionCache.SetIfGeneration(sessionToken, cachedSession, 15*time.Minute, generation)
 		}
@@ -220,20 +270,33 @@ func (db *DB) ListUserSessions(username, currentSessionToken string) ([]core.Ses
 	}
 
 	lowerName := strings.ToLower(username)
-	query := `SELECT session_token, public_id, username, ip, user_agent, created_at, last_active, login_method FROM sessions WHERE username = ?`
+	query := `SELECT session_token, public_id, username, ip, user_agent, created_at, last_active, login_method, os, os_version, browser, browser_version, device_model, architecture FROM sessions WHERE username = ?`
 	rows, err := db.Query(query, lowerName)
+	hasClientCols := true
 	if err != nil {
-		return nil, fmt.Errorf("failed to list user sessions (%s): %w", lowerName, err)
+		hasClientCols = false
+		query = `SELECT session_token, public_id, username, ip, user_agent, created_at, last_active, login_method FROM sessions WHERE username = ?`
+		rows, err = db.Query(query, lowerName)
+		if err != nil {
+			return nil, fmt.Errorf("failed to list user sessions (%s): %w", lowerName, err)
+		}
 	}
 	defer rows.Close()
 
 	sessions := make([]core.SessionDto, 0, 8)
 	for rows.Next() {
 		var token, publicID, u, ip, userAgent, loginMethod string
+		var osName, osVersion, browser, browserVersion, deviceModel, architecture string
 		var createdAt, lastActive int64
 
-		if err := rows.Scan(&token, &publicID, &u, &ip, &userAgent, &createdAt, &lastActive, &loginMethod); err != nil {
-			return nil, fmt.Errorf("failed to scan session row: %w", err)
+		if hasClientCols {
+			if err := rows.Scan(&token, &publicID, &u, &ip, &userAgent, &createdAt, &lastActive, &loginMethod, &osName, &osVersion, &browser, &browserVersion, &deviceModel, &architecture); err != nil {
+				return nil, fmt.Errorf("failed to scan session row: %w", err)
+			}
+		} else {
+			if err := rows.Scan(&token, &publicID, &u, &ip, &userAgent, &createdAt, &lastActive, &loginMethod); err != nil {
+				return nil, fmt.Errorf("failed to scan session row: %w", err)
+			}
 		}
 
 		if loginMethod == "" {
@@ -241,15 +304,21 @@ func (db *DB) ListUserSessions(username, currentSessionToken string) ([]core.Ses
 		}
 
 		sessions = append(sessions, core.SessionDto{
-			PublicID:    publicID,
-			Username:    strings.ToLower(u),
-			IP:          ip,
-			UserAgent:   userAgent,
-			CreatedAt:   createdAt,
-			LastActive:  lastActive,
-			ExpiresAt:   lastActive + core.SessionIdleTimeoutMillis,
-			Current:     token != "" && token == currentSessionToken,
-			LoginMethod: loginMethod,
+			PublicID:       publicID,
+			Username:       strings.ToLower(u),
+			IP:             ip,
+			UserAgent:      userAgent,
+			CreatedAt:      createdAt,
+			LastActive:     lastActive,
+			ExpiresAt:      lastActive + core.SessionIdleTimeoutMillis,
+			Current:        token != "" && token == currentSessionToken,
+			LoginMethod:    loginMethod,
+			OS:             osName,
+			OSVersion:      osVersion,
+			Browser:        browser,
+			BrowserVersion: browserVersion,
+			DeviceModel:    deviceModel,
+			Architecture:   architecture,
 		})
 	}
 
@@ -398,7 +467,7 @@ func (db *DB) GetActiveSessions(minActiveTimestamp int64) ([]core.SessionDBDto, 
 		return []core.SessionDBDto{}, nil
 	}
 
-	query := `SELECT session_token, public_id, username, ip, user_agent, created_at, last_active, login_method FROM sessions WHERE last_active >= ?`
+	query := `SELECT session_token, public_id, username, ip, user_agent, created_at, last_active, login_method, environment FROM sessions WHERE last_active >= ?`
 	rows, err := db.Query(query, minActiveTimestamp)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query active sessions: %w", err)
@@ -407,10 +476,10 @@ func (db *DB) GetActiveSessions(minActiveTimestamp int64) ([]core.SessionDBDto, 
 
 	sessions := make([]core.SessionDBDto, 0, 16)
 	for rows.Next() {
-		var token, publicID, username, ip, userAgent, loginMethod string
+		var token, publicID, username, ip, userAgent, loginMethod, environment string
 		var createdAt, lastActive int64
 
-		if err := rows.Scan(&token, &publicID, &username, &ip, &userAgent, &createdAt, &lastActive, &loginMethod); err != nil {
+		if err := rows.Scan(&token, &publicID, &username, &ip, &userAgent, &createdAt, &lastActive, &loginMethod, &environment); err != nil {
 			return nil, fmt.Errorf("failed to scan active session row: %w", err)
 		}
 
@@ -427,6 +496,7 @@ func (db *DB) GetActiveSessions(minActiveTimestamp int64) ([]core.SessionDBDto, 
 			CreatedAt:    createdAt,
 			LastActive:   lastActive,
 			LoginMethod:  loginMethod,
+			Environment:  environment,
 		})
 	}
 

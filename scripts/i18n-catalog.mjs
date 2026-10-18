@@ -20,6 +20,7 @@ const placeholderPattern = /\{([A-Za-z0-9_]+)\}/g;
 const staticTranslationCallPattern = /(?:^|[^A-Za-z0-9_$])t\(\s*(['"])([A-Za-z0-9_.:-]+)\1/g;
 const declarativeTranslationPattern = /\bdata-i18n(?:-(?:title|placeholder|aria-label))?\s*=\s*(['"])([A-Za-z0-9_.:-]+)\1/g;
 const declarativeTranslationObjectPattern = /['"]data-i18n(?:-(?:title|placeholder|aria-label))?['"]\s*:\s*(['"])([A-Za-z0-9_.:-]+)\1/g;
+const settingsSearchEntryPattern = /\b(?:groupLabel|domainLabel|section|sectionDesc|title|desc)\s*:\s*(['"])([A-Za-z0-9_.:-]+)\1/g;
 const ignoredSourceDirectories = new Set(['i18n', 'proto']);
 
 /**
@@ -46,6 +47,7 @@ function listLocaleFragments(i18nDir, locale) {
  * @param {string} i18nDir - Locale catalog root.
  * @param {string} locale - Locale directory name.
  * @param {string} fragment - Fragment file name.
+ * @param {boolean} flat
  * @returns {Promise<{locale: string, fragment: string, translations: object, keys: Set<string>}>} Fragment descriptor.
  */
 async function loadLocaleFragment(i18nDir, locale, fragment, flat = false) {
@@ -118,7 +120,7 @@ function collectTranslationSources(path, files = []) {
     if (!existsSync(path)) return files;
     const info = statSync(path);
     if (info.isFile()) {
-        if (path.endsWith('.js') || path.endsWith('.html')) files.push(path);
+        if (path.endsWith('.js') || path.endsWith('.ts') || path.endsWith('.html')) files.push(path);
         return files;
     }
     if (!info.isDirectory()) return files;
@@ -169,6 +171,9 @@ function validateTranslationReferences(sourceRoots, referenceKeys, issues) {
         indexTranslationPattern(staticTranslationCallPattern, source, label, references);
         indexTranslationPattern(declarativeTranslationPattern, source, label, references);
         indexTranslationPattern(declarativeTranslationObjectPattern, source, label, references);
+        if (label.endsWith('settings/search.js') || label.endsWith('settings/search.ts')) {
+            indexTranslationPattern(settingsSearchEntryPattern, source, label, references);
+        }
     }
     for (const [key, locations] of references) {
         if (!referenceKeys.has(key)) {

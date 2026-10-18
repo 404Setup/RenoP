@@ -21,7 +21,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func TestMavenDomainsMigrateToGlobalOwnership(t *testing.T) {
@@ -73,6 +73,9 @@ func TestMavenDomainsMigrateToGlobalOwnership(t *testing.T) {
 	}
 	assert.Equal(t, core.MavenPermissionOwner, levels["bob"])
 	assert.Equal(t, core.MavenPermissionManage, levels["alice"])
+	var preservedID string
+	require.NoError(t, db.QueryRow(`SELECT user_id FROM maven_domain_members WHERE repository = '' AND domain = ? AND username = ?`, "com.example", "bob").Scan(&preservedID))
+	assert.Equal(t, bob.UserID, preservedID)
 	var invitationID string
 	require.NoError(t, db.SQLDB.QueryRow(`SELECT id FROM maven_domain_invitations
 		WHERE repository = '' AND domain = ? AND recipient = ?`, "com.example", "charlie").Scan(&invitationID))

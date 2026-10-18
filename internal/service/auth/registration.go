@@ -24,13 +24,16 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/locale"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/mail"
 	"renop/internal/service/audit"
 	"renop/internal/service/captcha"
 	"renop/internal/service/legal"
 	"renop/internal/service/mailqueue"
-	"renop/internal/utils"
+	"renop/pkg/locale"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 type registerVerificationCodeRequest struct {
@@ -54,7 +57,7 @@ func setupRegistrationRoutes(auth fiber.Router, state *core.AppState) {
 	auth.Get("/registration/status", func(c fiber.Ctx) error {
 		setPrivateResponseHeaders(c)
 		cfg := state.Inner.Config.Load()
-		return c.JSON(fiber.Map{"enabled": cfg.Registration.Enabled, "email_required": cfg.Mail.Enabled})
+		return protohttp.Write(c, &pb.RegistrationStatusResponse{Enabled: cfg.Registration.Enabled, EmailRequired: cfg.Mail.Enabled})
 	})
 	auth.Get("/registration/pending", func(c fiber.Ctx) error { return getRegistrationPending(c, state) })
 	auth.Post("/registration/code", func(c fiber.Ctx) error { return requestRegistrationCode(c, state) })
@@ -62,7 +65,7 @@ func setupRegistrationRoutes(auth fiber.Router, state *core.AppState) {
 }
 
 func registrationIP(c fiber.Ctx, server *config.ServerConfig) string {
-	address, err := netip.ParseAddr(utils.ExtractIP(c, server))
+	address, err := netip.ParseAddr(httpx.ExtractIP(c, server))
 	if err != nil {
 		return ""
 	}
@@ -178,6 +181,12 @@ func requestRegistrationCode(c fiber.Ctx, state *core.AppState) error {
 	email, valid := core.NormalizeEmail(request.Email)
 	if !valid || email == "" {
 		return passwordResetError(c, 400, "ACCOUNT_EMAIL_INVALID")
+	}
+	if err := mailqueue.ValidateManualMailRequest(c, state, email); err != nil {
+		if errors.Is(err, mailqueue.ErrMailFloodDetected) {
+			return nil
+		}
+		return registrationError(c, err)
 	}
 	capability := registrationCapability(c)
 	var providerPending *core.PendingRegistration

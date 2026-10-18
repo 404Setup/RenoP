@@ -102,66 +102,7 @@ type CheckResult struct {
 	IsRelease          bool   `json:"is_release"`
 }
 
-// ChannelInfoRelease represents information about a single release or preview build.
-type ChannelInfoRelease struct {
-	Version        string              `json:"version"`
-	Commit         string              `json:"commit"`
-	PreviousCommit string              `json:"previous_commit,omitempty"`
-	Channel        string              `json:"channel,omitempty"`
-	Development    bool                `json:"development,omitempty"`
-	PublishedAt    string              `json:"published_at"`
-	Changelog      string              `json:"changelog,omitempty"`
-	Targets        []ChannelInfoTarget `json:"targets,omitempty"`
-}
-
-// ChannelInfo is the hosted update/renop/{channel}/info.json document.
-type ChannelInfo struct {
-	Releases []ChannelInfoRelease `json:"releases"`
-}
-
-// ChannelInfoTarget describes one downloadable operating-system and architecture package.
-type ChannelInfoTarget struct {
-	OS               string `json:"os"`
-	Arch             string `json:"arch"`
-	File             string `json:"file"`
-	SHA256           string `json:"sha256"`
-	Size             int64  `json:"size"`
-	UncompressedSize int64  `json:"uncompressed_size,omitempty"`
-	Format           string `json:"format,omitempty"`
-	Executable       string `json:"executable,omitempty"`
-	DownloadURL      string `json:"download_url,omitempty"`
-}
-
-type GithubReleaseResponse struct {
-	TagName         string `json:"tag_name"`
-	Name            string `json:"name"`
-	PublishedAt     string `json:"published_at"`
-	CreatedAt       string `json:"created_at"`
-	Body            string `json:"body"`
-	TargetCommitish string `json:"target_commitish"`
-}
-
-type GithubCommitPerson struct {
-	Date string `json:"date"`
-}
-
-type GithubCommitDetail struct {
-	Author    GithubCommitPerson `json:"author"`
-	Committer GithubCommitPerson `json:"committer"`
-	Message   string             `json:"message"`
-}
-
-type GithubCommitResponse struct {
-	Sha    string             `json:"sha"`
-	Commit GithubCommitDetail `json:"commit"`
-}
-
 var currentStatePtr atomic.Pointer[UpdateState]
-
-func init() {
-	initialState := &UpdateState{Status: "idle"}
-	currentStatePtr.Store(initialState)
-}
 
 func GetUpdateState() *UpdateState {
 	if inContainer() {

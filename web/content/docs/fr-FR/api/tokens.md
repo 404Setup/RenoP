@@ -19,6 +19,19 @@ La mise à jour du rôle ou des autorisations d'équipe prend effet immédiateme
 
 ## Gérer vos jetons d'API
 
+Les corps des requêtes et réponses utilisent protobuf binaire avec `application/x-protobuf` ; JSON n’est pas accepté.
+Les blocs JSON ci-dessous représentent les champs décodés, pas les données envoyées. La création et la modification
+utilisent `APITokenRequest` et renvoient `APITokenResult`, comme la rotation. Les listes utilisent `APITokenList`
+ou `APITokenScopes` et l’état utilise `APITokenState`. Chaque cible contient un tableau `values`.
+
+Si le compte active un second facteur, toute modification d’un jeton exige une nouvelle vérification. Sans preuve,
+la réponse est HTTP 428 avec `SECURITY_VERIFICATION_REQUIRED`. Envoyez `SecurityVerificationRequest` à
+`POST /api/auth/profile/security/verify`, avec `method`, `path` et les octets d’origine dans `request_body`.
+Utilisez un nouveau code TOTP ou commencez une assertion Passkey secondaire via
+`POST /api/auth/profile/security/passkey/begin`. Lors de la nouvelle tentative, placez le `verification_id` reçu
+dans `X-Renop-Security-Verification`. La preuve expire après une minute et n’autorise qu’une opération précise,
+pour ce compte, cette session et cet état de sécurité du compte.
+
 Les points de terminaison de gestion exigent le cookie HttpOnly `renop_session`. Les jetons d'API, mots de passe et
 paramètres de requête ne peuvent pas administrer les secrets.
 
@@ -50,7 +63,7 @@ ordinaires.
   "name": "CI publishing",
   "scopes": ["repository:read", "repository:publish"],
   "targets": {
-    "repository:publish": ["releases"]
+    "repository:publish": {"values": ["releases"]}
   },
   "expires_at": 1798761600000
 }
@@ -65,7 +78,7 @@ omise crée un jeton sans expiration. Chaque compte peut posséder jusqu'à 50 j
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing",
     "scopes": ["repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   },
@@ -86,7 +99,7 @@ La réponse contient les métadonnées non sensibles et la limite du compte, san
       "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
       "name": "CI publishing",
       "scopes": ["repository:publish", "repository:read"],
-      "targets": {"repository:publish": ["releases"]},
+      "targets": {"repository:publish": {"values": ["releases"]}},
       "created_at": 1787731200000,
       "expires_at": 1798761600000,
       "disabled": false
@@ -107,7 +120,7 @@ Modifiez le nom, les portées ou les cibles restreintes d'un jeton sans altérer
   "name": "CI publishing updated",
   "scopes": ["repository:read", "repository:publish", "package:metadata"],
   "targets": {
-    "repository:publish": ["releases"]
+    "repository:publish": {"values": ["releases"]}
   }
 }
 ```
@@ -120,7 +133,7 @@ Le point de terminaison renvoie les métadonnées mises à jour :
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing updated",
     "scopes": ["package:metadata", "repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   }
@@ -140,7 +153,7 @@ immédiatement.
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing updated",
     "scopes": ["package:metadata", "repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   },

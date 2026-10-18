@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"renop/internal/core"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/repositorygate"
 )
 
 type TokenOpType int
@@ -31,26 +31,32 @@ const (
 )
 
 type TokenOp struct {
-	Type           TokenOpType
-	Name           string
-	NewName        string // used by OpTokenRename
-	Token          *core.AccessToken
-	UpdateFn       func(*core.AccessToken)
-	Nickname       string
-	ChangedAt      int64
-	AccountChanges core.AccountTokenChanges
-	ErrChan        chan error
-	State          *core.AppState // used by OpTokenRename to update sessions
+	Type              TokenOpType
+	Name              string
+	NewName           string // used by OpTokenRename
+	Token             *core.AccessToken
+	UpdateFn          func(*core.AccessToken)
+	Nickname          string
+	ChangedAt         int64
+	ErasePersonalData bool
+	AccountChanges    core.AccountTokenChanges
+	ErrChan           chan error
+	State             *core.AppState // used by OpTokenRename to update sessions
 }
 
 // RetireAccountSync serializes an irreversible account retirement with every repository mutation.
 func RetireAccountSync(state *core.AppState, opChan chan<- TokenOp, name string, retiredAt int64) error {
+	return RetireAccountWithErasureSync(state, opChan, name, retiredAt, false)
+}
+
+func RetireAccountWithErasureSync(state *core.AppState, opChan chan<- TokenOp, name string, retiredAt int64, erasePersonalData bool) error {
 	release := repositorygate.AcquireAllMigrations()
 	defer release()
 	errChan := make(chan error, 1)
 	opChan <- TokenOp{
 		Type: OpTokenRetire, Name: strings.ToLower(strings.TrimSpace(name)),
 		ChangedAt: retiredAt, ErrChan: errChan,
+		ErasePersonalData: erasePersonalData,
 	}
 	return <-errChan
 }
@@ -187,8 +193,18 @@ func StartTokenConsumer(state *core.AppState, opChan <-chan TokenOp) {
 				completeTokenOp(op, core.ErrDatabaseUnavailable)
 				continue
 			}
-			if err := db.RetireAccount(safeName, op.ChangedAt); err != nil {
-				completeTokenOp(op, err)
+			var retirementErr error
+			if op.ErasePersonalData {
+				if eraser, ok := db.(interface{ RetireAccountWithErasure(string, int64) error }); ok {
+					retirementErr = eraser.RetireAccountWithErasure(safeName, op.ChangedAt)
+				} else {
+					retirementErr = core.ErrDatabaseUnavailable
+				}
+			} else {
+				retirementErr = db.RetireAccount(safeName, op.ChangedAt)
+			}
+			if retirementErr != nil {
+				completeTokenOp(op, retirementErr)
 				continue
 			}
 			state.Inner.TokensCount.Add(^uint64(0))

@@ -23,12 +23,14 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
 	"renop/internal/service/captcha"
-	"renop/internal/utils/protohttp"
 	"renop/pkg/id"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 const (
@@ -38,37 +40,6 @@ const (
 	maxUserSuggestions      = 8
 	maxLimitOverride        = 1000
 )
-
-type createRequest struct {
-	Prefix      string           `json:"prefix"`
-	Name        string           `json:"name"`
-	Description string           `json:"description"`
-	Links       core.PublicLinks `json:"links"`
-}
-
-type updateRequest struct {
-	Name        string           `json:"name"`
-	Description string           `json:"description"`
-	Links       core.PublicLinks `json:"links"`
-}
-
-type membersRequest struct {
-	Users []string `json:"users"`
-	Level int      `json:"level"`
-}
-
-type levelRequest struct {
-	Level int `json:"level"`
-}
-
-type visibilityRequest struct {
-	Visible *bool `json:"visible"`
-}
-
-type limitOverrideRequest struct {
-	CreateLimit *int `json:"create_limit"`
-	JoinLimit   *int `json:"join_limit"`
-}
 
 // SetupRoutes registers global-team account and administrator APIs.
 func SetupRoutes(router fiber.Router, state *core.AppState) {
@@ -185,9 +156,7 @@ func listTeams(c fiber.Ctx, state *core.AppState) error {
 		return apiError(c, err)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(fiber.Map{
-		"teams": teams, "total": total, "limit": limit, "offset": offset, "administrator": user.IsManager(),
-	})
+	return protohttp.Write(c, pbconv.FromSuperTeamList(teams, total, limit, offset, user.IsManager()))
 }
 
 func listEligibleTeams(c fiber.Ctx, state *core.AppState) error {
@@ -209,7 +178,7 @@ func listEligibleTeams(c fiber.Ctx, state *core.AppState) error {
 		return apiError(c, err)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(fiber.Map{"teams": teams, "total": total, "limit": limit, "offset": offset})
+	return protohttp.Write(c, pbconv.FromManageableSuperTeams(teams, total, limit, offset))
 }
 
 func listTeamResources(c fiber.Ctx, state *core.AppState) error {
@@ -263,7 +232,7 @@ func listTeamResources(c fiber.Ctx, state *core.AppState) error {
 		return apiError(c, err)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(fiber.Map{"resources": resources, "total": total, "limit": limit, "offset": offset})
+	return protohttp.Write(c, pbconv.FromSuperTeamResources(resources, total, limit, offset))
 }
 
 func createTeam(c fiber.Ctx, state *core.AppState) error {
@@ -271,18 +240,15 @@ func createTeam(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return apiError(c, err)
 	}
-	if len(c.Body()) > maxRequestBytes {
-		return c.SendStatus(fiber.StatusRequestEntityTooLarge)
-	}
-	var request createRequest
-	if err := c.Bind().Body(&request); err != nil {
+	var request pb.CreateSuperTeamRequest
+	if err := protohttp.ReadLimit(c, &request, maxRequestBytes); err != nil {
 		return apiError(c, fiber.ErrBadRequest)
 	}
 	prefix, prefixValid := core.NormalizeSuperTeamPrefix(request.Prefix)
 	name, nameValid := core.NormalizeSuperTeamText(request.Name, core.MaxSuperTeamNameRunes, false)
 	description, descriptionValid := core.NormalizeSuperTeamText(
 		request.Description, core.MaxSuperTeamDescription, true)
-	links, linksValid := core.NormalizePublicLinks(request.Links)
+	links, linksValid := core.NormalizePublicLinks(pbconv.ToSuperTeamLinks(request.Links))
 	if !prefixValid || !nameValid || !descriptionValid || !linksValid {
 		return apiError(c, fiber.ErrBadRequest)
 	}
@@ -302,7 +268,8 @@ func createTeam(c fiber.Ctx, state *core.AppState) error {
 	}
 	auditAction(c, state, audit.ActionSuperTeamCreate, "Prefix: "+team.Prefix)
 	c.Set(fiber.HeaderLocation, "/api/super-teams/"+team.Prefix)
-	return c.Status(fiber.StatusCreated).JSON(team)
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	return protohttp.WriteStatus(c, fiber.StatusCreated, pbconv.FromSuperTeam(team))
 }
 
 func getTeam(c fiber.Ctx, state *core.AppState) error {
@@ -316,7 +283,7 @@ func getTeam(c fiber.Ctx, state *core.AppState) error {
 			return apiError(c, err)
 		}
 		c.Set(fiber.HeaderCacheControl, "no-store")
-		return c.JSON(details)
+		return protohttp.Write(c, pbconv.FromSuperTeamDetails(details))
 	}
 	user := auth.GetUser(c)
 	username := ""
@@ -330,7 +297,7 @@ func getTeam(c fiber.Ctx, state *core.AppState) error {
 		return apiError(c, err)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(details)
+	return protohttp.Write(c, pbconv.FromSuperTeamDetails(details))
 }
 
 func updateTeam(c fiber.Ctx, state *core.AppState) error {
@@ -338,17 +305,14 @@ func updateTeam(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return apiError(c, err)
 	}
-	if len(c.Body()) > maxRequestBytes {
-		return c.SendStatus(fiber.StatusRequestEntityTooLarge)
-	}
-	var request updateRequest
-	if err := c.Bind().Body(&request); err != nil {
+	var request pb.UpdateSuperTeamRequest
+	if err := protohttp.ReadLimit(c, &request, maxRequestBytes); err != nil {
 		return apiError(c, fiber.ErrBadRequest)
 	}
 	name, nameValid := core.NormalizeSuperTeamText(request.Name, core.MaxSuperTeamNameRunes, false)
 	description, descriptionValid := core.NormalizeSuperTeamText(
 		request.Description, core.MaxSuperTeamDescription, true)
-	links, linksValid := core.NormalizePublicLinks(request.Links)
+	links, linksValid := core.NormalizePublicLinks(pbconv.ToSuperTeamLinks(request.Links))
 	if !nameValid || !descriptionValid || !linksValid {
 		return apiError(c, fiber.ErrBadRequest)
 	}
@@ -379,13 +343,10 @@ func addMembers(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return apiError(c, err)
 	}
-	if len(c.Body()) > maxRequestBytes {
-		return c.SendStatus(fiber.StatusRequestEntityTooLarge)
-	}
-	var request membersRequest
-	if err := c.Bind().Body(&request); err != nil || len(request.Users) == 0 ||
-		len(request.Users) > maxInvitationRecipients || request.Level < core.SuperTeamRoleRead ||
-		request.Level > core.SuperTeamRoleOwner {
+	var request pb.SuperTeamMembersRequest
+	if err := protohttp.ReadLimit(c, &request, maxRequestBytes); err != nil || len(request.Users) == 0 ||
+		len(request.Users) > maxInvitationRecipients || request.Level < int32(core.SuperTeamRoleRead) ||
+		request.Level > int32(core.SuperTeamRoleOwner) {
 		return apiError(c, fiber.ErrBadRequest)
 	}
 	prefix, valid := core.NormalizeSuperTeamPrefix(c.Params("prefix"))
@@ -394,18 +355,18 @@ func addMembers(c fiber.Ctx, state *core.AppState) error {
 	}
 	limits := teamConfig(state)
 	if user.IsManager() {
-		if err := state.GetDB().ForceAddSuperTeamMembers(prefix, user.Username, request.Users, request.Level,
+		if err := state.GetDB().ForceAddSuperTeamMembers(prefix, user.Username, request.Users, int(request.Level),
 			limits.CreateLimit, limits.JoinLimit, time.Now().UnixMilli()); err != nil {
 			return apiError(c, err)
 		}
 		auditAction(c, state, audit.ActionSuperTeamMemberAdd,
 			fmt.Sprintf("Prefix: %s, members: %d, role: T%d", prefix, len(request.Users), request.Level))
-		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"added": len(request.Users)})
+		return protohttp.WriteStatus(c, fiber.StatusCreated, pb.StatusOkSuccess())
 	}
 
 	details, err := state.GetDB().GetSuperTeamDetails(prefix, user.Username, false, false)
 	if err != nil || details.Team.RoleLevel < core.SuperTeamRoleManage ||
-		request.Level >= core.SuperTeamRoleManage && details.Team.RoleLevel < core.SuperTeamRoleOwner {
+		int(request.Level) >= core.SuperTeamRoleManage && details.Team.RoleLevel < core.SuperTeamRoleOwner {
 		return apiError(c, core.ErrSuperTeamPermissionDenied)
 	}
 	now := time.Now().UnixMilli()
@@ -424,20 +385,20 @@ func addMembers(c fiber.Ctx, state *core.AppState) error {
 		if state.GetTokenByName(recipient) == nil {
 			return apiError(c, core.ErrUserProfileNotFound)
 		}
-		id := id.New()
+		invitationID := id.New()
 		payload, marshalErr := json.MarshalOf(map[string]any{
-			"prefix": prefix, "inviter": user.Username, "level": request.Level,
+			"prefix": prefix, "inviter": user.Username, "level": int(request.Level),
 		})
 		if marshalErr != nil {
 			return apiError(c, marshalErr)
 		}
 		expiresAt := now + invitationLifetime.Milliseconds()
 		invitations = append(invitations, &core.SuperTeamInvitation{
-			ID: id, TeamPrefix: prefix, Inviter: user.Username, Recipient: recipient,
-			Level: request.Level, CreatedAt: now, ExpiresAt: expiresAt,
+			ID: invitationID, TeamPrefix: prefix, Inviter: user.Username, Recipient: recipient,
+			Level: int(request.Level), CreatedAt: now, ExpiresAt: expiresAt,
 		})
 		messages = append(messages, &core.UserMessage{
-			ID: id, Recipient: recipient, Sender: user.Username, Kind: "super_team_invite", Severity: "info",
+			ID: invitationID, Recipient: recipient, Sender: user.Username, Kind: "super_team_invite", Severity: "info",
 			Title:   "Global team invitation",
 			Body:    fmt.Sprintf("You were invited to global team %s with T%d permission.", prefix, request.Level),
 			Payload: payload, ActionKind: "super_team_invite", ActionStatus: core.MessageActionPending,
@@ -452,7 +413,7 @@ func addMembers(c fiber.Ctx, state *core.AppState) error {
 	}
 	auditAction(c, state, audit.ActionSuperTeamInvite,
 		fmt.Sprintf("Prefix: %s, recipients: %d, role: T%d", prefix, len(invitations), request.Level))
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"invited": len(invitations)})
+	return protohttp.WriteStatus(c, fiber.StatusCreated, pb.StatusOkSuccess())
 }
 
 func setMemberLevel(c fiber.Ctx, state *core.AppState) error {
@@ -460,9 +421,9 @@ func setMemberLevel(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return apiError(c, err)
 	}
-	var request levelRequest
-	if len(c.Body()) > maxRequestBytes || c.Bind().Body(&request) != nil ||
-		request.Level < core.SuperTeamRoleRead || request.Level > core.SuperTeamRoleOwner {
+	var request pb.SuperTeamMemberLevelRequest
+	if protohttp.ReadLimit(c, &request, maxRequestBytes) != nil ||
+		request.Level < int32(core.SuperTeamRoleRead) || request.Level > int32(core.SuperTeamRoleOwner) {
 		return apiError(c, fiber.ErrBadRequest)
 	}
 	prefix := c.Params("prefix")
@@ -470,12 +431,12 @@ func setMemberLevel(c fiber.Ctx, state *core.AppState) error {
 	if target == "" || len(target) > 255 {
 		return apiError(c, fiber.ErrBadRequest)
 	}
-	if err := state.GetDB().SetSuperTeamMemberLevel(prefix, user.Username, target, request.Level, user.IsManager()); err != nil {
+	if err := state.GetDB().SetSuperTeamMemberLevel(prefix, user.Username, target, int(request.Level), user.IsManager()); err != nil {
 		return apiError(c, err)
 	}
 	auditAction(c, state, audit.ActionSuperTeamMemberLevel,
 		fmt.Sprintf("Prefix: %s, member: %s, role: T%d", strings.ToLower(prefix), target, request.Level))
-	return c.JSON(fiber.Map{"ok": true})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }
 
 func setMembershipVisibility(c fiber.Ctx, state *core.AppState) error {
@@ -483,16 +444,16 @@ func setMembershipVisibility(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return apiError(c, err)
 	}
-	var request visibilityRequest
-	if len(c.Body()) > 1024 || c.Bind().Body(&request) != nil || request.Visible == nil {
+	var request pb.SuperTeamMembershipVisibilityRequest
+	if protohttp.ReadLimit(c, &request, 1024) != nil {
 		return apiError(c, fiber.ErrBadRequest)
 	}
 	prefix := c.Params("prefix")
-	if err := state.GetDB().SetSuperTeamMemberVisibility(prefix, user.Username, *request.Visible); err != nil {
+	if err := state.GetDB().SetSuperTeamMemberVisibility(prefix, user.Username, request.Visible); err != nil {
 		return apiError(c, err)
 	}
 	auditAction(c, state, audit.ActionSuperTeamVisibility,
-		fmt.Sprintf("Prefix: %s, visible: %t", strings.ToLower(prefix), *request.Visible))
+		fmt.Sprintf("Prefix: %s, visible: %t", strings.ToLower(prefix), request.Visible))
 	return getTeam(c, state)
 }
 
@@ -548,7 +509,7 @@ func respondInvitation(c fiber.Ctx, state *core.AppState) error {
 		return apiError(c, err)
 	}
 	auditAction(c, state, audit.ActionSuperTeamInvitation, "Invitation: "+invitationID+", decision: "+decision)
-	return c.JSON(fiber.Map{"ok": true})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }
 
 func getOwnLimits(c fiber.Ctx, state *core.AppState) error {
@@ -562,7 +523,7 @@ func getOwnLimits(c fiber.Ctx, state *core.AppState) error {
 		return apiError(c, err)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(status)
+	return protohttp.Write(c, pbconv.FromSuperTeamLimitStatus(status))
 }
 
 func getUserLimits(c fiber.Ctx, state *core.AppState) error {
@@ -579,7 +540,7 @@ func getUserLimits(c fiber.Ctx, state *core.AppState) error {
 		return apiError(c, err)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(status)
+	return protohttp.Write(c, pbconv.FromSuperTeamLimitStatus(status))
 }
 
 func putUserLimits(c fiber.Ctx, state *core.AppState) error {
@@ -590,19 +551,23 @@ func putUserLimits(c fiber.Ctx, state *core.AppState) error {
 	if !user.IsManager() {
 		return apiError(c, core.ErrSuperTeamPermissionDenied)
 	}
-	var request limitOverrideRequest
-	if len(c.Body()) > 2048 || c.Bind().Body(&request) != nil ||
-		request.CreateLimit == nil || request.JoinLimit == nil ||
-		*request.CreateLimit < -1 || *request.JoinLimit < -1 ||
-		*request.CreateLimit > maxLimitOverride || *request.JoinLimit > maxLimitOverride {
+	var msg pb.SuperTeamLimitOverrideRequest
+	if err := protohttp.Read(c, &msg); err != nil {
+		return apiError(c, fiber.ErrBadRequest)
+	}
+	if msg.CreateLimit == nil || msg.JoinLimit == nil ||
+		*msg.CreateLimit < -1 || *msg.JoinLimit < -1 ||
+		*msg.CreateLimit > maxLimitOverride || *msg.JoinLimit > maxLimitOverride {
 		return apiError(c, fiber.ErrBadRequest)
 	}
 	var createLimit, joinLimit *int
-	if *request.CreateLimit >= 0 {
-		createLimit = request.CreateLimit
+	if *msg.CreateLimit >= 0 {
+		val := int(*msg.CreateLimit)
+		createLimit = &val
 	}
-	if *request.JoinLimit >= 0 {
-		joinLimit = request.JoinLimit
+	if *msg.JoinLimit >= 0 {
+		val := int(*msg.JoinLimit)
+		joinLimit = &val
 	}
 	target := strings.ToLower(strings.TrimSpace(c.Params("username")))
 	if err := state.GetDB().SetSuperTeamLimitOverride(target, createLimit, joinLimit, time.Now().UnixMilli()); err != nil {
@@ -623,7 +588,7 @@ func searchUsers(c fiber.Ctx, state *core.AppState) error {
 	}
 	query := strings.ToLower(strings.TrimSpace(c.Query("q")))
 	if query == "" {
-		return protohttp.Write(c, pb.FromUserSearch(nil))
+		return protohttp.Write(c, pbconv.FromUserSearch(nil))
 	}
 	if len(query) > 255 {
 		return apiError(c, fiber.ErrBadRequest)
@@ -633,5 +598,5 @@ func searchUsers(c fiber.Ctx, state *core.AppState) error {
 		return apiError(c, err)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return protohttp.Write(c, pb.FromUserSearch(users))
+	return protohttp.Write(c, pbconv.FromUserSearch(users))
 }

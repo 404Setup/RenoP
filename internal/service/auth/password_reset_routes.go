@@ -19,30 +19,30 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"golang.org/x/crypto/bcrypt"
 
-	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/locale"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/mail"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
-	"renop/internal/service/captcha"
 	"renop/internal/service/mailqueue"
-	"renop/internal/utils"
+	"renop/pkg/locale"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
-type initiatePasswordResetRequest struct {
-	Email string `json:"email"`
-}
-
-type confirmPasswordResetRequest struct {
-	Email       string `json:"email"`
-	Code        string `json:"code"`
-	NewPassword string `json:"new_password"`
+func readPasswordResetRequest[T any](c fiber.Ctx, request *T) error {
+	contentType, _, err := mime.ParseMediaType(c.Get(fiber.HeaderContentType))
+	if err != nil || contentType != fiber.MIMEApplicationJSON {
+		return fiber.ErrUnsupportedMediaType
+	}
+	return httpx.ReadJSONLimited(c, request, 4096)
 }
 
 func setupPasswordResetRoutes(auth fiber.Router, state *core.AppState) {
 	auth.Get("/password-reset/status", func(c fiber.Ctx) error {
 		setPrivateResponseHeaders(c)
-		return c.JSON(fiber.Map{"enabled": state.Inner.Config.Load().Mail.Enabled})
+		return protohttp.Write(c, &pb.PasswordResetStatusResponse{Enabled: state.Inner.Config.Load().Mail.Enabled})
 	})
 	auth.Post("/password-reset/request", func(c fiber.Ctx) error { return requestEmailPasswordReset(c, state) })
 	auth.Post("/password-reset/confirm", func(c fiber.Ctx) error { return confirmEmailPasswordReset(c, state) })
@@ -50,15 +50,7 @@ func setupPasswordResetRoutes(auth fiber.Router, state *core.AppState) {
 
 func passwordResetError(c fiber.Ctx, status int, code string) error {
 	c.Set("X-Renop-Error-Code", code)
-	return c.Status(status).JSON(fiber.Map{"error": code})
-}
-
-func readPasswordResetRequest[T any](c fiber.Ctx, request *T) error {
-	contentType, _, err := mime.ParseMediaType(c.Get(fiber.HeaderContentType))
-	if err != nil || contentType != fiber.MIMEApplicationJSON {
-		return fiber.ErrUnsupportedMediaType
-	}
-	return utils.ReadJSONLimited(c, request, 4096)
+	return protohttp.WriteStatus(c, status, &pb.ErrorMessage{Error: code})
 }
 
 func emailPasswordResetHash(key, email, code string) string {
@@ -71,8 +63,8 @@ func requestEmailPasswordReset(c fiber.Ctx, state *core.AppState) error {
 	if !cfg.Mail.Enabled {
 		return passwordResetError(c, 404, "mail_disabled")
 	}
-	var request initiatePasswordResetRequest
-	if err := readPasswordResetRequest(c, &request); err != nil {
+	var request pb.PasswordResetRequest
+	if err := protohttp.ReadLimit(c, &request, 4096); err != nil {
 		if errors.Is(err, fiber.ErrRequestEntityTooLarge) || errors.Is(err, fiber.ErrUnsupportedMediaType) {
 			return err
 		}
@@ -82,7 +74,19 @@ func requestEmailPasswordReset(c fiber.Ctx, state *core.AppState) error {
 	if !valid || email == "" {
 		return passwordResetError(c, 400, "ACCOUNT_EMAIL_INVALID")
 	}
-	if err := captcha.Require(c, state, config.CaptchaManualMail); err != nil {
+	if err := mailqueue.ValidateManualMailRequest(c, state, email); err != nil {
+		if errors.Is(err, mailqueue.ErrMailFloodDetected) {
+			return nil
+		}
+		if errors.Is(err, mail.ErrRateLimited) {
+			return passwordResetError(c, 429, "mail_manual_rate_limited")
+		}
+		if errors.Is(err, mailqueue.ErrRecipientBlocked) || errors.Is(err, mailqueue.ErrMailAddressMalformed) {
+			return passwordResetError(c, 400, "ACCOUNT_EMAIL_INVALID")
+		}
+		if errors.Is(err, mailqueue.ErrDisabled) {
+			return passwordResetError(c, 404, "mail_disabled")
+		}
 		return err
 	}
 	language, err := state.GetDB().GetEmailLocale(email)
@@ -96,7 +100,7 @@ func requestEmailPasswordReset(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return passwordResetError(c, 503, "mail_unavailable")
 	}
-	ip := utils.ExtractIP(c, &cfg.Server)
+	ip := httpx.ExtractIP(c, &cfg.Server)
 	job, receipt, err := mailqueue.Prepare(cfg.Mail, mailqueue.Request{
 		To: email, Actor: "guest", Scene: "password_reset", IP: ip, Manual: true,
 		ExpiresAt: time.Now().Add(10 * time.Minute).UnixMilli(),
@@ -122,7 +126,7 @@ func requestEmailPasswordReset(c fiber.Ctx, state *core.AppState) error {
 		return passwordResetError(c, status, reason)
 	}
 	mailqueue.Wake(state)
-	return c.Status(202).JSON(receipt)
+	return protohttp.WriteStatus(c, 202, pbconv.FromMailReceipt(receipt.ID, receipt.Status, receipt.Ticket))
 }
 
 func confirmEmailPasswordReset(c fiber.Ctx, state *core.AppState) error {
@@ -131,8 +135,8 @@ func confirmEmailPasswordReset(c fiber.Ctx, state *core.AppState) error {
 	if !cfg.Mail.Enabled {
 		return passwordResetError(c, 404, "mail_disabled")
 	}
-	var request confirmPasswordResetRequest
-	if err := readPasswordResetRequest(c, &request); err != nil {
+	var request pb.PasswordResetConfirmRequest
+	if err := protohttp.ReadLimit(c, &request, 4096); err != nil {
 		if errors.Is(err, fiber.ErrRequestEntityTooLarge) || errors.Is(err, fiber.ErrUnsupportedMediaType) {
 			return err
 		}
@@ -162,8 +166,8 @@ func confirmEmailPasswordReset(c fiber.Ctx, state *core.AppState) error {
 	}
 	audit.Log(state, &core.AuditLogEntry{
 		Username: username, Operator: username, Action: audit.ActionPasswordUpdate,
-		Details: "Password reset with email verification", AuthMethod: "EmailCode", IP: utils.ExtractIP(c, &cfg.Server),
+		Details: "Password reset with email verification", AuthMethod: "EmailCode", IP: httpx.ExtractIP(c, &cfg.Server),
 	})
 	setSessionCookie(c, "", -1)
-	return c.JSON(fiber.Map{"status": "success", "username": username})
+	return protohttp.Write(c, &pb.PasswordResetConfirmResponse{Status: "success", Username: username})
 }

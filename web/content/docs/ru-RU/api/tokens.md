@@ -19,6 +19,19 @@ API-токены представляют собой долговечные уч
 
 ## Управление вашими API-токенами
 
+Тела запросов и ответов используют бинарный protobuf с `application/x-protobuf`; JSON не принимается.
+Примеры JSON ниже показывают декодированные поля, а не передаваемые данные. Создание и изменение используют
+`APITokenRequest` и возвращают `APITokenResult`, как и ротация. Списки используют `APITokenList` или
+`APITokenScopes`, а состояние — `APITokenState`. Каждая цель содержит массив `values`.
+
+Если включён второй фактор, любое изменение токена требует новой проверки. Без подтверждения сервер возвращает
+HTTP 428 с `SECURITY_VERIFICATION_REQUIRED`. Отправьте `SecurityVerificationRequest` на
+`POST /api/auth/profile/security/verify`, указав `method`, `path` и исходные байты в `request_body`.
+Используйте новый код TOTP или начните проверку вторичным Passkey через
+`POST /api/auth/profile/security/passkey/begin`. При повторе исходного запроса передайте полученный
+`verification_id` в `X-Renop-Security-Verification`. Подтверждение действует одну минуту и один раз,
+только для этого аккаунта, сессии, состояния безопасности и точной операции.
+
 Эндпоинты управления токенами требуют cookie браузера HttpOnly `renop_session`. API-токены, пароли и параметры запроса
 не могут управлять секретами.
 
@@ -49,7 +62,7 @@ API-токены представляют собой долговечные уч
   "name": "CI publishing",
   "scopes": ["repository:read", "repository:publish"],
   "targets": {
-    "repository:publish": ["releases"]
+    "repository:publish": {"values": ["releases"]}
   },
   "expires_at": 1798761600000
 }
@@ -64,7 +77,7 @@ API-токены представляют собой долговечные уч
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing",
     "scopes": ["repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   },
@@ -85,7 +98,7 @@ API-токены представляют собой долговечные уч
       "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
       "name": "CI publishing",
       "scopes": ["repository:publish", "repository:read"],
-      "targets": {"repository:publish": ["releases"]},
+      "targets": {"repository:publish": {"values": ["releases"]}},
       "created_at": 1787731200000,
       "expires_at": 1798761600000,
       "disabled": false
@@ -106,7 +119,7 @@ API-токены представляют собой долговечные уч
   "name": "CI publishing updated",
   "scopes": ["repository:read", "repository:publish", "package:metadata"],
   "targets": {
-    "repository:publish": ["releases"]
+    "repository:publish": {"values": ["releases"]}
   }
 }
 ```
@@ -119,7 +132,7 @@ API-токены представляют собой долговечные уч
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing updated",
     "scopes": ["package:metadata", "repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   }
@@ -139,7 +152,7 @@ API-токены представляют собой долговечные уч
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing updated",
     "scopes": ["package:metadata", "repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   },

@@ -11,6 +11,7 @@
 package proxy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -25,6 +26,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/service/proxy/outbound"
 	"renop/internal/utils"
+	"renop/pkg/securenet"
 )
 
 const maxOutboundProxyClients = 16
@@ -48,6 +50,18 @@ type outboundProxyClientPool struct {
 
 var outboundProxyClients = outboundProxyClientPool{
 	clients: make(map[outboundProxyKey]cachedOutboundProxyClient),
+}
+
+type socksBaseDialer struct {
+	dialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+func (d socksBaseDialer) Dial(network, addr string) (net.Conn, error) {
+	return d.dialContext(context.Background(), network, addr)
+}
+
+func (d socksBaseDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return d.dialContext(ctx, network, addr)
 }
 
 func parseMirrorProxy(proxyConfig *config.MirrorProxy) (*url.URL, error) {
@@ -97,31 +111,41 @@ func newMirrorProxyClient(proxyConfig *config.MirrorProxy) (*http.Client, error)
 		return httpClient, nil
 	}
 
-	transport := utils.DefaultTransport.Clone()
-	switch proxyURL.Scheme {
-	case "http", "https":
-		if proxyConfig.Username != "" || proxyConfig.Password != "" {
-			proxyURL.User = url.UserPassword(proxyConfig.Username, proxyConfig.Password)
-		}
-		transport.Proxy = http.ProxyURL(proxyURL)
-	case "socks5":
-		var auth *xproxy.Auth
-		if proxyConfig.Username != "" || proxyConfig.Password != "" {
-			auth = &xproxy.Auth{User: proxyConfig.Username, Password: proxyConfig.Password}
-		}
-		dialer, err := xproxy.SOCKS5("tcp", proxyURL.Host, auth, &net.Dialer{Timeout: 10 * time.Second})
-		if err != nil {
-			return nil, fmt.Errorf("create SOCKS5 mirror proxy: %w", err)
-		}
-		contextDialer, ok := dialer.(xproxy.ContextDialer)
-		if !ok {
-			return nil, errors.New("SOCKS5 mirror proxy does not support cancellation")
-		}
-		transport.Proxy = nil
-		transport.DialContext = contextDialer.DialContext
+	key := outboundProxyKey{
+		url:      proxyURL.String(),
+		username: proxyConfig.Username,
+		password: proxyConfig.Password,
 	}
-
-	return &http.Client{Transport: transport, CheckRedirect: checkMirrorRedirect}, nil
+	return outboundProxyClients.getOrCreate(key, func() (*http.Client, error) {
+		transport := utils.DefaultTransport.Clone()
+		switch proxyURL.Scheme {
+		case "http", "https":
+			if proxyConfig.Username != "" || proxyConfig.Password != "" {
+				proxyURL.User = url.UserPassword(proxyConfig.Username, proxyConfig.Password)
+			}
+			transport.Proxy = securenet.WrapProxyFunc(http.ProxyURL(proxyURL))
+			transport.DialContext = securenet.DialContext(10*time.Second, 30*time.Second)
+		case "socks5":
+			var auth *xproxy.Auth
+			if proxyConfig.Username != "" || proxyConfig.Password != "" {
+				auth = &xproxy.Auth{User: proxyConfig.Username, Password: proxyConfig.Password}
+			}
+			dialer, err := xproxy.SOCKS5("tcp", proxyURL.Host, auth, socksBaseDialer{
+				dialContext: securenet.DialContext(10*time.Second, 30*time.Second),
+			})
+			if err != nil {
+				return nil, fmt.Errorf("create SOCKS5 mirror proxy: %w", err)
+			}
+			contextDialer, ok := dialer.(xproxy.ContextDialer)
+			if !ok {
+				return nil, errors.New("SOCKS5 mirror proxy does not support cancellation")
+			}
+			transport.Proxy = nil
+			transport.DialContext = securenet.WrapProxyDialContext(contextDialer.DialContext)
+		}
+		securenet.HardenTransport(transport)
+		return &http.Client{Transport: transport, CheckRedirect: checkMirrorRedirect}, nil
+	})
 }
 
 func newOutboundProxyClient(proxyConfig *config.OutboundProxy) (*http.Client, error) {
@@ -132,6 +156,7 @@ func newOutboundProxyClient(proxyConfig *config.OutboundProxy) (*http.Client, er
 	if err := outboundproxy.ConfigureTransport(transport, proxyConfig); err != nil {
 		return nil, err
 	}
+	securenet.HardenTransport(transport)
 	return &http.Client{Transport: transport, CheckRedirect: checkMirrorRedirect}, nil
 }
 
@@ -159,34 +184,38 @@ func clientForMirror(mirror *config.Mirror, proxyConfig config.ProxyConfig) (*ht
 		username: selected.Username,
 		password: selected.Password,
 	}
+	return outboundProxyClients.getOrCreate(key, func() (*http.Client, error) {
+		return newOutboundProxyClient(selected)
+	})
+}
 
-	outboundProxyClients.Lock()
-	defer outboundProxyClients.Unlock()
-	outboundProxyClients.tick++
-	if cached, ok := outboundProxyClients.clients[key]; ok {
-		cached.lastUsed = outboundProxyClients.tick
-		outboundProxyClients.clients[key] = cached
+func (p *outboundProxyClientPool) getOrCreate(key outboundProxyKey, build func() (*http.Client, error)) (*http.Client, error) {
+	p.Lock()
+	defer p.Unlock()
+	p.tick++
+	if cached, ok := p.clients[key]; ok {
+		cached.lastUsed = p.tick
+		p.clients[key] = cached
 		return cached.client, nil
 	}
 
-	client, err := newOutboundProxyClient(selected)
+	client, err := build()
 	if err != nil {
 		return nil, err
 	}
-	if len(outboundProxyClients.clients) >= maxOutboundProxyClients {
+	if len(p.clients) >= maxOutboundProxyClients {
 		var oldestKey outboundProxyKey
 		var oldest cachedOutboundProxyClient
 		first := true
-		for candidateKey, candidate := range outboundProxyClients.clients {
+		for candidateKey, candidate := range p.clients {
 			if first || candidate.lastUsed < oldest.lastUsed {
 				oldestKey = candidateKey
 				oldest = candidate
 				first = false
 			}
 		}
-		delete(outboundProxyClients.clients, oldestKey)
-		oldest.client.CloseIdleConnections()
+		delete(p.clients, oldestKey)
 	}
-	outboundProxyClients.clients[key] = cachedOutboundProxyClient{client: client, lastUsed: outboundProxyClients.tick}
+	p.clients[key] = cachedOutboundProxyClient{client: client, lastUsed: p.tick}
 	return client, nil
 }

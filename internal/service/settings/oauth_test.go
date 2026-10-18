@@ -20,8 +20,9 @@ import (
 
 	"renop/internal/config"
 
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/internal/httpx/protohttp"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"

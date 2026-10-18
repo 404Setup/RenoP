@@ -11,13 +11,9 @@
 package storage
 
 import (
-	"context"
-	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -26,15 +22,15 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"testing"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
-	"renop/internal/service/proxy/outbound"
+	"renop/internal/httpx"
+	"renop/internal/service/audit"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
 )
 
@@ -83,10 +79,12 @@ func GetGitDailyTraffic(repoName, repoKey string) int64 {
 }
 
 type countingReadCloser struct {
-	reader io.ReadCloser
-	total  atomic.Int64
-	onDone func(int64)
-	closed atomic.Int32
+	reader   io.ReadCloser
+	total    atomic.Int64
+	onDone   func(int64)
+	onError  func(error)
+	expected int64
+	closed   atomic.Int32
 }
 
 func (c *countingReadCloser) Read(p []byte) (int, error) {
@@ -95,6 +93,12 @@ func (c *countingReadCloser) Read(p []byte) (int, error) {
 		c.total.Add(int64(n))
 	}
 	if err != nil && c.closed.CompareAndSwap(0, 1) {
+		if errors.Is(err, io.EOF) && c.expected >= 0 && c.total.Load() != c.expected {
+			err = io.ErrUnexpectedEOF
+		}
+		if !errors.Is(err, io.EOF) && c.onError != nil {
+			c.onError(err)
+		}
 		if c.onDone != nil {
 			c.onDone(c.total.Load())
 		}
@@ -111,14 +115,15 @@ func (c *countingReadCloser) Close() error {
 	return c.reader.Close()
 }
 
-func gitRepoEngine(defaultProvider string) repositoryEngine {
-	return repositoryEngine{
-		read: readRepositoryFiles,
-		authorizeWrite: func(c fiber.Ctx, _ *core.AppState, _ *config.User, _ *config.Repository, _ string) (bool, error) {
-			utils.RejectUploadEarly(c)
+func gitMirrorProtocol(defaultProvider string) Protocol {
+	return Protocol{
+		ID:   defaultProvider,
+		Read: readRepositoryFiles,
+		AuthorizeWrite: func(c fiber.Ctx, _ *core.AppState, _ *config.User, _ *config.Repository, _ string) (bool, error) {
+			httpx.RejectUploadEarly(c)
 			return true, c.Status(fiber.StatusMethodNotAllowed).SendString("Git repository mirrors are read-only")
 		},
-		handle: func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, relative string, concrete bool) (bool, error) {
+		Handle: func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, relative string, concrete bool) (bool, error) {
 			if !isRepositoryRead(c) {
 				return true, c.Status(fiber.StatusMethodNotAllowed).SendString("Git repository mirrors are read-only")
 			}
@@ -205,11 +210,13 @@ func gitRepoEngine(defaultProvider string) repositoryEngine {
 			cfg := state.Inner.Config.Load()
 			client, err := gitHTTPClient(cfg, repo.EffectiveProxy())
 			if err != nil {
+				audit.SetHTTPFailure(c, "resolve git mirror outbound proxy", err)
 				return true, c.Status(fiber.StatusServiceUnavailable).SendString("Outbound proxy configuration error")
 			}
 
 			req, err := http.NewRequestWithContext(c.Context(), http.MethodGet, upstreamURL, nil)
 			if err != nil {
+				audit.SetHTTPFailure(c, "build git mirror upstream request", err)
 				return true, c.Status(fiber.StatusInternalServerError).SendString("Failed to build upstream request")
 			}
 			req.Header.Set("User-Agent", "RenoP-GitRepo-Mirror/1")
@@ -232,13 +239,8 @@ func gitRepoEngine(defaultProvider string) repositoryEngine {
 			origCheckRedirect := client.CheckRedirect
 			redirectTrackerClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 				if len(via) > 0 {
-					cleanPath := strings.Trim(req.URL.Path, "/")
-					parts := strings.Split(cleanPath, "/")
-					if (req.URL.Host == "github.com" || req.URL.Host == "gitlab.com") && len(parts) >= 2 {
-						candidate := parts[0] + "/" + parts[1]
-						if !strings.EqualFold(candidate, repoKey) {
-							detectedCanonicalSlug = candidate
-						}
+					if candidate := gitArtifactRedirectSlug(defaultProvider, req.URL); candidate != "" && !strings.EqualFold(candidate, repoKey) {
+						detectedCanonicalSlug = candidate
 					}
 				}
 				if origCheckRedirect != nil {
@@ -249,7 +251,8 @@ func gitRepoEngine(defaultProvider string) repositoryEngine {
 
 			resp, err := redirectTrackerClient.Do(req)
 			if err != nil {
-				return true, c.Status(fiber.StatusBadGateway).SendString("Failed to reach upstream git repository: " + err.Error())
+				audit.SetHTTPFailure(c, "request git mirror artifact", err)
+				return true, c.Status(fiber.StatusBadGateway).SendString("Failed to reach upstream git repository")
 			}
 
 			if resp.StatusCode == http.StatusNotFound {
@@ -260,7 +263,9 @@ func gitRepoEngine(defaultProvider string) repositoryEngine {
 				return true, c.Status(fiber.StatusNotFound).SendString("Artifact not found upstream")
 			}
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 && detectedCanonicalSlug != "" {
-				UpdateGitRepoRedirect(state, repo, repoKey, detectedCanonicalSlug)
+				if canonical, exists, err := checkGitRepoUpstream(c.Context(), cfg, repo, owner, upstreamRepo, false); err == nil && exists && strings.EqualFold(canonical, detectedCanonicalSlug) {
+					UpdateGitRepoRedirect(state, repo, repoKey, canonical)
+				}
 			}
 			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 				_ = resp.Body.Close()
@@ -282,6 +287,7 @@ func gitRepoEngine(defaultProvider string) repositoryEngine {
 				defer resp.Body.Close()
 				localFilePath := filepath.Join(storagePath, repo.Name, filepath.FromSlash(cleanRelative))
 				if err := os.MkdirAll(filepath.Dir(localFilePath), 0755); err != nil {
+					audit.SetHTTPFailure(c, "prepare git artifact cache directory", err)
 					return true, c.Status(fiber.StatusInternalServerError).SendString("Failed to prepare local storage")
 				}
 
@@ -292,13 +298,15 @@ func gitRepoEngine(defaultProvider string) repositoryEngine {
 
 				tempFile, err := os.CreateTemp(filepath.Dir(localFilePath), ".renop-git-*")
 				if err != nil {
+					audit.SetHTTPFailure(c, "create git artifact cache staging file", err)
 					return true, c.Status(fiber.StatusInternalServerError).SendString("Failed to create temporary file")
 				}
 				tempPath := tempFile.Name()
 
 				written, err := io.Copy(tempFile, reader)
-				_ = tempFile.Close()
+				err = errors.Join(err, tempFile.Close())
 				if err != nil {
+					audit.SetHTTPFailure(c, "download git artifact to cache", err)
 					_ = os.Remove(tempPath)
 					return true, c.Status(fiber.StatusBadGateway).SendString("Failed to transfer artifact from upstream")
 				}
@@ -309,6 +317,7 @@ func gitRepoEngine(defaultProvider string) repositoryEngine {
 				}
 
 				if err := os.Rename(tempPath, localFilePath); err != nil {
+					audit.SetHTTPFailure(c, "install cached git artifact", err)
 					_ = os.Remove(tempPath)
 					return true, c.Status(fiber.StatusInternalServerError).SendString("Failed to finalize artifact file")
 				}
@@ -346,7 +355,11 @@ func gitRepoEngine(defaultProvider string) repositoryEngine {
 			}
 
 			countingReader := &countingReadCloser{
-				reader: resp.Body,
+				reader:   resp.Body,
+				expected: resp.ContentLength,
+				onError: func(err error) {
+					audit.LogSystemFailure(state, "git_artifact_stream", fmt.Sprintf("repository=%s artifact=%s: %v", repo.Name, cleanRelative, err))
+				},
 				onDone: func(bytesTransferred int64) {
 					recordGitDailyTraffic(repo.Name, repoKey, bytesTransferred)
 				},
@@ -354,6 +367,29 @@ func gitRepoEngine(defaultProvider string) repositoryEngine {
 			return true, c.SendStream(countingReader, int(resp.ContentLength))
 		},
 	}
+}
+
+func gitArtifactRedirectSlug(provider string, target *url.URL) string {
+	if target == nil {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(target.Path, "/"), "/")
+	if len(parts) < 4 || parts[0] == "" || parts[1] == "" {
+		return ""
+	}
+	switch provider {
+	case config.RepositoryFormatGithub:
+		if target.Host != "github.com" || (parts[2] != "releases" && parts[2] != "archive") {
+			return ""
+		}
+	case config.RepositoryFormatGitLab:
+		if target.Host != "gitlab.com" || parts[2] != "-" || (parts[3] != "releases" && parts[3] != "jobs" && parts[3] != "archive") {
+			return ""
+		}
+	default:
+		return ""
+	}
+	return parts[0] + "/" + parts[1]
 }
 
 func resolveGitUpstreamURL(provider string, repo *config.Repository, owner, upstreamRepo, actionType string, remainder []string) (string, error) {
@@ -381,28 +417,41 @@ func resolveGitUpstreamURL(provider string, repo *config.Repository, owner, upst
 		if baseMirrorURL != "" {
 			gitBase = baseMirrorURL
 		}
-		remPath := strings.Join(remainder, "/")
 
-		// Check if source code archive is requested
-		if strings.HasSuffix(remPath, ".zip") || strings.HasSuffix(remPath, ".tar.gz") {
-			tag := remainder[0]
-			if remainder[0] == "archive" && len(remainder) > 1 {
-				tag = remainder[len(remainder)-1]
-			}
+		// Source code archive is requested:
+		// e.g. ["archive", "v1.0.0.zip"], ["archive", "refs", "tags", "v1.0.0.zip"]
+		// OR len(remainder) == 1 and it ends with .zip or .tar.gz (e.g. ["v1.0.0.zip"])
+		if remainder[0] == "archive" || (len(remainder) == 1 && (strings.HasSuffix(remainder[0], ".zip") || strings.HasSuffix(remainder[0], ".tar.gz"))) {
+			tag := remainder[len(remainder)-1]
 			ext := ".zip"
-			if strings.HasSuffix(remPath, ".tar.gz") {
+			if strings.HasSuffix(tag, ".tar.gz") {
 				ext = ".tar.gz"
 			}
 			tag = strings.TrimSuffix(strings.TrimSuffix(tag, ".zip"), ".tar.gz")
 			return fmt.Sprintf("%s/%s/%s/archive/refs/tags/%s%s", gitBase, owner, upstreamRepo, tag, ext), nil
 		}
 
+		// Release asset with "download" prefix: ["download", "<tag>", "<file...>"]
 		if remainder[0] == "download" && len(remainder) >= 3 {
 			return fmt.Sprintf("%s/%s/%s/releases/download/%s/%s", gitBase, owner, upstreamRepo, remainder[1], strings.Join(remainder[2:], "/")), nil
 		}
+
+		// Latest release asset: ["latest", "download", "<file...>"] or ["latest", "<file...>"]
+		if remainder[0] == "latest" {
+			if len(remainder) >= 3 && remainder[1] == "download" {
+				return fmt.Sprintf("%s/%s/%s/releases/latest/download/%s", gitBase, owner, upstreamRepo, strings.Join(remainder[2:], "/")), nil
+			}
+			if len(remainder) >= 2 {
+				return fmt.Sprintf("%s/%s/%s/releases/latest/download/%s", gitBase, owner, upstreamRepo, strings.Join(remainder[1:], "/")), nil
+			}
+		}
+
+		// Tagged release asset: ["<tag>", "<file...>"]
 		if len(remainder) >= 2 {
 			return fmt.Sprintf("%s/%s/%s/releases/download/%s/%s", gitBase, owner, upstreamRepo, remainder[0], strings.Join(remainder[1:], "/")), nil
 		}
+
+		// Fallback for single file: ["<file>"]
 		return fmt.Sprintf("%s/%s/%s/releases/latest/download/%s", gitBase, owner, upstreamRepo, remainder[0]), nil
 	}
 
@@ -418,276 +467,35 @@ func resolveGitUpstreamURL(provider string, repo *config.Repository, owner, upst
 			return fmt.Sprintf("%s/api/v4/projects/%s/jobs/%s/artifacts", gitBase, projectEscaped, actionID), nil
 		}
 
-		remPath := strings.Join(remainder, "/")
-		if strings.HasSuffix(remPath, ".zip") || strings.HasSuffix(remPath, ".tar.gz") {
-			tag := remainder[0]
-			if remainder[0] == "archive" && len(remainder) > 1 {
-				tag = remainder[len(remainder)-1]
-			}
+		// Source code archive
+		if remainder[0] == "archive" || (len(remainder) == 1 && (strings.HasSuffix(remainder[0], ".zip") || strings.HasSuffix(remainder[0], ".tar.gz"))) {
+			tag := remainder[len(remainder)-1]
 			ext := ".zip"
-			if strings.HasSuffix(remPath, ".tar.gz") {
+			if strings.HasSuffix(tag, ".tar.gz") {
 				ext = ".tar.gz"
 			}
 			tag = strings.TrimSuffix(strings.TrimSuffix(tag, ".zip"), ".tar.gz")
 			return fmt.Sprintf("%s/%s/%s/-/archive/%s/%s-%s%s", gitBase, owner, upstreamRepo, tag, upstreamRepo, tag, ext), nil
 		}
 
+		// Release asset with "download" / "downloads" prefix: ["download", "<tag>", "<file...>"]
+		if (remainder[0] == "download" || remainder[0] == "downloads") && len(remainder) >= 3 {
+			return fmt.Sprintf("%s/%s/%s/-/releases/%s/downloads/%s", gitBase, owner, upstreamRepo, remainder[1], strings.Join(remainder[2:], "/")), nil
+		}
+
+		// Tag with download(s) inside: ["<tag>", "download"|"downloads", "<file...>"]
+		if len(remainder) >= 3 && (remainder[1] == "download" || remainder[1] == "downloads") {
+			return fmt.Sprintf("%s/%s/%s/-/releases/%s/downloads/%s", gitBase, owner, upstreamRepo, remainder[0], strings.Join(remainder[2:], "/")), nil
+		}
+
+		// Tagged release asset: ["<tag>", "<file...>"]
 		if len(remainder) >= 2 {
 			return fmt.Sprintf("%s/%s/%s/-/releases/%s/downloads/%s", gitBase, owner, upstreamRepo, remainder[0], strings.Join(remainder[1:], "/")), nil
 		}
-		return fmt.Sprintf("%s/%s/%s/-/releases/%s", gitBase, owner, upstreamRepo, remPath), nil
+
+		// Fallback for single file or tag
+		return fmt.Sprintf("%s/%s/%s/-/releases/%s", gitBase, owner, upstreamRepo, remainder[0]), nil
 	}
 
 	return "", fmt.Errorf("unsupported git provider %s", provider)
-}
-
-func gitHTTPClient(cfg *config.Config, proxySelection string) (*http.Client, error) {
-	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12},
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 20 * time.Second,
-		MaxIdleConns:          10,
-		IdleConnTimeout:       30 * time.Second,
-	}
-	if cfg != nil {
-		proxyConfig, err := outboundproxy.ResolveMirrorSelection(proxySelection, cfg.Proxy)
-		if err != nil {
-			return nil, err
-		}
-		if proxyConfig != nil {
-			if err := outboundproxy.ConfigureTransport(transport, proxyConfig); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return &http.Client{
-		Transport: transport,
-		Timeout:   60 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return errors.New("stopped after 10 redirects")
-			}
-			if len(via) > 0 && req.URL.Host != via[0].URL.Host {
-				req.Header.Del("Authorization")
-				req.Header.Del("PRIVATE-TOKEN")
-			}
-			return nil
-		},
-	}, nil
-}
-
-func pruneGitWorkflowRuns(state *core.AppState, storagePath, repoName, owner, upstreamRepo, keepActionID string) {
-	actionsDir := filepath.Join(storagePath, repoName, owner, upstreamRepo, "actions")
-	entries, err := os.ReadDir(actionsDir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if entry.IsDir() && entry.Name() != keepActionID {
-			dirToRemove := filepath.Join(actionsDir, entry.Name())
-			_ = filepath.Walk(dirToRemove, func(path string, info os.FileInfo, err error) error {
-				if err == nil && !info.IsDir() {
-					state.Inner.FileIndex.RemoveFile(filepath.ToSlash(path))
-				}
-				return nil
-			})
-			_ = os.RemoveAll(dirToRemove)
-		}
-	}
-}
-
-func pruneGitReleases(state *core.AppState, storagePath, repoName, owner, upstreamRepo, keepTag string) {
-	releasesDir := filepath.Join(storagePath, repoName, owner, upstreamRepo, "releases")
-	entries, err := os.ReadDir(releasesDir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		entryName := entry.Name()
-		tag := strings.TrimSuffix(strings.TrimSuffix(entryName, ".zip"), ".tar.gz")
-		if tag != keepTag && entryName != keepTag {
-			targetToRemove := filepath.Join(releasesDir, entryName)
-			if entry.IsDir() {
-				_ = filepath.Walk(targetToRemove, func(path string, info os.FileInfo, err error) error {
-					if err == nil && !info.IsDir() {
-						state.Inner.FileIndex.RemoveFile(filepath.ToSlash(path))
-					}
-					return nil
-				})
-				_ = os.RemoveAll(targetToRemove)
-			} else {
-				state.Inner.FileIndex.RemoveFile(filepath.ToSlash(targetToRemove))
-				_ = os.Remove(targetToRemove)
-			}
-		}
-	}
-}
-
-// CheckGitRepoUpstream checks if a GitHub or GitLab repository exists upstream,
-// and returns the canonical "owner/repo" slug (detecting renames and transfers).
-func CheckGitRepoUpstream(ctx context.Context, cfg *config.Config, repo *config.Repository, owner, upstreamRepo string) (canonicalSlug string, exists bool, err error) {
-	if repo == nil || owner == "" || upstreamRepo == "" {
-		return "", false, errors.New("invalid repository parameters")
-	}
-	client, err := gitHTTPClient(cfg, repo.EffectiveProxy())
-	if err != nil {
-		return "", false, err
-	}
-
-	baseMirrorURL := ""
-	if len(repo.Mirrors) > 0 && repo.Mirrors[0].URL != "" {
-		baseMirrorURL = strings.TrimRight(repo.Mirrors[0].URL, "/")
-	}
-
-	if testing.Testing() && baseMirrorURL == "" {
-		return owner + "/" + upstreamRepo, true, nil
-	}
-
-	var cancel context.CancelFunc
-	ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-
-	if repo.NormalizedFormat() == config.RepositoryFormatGithub {
-		apiBase := "https://api.github.com"
-		if baseMirrorURL != "" {
-			apiBase = baseMirrorURL
-		}
-		apiURL := fmt.Sprintf("%s/repos/%s/%s", apiBase, owner, upstreamRepo)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-		if err != nil {
-			return "", false, err
-		}
-		req.Header.Set("User-Agent", "RenoP-GitRepo-Mirror/1")
-		req.Header.Set("Accept", "application/vnd.github+json")
-		if token := repo.EffectiveGitHubToken(); token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-
-		resp, err := client.Do(req)
-		if err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				var payload gitHubRepoResponse
-				if err := json.NewDecoder(resp.Body).Decode(&payload); err == nil && payload.FullName != "" {
-					return payload.FullName, true, nil
-				}
-				return owner + "/" + upstreamRepo, true, nil
-			}
-			if resp.StatusCode == http.StatusNotFound {
-				return "", false, nil
-			}
-		}
-
-		// Fallback to direct web URL check if API returned rate limit / forbidden or error
-		webURL := fmt.Sprintf("https://github.com/%s/%s", owner, upstreamRepo)
-		webReq, err := http.NewRequestWithContext(ctx, http.MethodGet, webURL, nil)
-		if err != nil {
-			return "", false, err
-		}
-		webReq.Header.Set("User-Agent", "RenoP-GitRepo-Mirror/1")
-		webResp, err := client.Do(webReq)
-		if err != nil {
-			return "", false, err
-		}
-		defer webResp.Body.Close()
-		if webResp.StatusCode == http.StatusNotFound {
-			return "", false, nil
-		}
-		if webResp.StatusCode == http.StatusOK {
-			cleanPath := strings.Trim(webResp.Request.URL.Path, "/")
-			parts := strings.Split(cleanPath, "/")
-			if len(parts) >= 2 {
-				return parts[0] + "/" + parts[1], true, nil
-			}
-			return owner + "/" + upstreamRepo, true, nil
-		}
-		return "", false, fmt.Errorf("upstream returned status %d", webResp.StatusCode)
-	}
-
-	if repo.NormalizedFormat() == config.RepositoryFormatGitLab {
-		apiBase := "https://gitlab.com"
-		if baseMirrorURL != "" {
-			apiBase = baseMirrorURL
-		}
-		projectEscaped := url.PathEscape(owner + "/" + upstreamRepo)
-		apiURL := fmt.Sprintf("%s/api/v4/projects/%s", apiBase, projectEscaped)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-		if err != nil {
-			return "", false, err
-		}
-		req.Header.Set("User-Agent", "RenoP-GitRepo-Mirror/1")
-		if token := repo.EffectiveGitLabToken(); token != "" {
-			req.Header.Set("PRIVATE-TOKEN", token)
-		}
-
-		resp, err := client.Do(req)
-		if err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				var payload gitLabProjectResponse
-				if err := json.NewDecoder(resp.Body).Decode(&payload); err == nil && payload.PathWithNamespace != "" {
-					return payload.PathWithNamespace, true, nil
-				}
-				return owner + "/" + upstreamRepo, true, nil
-			}
-			if resp.StatusCode == http.StatusNotFound {
-				return "", false, nil
-			}
-		}
-
-		// Fallback to direct web URL check
-		webURL := fmt.Sprintf("https://gitlab.com/%s/%s", owner, upstreamRepo)
-		webReq, err := http.NewRequestWithContext(ctx, http.MethodGet, webURL, nil)
-		if err != nil {
-			return "", false, err
-		}
-		webReq.Header.Set("User-Agent", "RenoP-GitRepo-Mirror/1")
-		webResp, err := client.Do(webReq)
-		if err != nil {
-			return "", false, err
-		}
-		defer webResp.Body.Close()
-		if webResp.StatusCode == http.StatusNotFound {
-			return "", false, nil
-		}
-		if webResp.StatusCode == http.StatusOK {
-			cleanPath := strings.Trim(webResp.Request.URL.Path, "/")
-			parts := strings.Split(cleanPath, "/")
-			if len(parts) >= 2 {
-				return parts[0] + "/" + parts[1], true, nil
-			}
-			return owner + "/" + upstreamRepo, true, nil
-		}
-		return "", false, fmt.Errorf("upstream returned status %d", webResp.StatusCode)
-	}
-
-	return "", false, fmt.Errorf("unsupported git provider %s", repo.NormalizedFormat())
-}
-
-// UpdateGitRepoRedirect updates the registered repository slug in configuration and persists it.
-func UpdateGitRepoRedirect(state *core.AppState, repo *config.Repository, oldSlug, newSlug string) bool {
-	if state == nil || repo == nil || oldSlug == "" || newSlug == "" || strings.EqualFold(oldSlug, newSlug) {
-		return false
-	}
-	cfg := state.Inner.Config.Load()
-	if cfg == nil {
-		return false
-	}
-	targetRepo := cfg.Maven.Repositories[repo.Name]
-	if targetRepo == nil || targetRepo.GitRepo == nil {
-		return false
-	}
-	if !targetRepo.GitRepo.RenameRepo(oldSlug, newSlug) {
-		return false
-	}
-	if state.GetDB() != nil {
-		_ = state.GetDB().SaveRepositorySettings(cfg.Maven)
-	}
-	state.Inner.Config.Store(cfg)
-	return true
 }

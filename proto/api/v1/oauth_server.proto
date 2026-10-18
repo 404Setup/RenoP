@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+message OAuthServerSettings {
+  bool enabled = 1;
+  string issuer = 2;
+}
+
+message OAuthClientMetadata {
+  string name = 1;
+  string description = 2;
+  string website_url = 3;
+  string privacy_url = 4;
+  repeated string redirect_uris = 5;
+  repeated string scopes = 6;
+  bool public_client = 7;
+}
+
+message OAuthApplication {
+  string id = 1;
+  string owner_id = 2;
+  int64 revision = 3;
+  OAuthClientMetadata approved = 4;
+  OAuthClientMetadata pending = 5;
+  bool disabled = 6;
+  bool secret_configured = 7;
+  int64 created_at = 8;
+  string owner_username = 9;
+  string owner_nickname = 10;
+}
+
+message OAuthApplicationRequest {
+  OAuthClientMetadata metadata = 1;
+  int64 revision = 2;
+}
+
+message OAuthApplicationResult {
+  OAuthApplication application = 1;
+  string client_secret = 2;
+}
+
+message OAuthApplicationList {
+  repeated OAuthApplication applications = 1;
+}
+
+message OAuthApplicationAction {
+  int64 revision = 1;
+  string action = 2;
+}
+
+message OAuthAuthorizationDetails {
+  OAuthClientMetadata application = 1;
+  string client_id = 2;
+  int64 revision = 3;
+  repeated string scopes = 4;
+  string intent = 5;
+  string redirect_uri = 6;
+}
+
+message OAuthConsentRequest {
+  string intent = 1;
+  bool approved = 2;
+}
+
+message OAuthRedirect {
+  string location = 1;
+}
+
+message OAuthGrant {
+  string id = 1;
+  string client_id = 2;
+  string application_name = 3;
+  repeated string scopes = 4;
+  int64 created_at = 5;
+  int64 expires_at = 6;
+}
+
+message OAuthGrantList {
+  repeated OAuthGrant grants = 1;
+}

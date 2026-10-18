@@ -498,7 +498,9 @@ func (db *DB) DeleteNativeResource(repository, name, actor string) error {
 		return core.ErrNativeBusy
 	}
 	var format string
-	_ = tx.QueryRow(`SELECT format FROM native_resources WHERE id = ?`, id).Scan(&format)
+	if err := tx.QueryRow(`SELECT format FROM native_resources WHERE id = ?`, id).Scan(&format); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM native_artifacts WHERE resource_id = ?`, id); err != nil {
 		return err
 	}
@@ -509,7 +511,9 @@ func (db *DB) DeleteNativeResource(repository, name, actor string) error {
 		return err
 	}
 	if format != "" {
-		_, _ = tx.Exec(`DELETE FROM resource_locks WHERE format = ? AND repository = ? AND name = ?`, format, repository, name)
+		if _, err := tx.Exec(`DELETE FROM resource_locks WHERE format = ? AND repository = ? AND resource_name = ?`, format, repository, name); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -853,15 +857,54 @@ func publishNativeReviewTx(tx *Tx, task *core.ReviewTask, now int64) error {
 	if len(paths) == 0 {
 		return core.ErrReviewInvalidRequest
 	}
+	seenIDs := make(map[string]struct{}, len(paths))
+	artifactIDs := make([]string, 0, len(paths))
 	for _, path := range paths {
-		var resourceID, version string
-		if err := tx.QueryRow(`SELECT resource_id,version FROM native_artifacts WHERE id = ?`, nativeID(task.Repository, path)).Scan(&resourceID, &version); err != nil {
+		aid := nativeID(task.Repository, path)
+		if _, exists := seenIDs[aid]; exists {
+			continue
+		}
+		seenIDs[aid] = struct{}{}
+		artifactIDs = append(artifactIDs, aid)
+	}
+	const nativeBatchSize = 200
+	for start := 0; start < len(artifactIDs); start += nativeBatchSize {
+		end := min(start+nativeBatchSize, len(artifactIDs))
+		batch := artifactIDs[start:end]
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		selectArgs := make([]any, len(batch))
+		for i, aid := range batch {
+			selectArgs[i] = aid
+		}
+		checkRows, err := tx.Query(`SELECT id, resource_id, version FROM native_artifacts WHERE id IN (`+marks+`)`, selectArgs...)
+		if err != nil {
+			return err
+		}
+		verified := 0
+		for checkRows.Next() {
+			var aid, resourceID, version string
+			if err := checkRows.Scan(&aid, &resourceID, &version); err != nil {
+				checkRows.Close()
+				return err
+			}
+			if resourceID != id || version != task.ResourceVersion {
+				checkRows.Close()
+				return core.ErrReviewResourceConflict
+			}
+			verified++
+		}
+		err = checkRows.Err()
+		checkRows.Close()
+		if err != nil {
+			return err
+		}
+		if verified != len(batch) {
 			return core.ErrReviewResourceConflict
 		}
-		if resourceID != id || version != task.ResourceVersion {
-			return core.ErrReviewResourceConflict
-		}
-		if _, err := tx.Exec(`UPDATE native_artifacts SET published = 1 WHERE id = ? AND resource_id = ?`, nativeID(task.Repository, path), id); err != nil {
+		updateArgs := make([]any, 0, len(batch)+1)
+		updateArgs = append(updateArgs, id)
+		updateArgs = append(updateArgs, selectArgs...)
+		if _, err := tx.Exec(`UPDATE native_artifacts SET published = 1 WHERE resource_id = ? AND id IN (`+marks+`)`, updateArgs...); err != nil {
 			return err
 		}
 	}

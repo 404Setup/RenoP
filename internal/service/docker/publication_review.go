@@ -300,14 +300,12 @@ func ApprovePublicationReview(state *core.AppState, task *core.ReviewTask, store
 	if err := state.GetDB().EnsureDockerManifestMutable(payload.Repository, payload.ImageName, payload.Digest, tag); err != nil {
 		return nil, err
 	}
-	for _, digest := range payload.BlobDigests {
-		recorded, _, recordErr := state.GetDB().HasDockerBlob(payload.Repository, digest)
-		stored, _, storeErr := store.BlobExists(payload.Repository, digest)
-		linked, linkErr := state.GetDB().DockerImageReferencesBlob(
-			payload.Repository, payload.ImageName, digest)
-		if recordErr != nil || storeErr != nil || linkErr != nil || !recorded || !stored || !linked {
-			return nil, errors.Join(core.ErrReviewResourceConflict, recordErr, storeErr, linkErr)
-		}
+	parsed, err := ParseManifest(payload.RawJSON, payload.MediaType)
+	if err != nil {
+		return nil, core.ErrReviewInvalidRequest
+	}
+	if err := validateManifestReferences(state, store, payload.Repository, payload.ImageName, parsed); err != nil {
+		return nil, errors.Join(core.ErrReviewResourceConflict, err)
 	}
 	previous, existed, err := store.OpenManifest(payload.Repository, payload.ImageName, payload.Digest)
 	if err != nil {

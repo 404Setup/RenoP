@@ -61,8 +61,10 @@ failures, email submission uncertainty, and other errors do not trigger automati
 `POST /api/captcha/verify` accepts JSON fields `scope`, `provider`, `site_key`, and `response`; responses are limited to
 16 KiB and the JSON request to 32 KiB. Successful verification returns a single-use `proof`, valid for 120 seconds.
 
-Send the proof in `X-Renop-Captcha` or via query parameter (`captcha` or `proof`) with the same browser cookies when retrying
-the protected operation. It is bound to the scope, browser session, and current provider configuration. Missing verification returns `428` with
+Send the proof in `X-Renop-Captcha` or via query parameter (`captcha` or `proof`) with the same browser cookies when
+retrying
+the protected operation. It is bound to the scope, browser session, and current provider configuration. Missing
+verification returns `428` with
 `X-Renop-Error-Code: captcha_required` and `X-Renop-Captcha-Scope`; invalid/replayed proofs return `400`. Provider
 failures return `503`.
 

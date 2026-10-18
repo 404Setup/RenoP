@@ -12,8 +12,11 @@
 package traffic
 
 import (
+	"errors"
+	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -22,9 +25,10 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/auth"
-	"renop/internal/utils"
-	renopPb "renop/pkg/pb"
+
+	renopPb "github.com/404Setup/RenoP/pkg/pb"
 )
 
 // PreDeductionErrorMessage is the exact client-facing rejection text for insufficient traffic quota.
@@ -36,6 +40,7 @@ type TrafficManager struct {
 	buckets            pb.MapOf[string, *Bucket]
 	activeDownloads    pb.MapOf[string, *atomic.Int64]
 	revokedBreakpoints pb.MapOf[string, int64]
+	activeMu           sync.Mutex
 }
 
 // NewManager creates a TrafficManager instance.
@@ -50,6 +55,8 @@ func GetManager(state *core.AppState) *TrafficManager {
 	if state == nil || state.Inner == nil {
 		return nil
 	}
+	state.Inner.TrafficManagerMutex.Lock()
+	defer state.Inner.TrafficManagerMutex.Unlock()
 	if tm, ok := state.Inner.TrafficManager.(*TrafficManager); ok && tm != nil {
 		return tm
 	}
@@ -67,12 +74,12 @@ func (m *TrafficManager) ExtractSubject(c fiber.Ctx) (string, bool) {
 		return "user:" + strings.ToLower(user.Username), true
 	}
 	cfg := m.state.Inner.Config.Load()
-	ip := utils.ExtractIP(c, &cfg.Server)
+	ip := httpx.ExtractIP(c, &cfg.Server)
 	return "ip:" + ip, false
 }
 
 // EffectiveTier resolves configuration and database overrides for a given subject.
-func (m *TrafficManager) EffectiveTier(subject string) EffectiveTier {
+func (m *TrafficManager) baseTier(subject string) EffectiveTier {
 	cfg := m.state.Inner.Config.Load()
 	now := time.Now().UnixMilli()
 	_ = now
@@ -145,26 +152,75 @@ func (m *TrafficManager) EffectiveTier(subject string) EffectiveTier {
 	}
 }
 
+func (m *TrafficManager) EffectiveTier(subject string) EffectiveTier {
+	tier := m.baseTier(subject)
+	if tier.Unlimited {
+		return tier
+	}
+	if m.enhancedEnabled() {
+		stored, err := m.loadSubject(subject)
+		if err == nil {
+			if stored.AnonymousRisk && strings.HasPrefix(subject, "ip:") {
+				tier = scaleTier(tier, m.state.Inner.Config.Load().TrafficLimit.Enhanced.AnonymousPercent)
+			}
+			for index, factor := range stored.PenaltyFactors {
+				if uint32(index) >= stored.ActivePenalties {
+					break
+				}
+				tier = scaleTier(tier, factor)
+			}
+		}
+	}
+	if username, ok := strings.CutPrefix(subject, "user:"); ok {
+		for _, benefit := range benefits(m.state, username) {
+			switch benefit.Kind {
+			case "unlimited":
+				tier.Unlimited = true
+			case "traffic_credit":
+				tier.HourlyLimitBytes = saturatedAdd(tier.HourlyLimitBytes, benefit.HourlyBytes)
+				tier.DailyLimitBytes = saturatedAdd(tier.DailyLimitBytes, benefit.DailyBytes)
+				tier.MonthlyLimitBytes = saturatedAdd(tier.MonthlyLimitBytes, benefit.MonthlyBytes)
+			}
+		}
+	}
+	return tier
+}
+
+func scaleTier(tier EffectiveTier, percent uint32) EffectiveTier {
+	tier.HourlyLimitBytes = percentage(tier.HourlyLimitBytes, percent)
+	tier.DailyLimitBytes = percentage(tier.DailyLimitBytes, percent)
+	tier.MonthlyLimitBytes = percentage(tier.MonthlyLimitBytes, percent)
+	tier.RecoveryAmountBytes = percentage(tier.RecoveryAmountBytes, percent)
+	return tier
+}
+
 func (m *TrafficManager) getOrCreateBucket(subject string) *Bucket {
 	if b, ok := m.buckets.Load(subject); ok && b != nil {
 		return b
 	}
 	b := &Bucket{}
+	if stored, err := m.loadSubject(subject); err == nil {
+		b = bucketFromState(stored)
+	}
 	actual, _ := m.buckets.LoadOrStore(subject, b)
 	return actual
 }
 
 func (m *TrafficManager) activeDownloadKey(subject, fileKey string) string {
-	return subject + ":" + fileKey
+	return subject + "\x00" + fileKey
 }
 
 func (m *TrafficManager) incrementActiveDownload(subject, fileKey string) int64 {
+	m.activeMu.Lock()
+	defer m.activeMu.Unlock()
 	key := m.activeDownloadKey(subject, fileKey)
 	counter, _ := m.activeDownloads.LoadOrStore(key, &atomic.Int64{})
 	return counter.Add(1)
 }
 
 func (m *TrafficManager) decrementActiveDownload(subject, fileKey string) {
+	m.activeMu.Lock()
+	defer m.activeMu.Unlock()
 	key := m.activeDownloadKey(subject, fileKey)
 	if counter, ok := m.activeDownloads.Load(key); ok {
 		if counter.Add(-1) <= 0 {
@@ -197,9 +253,9 @@ func (m *TrafficManager) Refund(subject string, refundBytes int64) {
 	if refundBytes <= 0 {
 		return
 	}
-	bucket := m.getOrCreateBucket(subject)
 	tier := m.EffectiveTier(subject)
-	bucket.RefundAtomic(time.Now().UnixMilli(), tier, refundBytes)
+	now := time.Now().UnixMilli()
+	_, _ = m.updatePool(subject, now, tier, func(bucket *Bucket) bool { bucket.RefundAtomic(now, tier, refundBytes); return true })
 }
 
 // CheckAndDeduct performs pre-deduction and download session initialization for a download request.
@@ -225,11 +281,13 @@ func (m *TrafficManager) CheckAndDeduct(c fiber.Ctx, requestedSize, totalFileSiz
 	now := time.Now().UnixMilli()
 
 	isMultiThread := false
+	threads := int64(1)
 	multiplier := 1.0
 
 	// Multi-thread detection applies when storage engine is NOT S3-Redirect
 	if !isS3Redirect {
 		currentActive := m.incrementActiveDownload(subject, fileKey)
+		threads = currentActive
 		if currentActive > 1 {
 			isMultiThread = true
 			if cfg.TrafficLimit.MultiThreadMultiplier > 0 {
@@ -240,27 +298,48 @@ func (m *TrafficManager) CheckAndDeduct(c fiber.Ctx, requestedSize, totalFileSiz
 		}
 	}
 
-	deductAmount := int64(math.Ceil(float64(requestedSize) * multiplier))
-
-	bucket := m.getOrCreateBucket(subject)
-	if !bucket.CheckAndDeductAtomic(now, tier, deductAmount) {
+	if math.IsNaN(multiplier) || math.IsInf(multiplier, 0) || multiplier < 1 || float64(requestedSize)*multiplier >= float64(math.MaxInt64) {
 		if !isS3Redirect {
 			m.decrementActiveDownload(subject, fileKey)
+		}
+		return nil, fiber.ErrRequestEntityTooLarge
+	}
+	deductAmount := int64(math.Ceil(float64(requestedSize) * multiplier))
+
+	network, _ := c.Locals("traffic_network").(string)
+	multiple, _ := c.Locals("traffic_network_multiplier").(int64)
+	pools := []poolChange{{subject: subject, tier: tier}}
+	if network != "" {
+		pools = append(pools, poolChange{subject: network, tier: m.sharedTier(multiple)})
+	}
+	log := m.newLog(c, subject, fileKey, deductAmount, threads, now)
+	stamps := make(map[string]poolStamp, len(pools))
+	poolErr := m.accountDownload(pools, deductAmount, false, log, stamps)
+	if poolErr != nil {
+		if !isS3Redirect {
+			m.decrementActiveDownload(subject, fileKey)
+		}
+		if !errors.Is(poolErr, errPoolExhausted) {
+			return nil, fiber.ErrServiceUnavailable
 		}
 		c.Set("X-Renop-Error-Code", "traffic_quota_exceeded")
 		return nil, fiber.NewError(fiber.StatusTooManyRequests, PreDeductionErrorMessage)
 	}
 
 	return &DownloadSession{
-		Manager:        m,
-		Subject:        subject,
-		FileKey:        fileKey,
-		FileSize:       totalFileSize,
-		RequestedSize:  requestedSize,
-		DeductedAmount: deductAmount,
-		Multiplier:     multiplier,
-		IsMultiThread:  isMultiThread,
-		IsS3Redirect:   isS3Redirect,
+		Manager:           m,
+		Subject:           subject,
+		FileKey:           fileKey,
+		FileSize:          totalFileSize,
+		RequestedSize:     requestedSize,
+		DeductedAmount:    deductAmount,
+		Multiplier:        multiplier,
+		IsMultiThread:     isMultiThread,
+		IsS3Redirect:      isS3Redirect,
+		Network:           network,
+		NetworkMultiplier: multiple,
+		Log:               log,
+		stamps:            stamps,
 	}, nil
 }
 
@@ -296,6 +375,7 @@ func (m *TrafficManager) GetStatus(subject string) *renopPb.TrafficQuotaStatus {
 		}
 	}
 
+	_, _ = m.updatePool(subject, now, tier, func(bucket *Bucket) bool { return true })
 	bucket := m.getOrCreateBucket(subject)
 	remHour, remDay, remMonth, usedHour, usedDay, usedMonth := bucket.Snapshot(now, tier)
 
@@ -332,9 +412,22 @@ func (m *TrafficManager) SetUserOverride(username string, req *renopPb.TrafficQu
 	if m.state == nil || m.state.GetDB() == nil {
 		return core.ErrDatabaseUnavailable
 	}
+	m.state.Inner.ConfigWriteLock.Lock()
+	defer m.state.Inner.ConfigWriteLock.Unlock()
 	username = strings.ToLower(strings.TrimSpace(username))
 	if username == "" {
 		return core.ErrUserProfileNotFound
+	}
+	if req == nil {
+		return fmt.Errorf("empty quota override")
+	}
+	for _, amount := range []*float64{req.HourlyLimitMb, req.DailyLimitMb, req.MonthlyLimitMb, req.RecoveryAmountMb} {
+		if amount != nil && (math.IsNaN(*amount) || math.IsInf(*amount, 0) || *amount < 0 || *amount >= float64(math.MaxInt64)/(1024*1024)) {
+			return fmt.Errorf("invalid quota amount")
+		}
+	}
+	if req.RecoveryIntervalS != nil && (*req.RecoveryIntervalS < 0 || *req.RecoveryIntervalS > math.MaxInt64/1000) {
+		return fmt.Errorf("invalid recovery interval")
 	}
 
 	override := &core.TrafficQuotaUserOverride{
@@ -389,9 +482,5 @@ func (m *TrafficManager) SetUserOverride(username string, req *renopPb.TrafficQu
 	}
 
 	err := m.state.GetDB().SetTrafficQuotaUserOverride(username, override, time.Now().UnixMilli())
-	if err == nil {
-		// Invalidate bucket state so changes take effect immediately
-		m.buckets.Delete("user:" + username)
-	}
 	return err
 }

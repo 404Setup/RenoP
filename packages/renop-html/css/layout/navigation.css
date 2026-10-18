@@ -1,0 +1,481 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+@import url("@renop/ui/css/layout/nav-controls.css");
+
+.top-nav {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: 1.75rem var(--app-shell-gutter) 0.75rem;
+    background-color: transparent;
+    max-width: var(--app-shell-max-width);
+    margin: 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+}
+
+.top-nav-left {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.nav-title {
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    margin: 0;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nav-title a {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    gap: 0.5rem;
+    text-decoration: none;
+    color: inherit;
+    transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+.nav-title a:hover {
+    color: var(--link-hover-color);
+}
+
+.nav-controls-group .theme-btn,
+.nav-controls-group .icon-btn {
+    font-size: 1rem;
+}
+
+.nav-controls-group .lang-select {
+    height: 2.05rem;
+    padding: 0 0.6rem;
+    font-size: 0.82rem;
+    font-weight: 500;
+    color: color-mix(in srgb, var(--text-color) 85%, transparent);
+    background-color: color-mix(in srgb, var(--text-color) 4%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text-color) 12%, transparent);
+    border-radius: 0.5rem;
+    cursor: pointer;
+    outline: none;
+    transition: all 0.2s ease;
+}
+
+.nav-controls-group .lang-select:hover {
+    color: var(--text-color);
+    background-color: color-mix(in srgb, var(--text-color) 8%, transparent);
+    border-color: color-mix(in srgb, var(--text-color) 20%, transparent);
+}
+
+.nav-controls-group .lang-select option {
+    background-color: var(--bg-color, #ffffff);
+    color: var(--text-color, #111827);
+}
+
+.nav-sign-in-btn {
+    color: #fff !important;
+    background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%) !important;
+    box-shadow: 0 1px 4px rgba(37, 99, 235, 0.28);
+    padding: 0.42rem 0.95rem !important;
+}
+
+.nav-sign-in-btn:hover {
+    filter: brightness(1.05);
+    background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%) !important;
+    box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+}
+
+.nav-user-info {
+    display: none;
+    align-items: center;
+    gap: 0.05rem;
+    min-width: 0;
+}
+
+.nav-controls-group .user-text {
+    padding: 0.2rem 0.55rem 0.2rem 0.3rem;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--text-color);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-width: 0;
+    max-width: 10rem;
+}
+
+.nav-title-logo {
+    display: block;
+    width: 1.55rem;
+    height: 1.55rem;
+    flex-shrink: 0;
+    border: 1px solid color-mix(in srgb, var(--border-color) 82%, transparent);
+    border-radius: 0.42rem;
+    background: var(--card-bg);
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+    object-fit: cover;
+}
+
+.nav-title-label {
+    overflow: hidden;
+    min-width: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nav-profile-menu-wrap {
+    position: relative;
+    min-width: 0;
+}
+
+.nav-profile-trigger {
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
+    transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+.nav-profile-trigger:hover,
+.nav-profile-trigger:focus-visible {
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--link-hover-color) 9%, transparent);
+    color: var(--link-hover-color);
+    outline: none;
+}
+
+.nav-profile-trigger .user-name {
+    overflow: hidden;
+    min-width: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nav-profile-chevron {
+    flex-shrink: 0;
+    color: var(--muted-text);
+    transition: transform 0.16s ease;
+}
+
+.nav-profile-trigger[aria-expanded="true"] .nav-profile-chevron {
+    transform: rotate(180deg);
+}
+
+.nav-profile-menu {
+    position: absolute;
+    z-index: 100;
+    top: calc(100% + 0.55rem);
+    right: 0;
+    width: min(13.75rem, calc(100vw - 1rem));
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 0.4rem;
+    border: 1px solid color-mix(in srgb, var(--border-color) 88%, transparent);
+    border-radius: 0.75rem;
+    background: color-mix(in srgb, var(--card-bg) 96%, transparent);
+    box-shadow: 0 16px 36px -18px rgba(15, 23, 42, 0.48);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    transform-origin: top right;
+}
+
+.nav-profile-menu[hidden] {
+    display: none !important;
+}
+
+.nav-profile-menu-group {
+    position: relative;
+}
+
+.nav-profile-menu-group[hidden] {
+    display: none !important;
+}
+
+.nav-profile-menu-group-trigger .nav-profile-submenu-chevron {
+    margin-left: auto;
+    width: 0.85rem;
+    height: 0.85rem;
+    opacity: 0.65;
+    transition: transform 0.16s ease, opacity 0.16s ease;
+}
+
+.nav-profile-menu-group[data-submenu-open="true"] > .nav-profile-menu-group-trigger {
+    background: color-mix(in srgb, var(--link-hover-color) 10%, transparent);
+    color: var(--link-hover-color);
+}
+
+.nav-profile-submenu {
+    position: absolute;
+    top: -0.4rem;
+    right: calc(100% + 0.45rem);
+    width: min(13.25rem, calc(100vw - 2rem));
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 0.08rem;
+    padding: 0.4rem;
+    border: 1px solid color-mix(in srgb, var(--border-color) 88%, transparent);
+    border-radius: 0.75rem;
+    background: color-mix(in srgb, var(--card-bg) 98%, transparent);
+    box-shadow: 0 16px 36px -18px rgba(15, 23, 42, 0.48);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    transform-origin: top right;
+    z-index: 105;
+}
+
+.nav-profile-submenu::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: -0.6rem;
+    width: 0.6rem;
+    height: 100%;
+}
+
+.nav-profile-submenu[hidden] {
+    display: none !important;
+}
+
+.nav-profile-menu-split-row {
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+    border-radius: 0.5rem;
+    --nav-split-action-width: 29%;
+}
+
+.nav-controls-group .nav-profile-menu-item.nav-profile-menu-split-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
+    border-radius: 0.5rem 0 0 0.5rem;
+}
+
+.nav-profile-menu-split-row.is-single-action .nav-profile-menu-split-main,
+.nav-profile-menu-split-row:has(.nav-profile-menu-split-action[style*="display: none"]) .nav-profile-menu-split-main {
+    border-radius: 0.5rem;
+}
+
+.nav-controls-group .nav-profile-menu-item.nav-profile-menu-split-action {
+    flex: 0 1 clamp(2.85rem, var(--nav-split-action-width, 29%), 5.25rem);
+    width: auto;
+    min-width: 2.65rem;
+    justify-content: center;
+    gap: 0.18rem;
+    padding: 0.52rem 0.28rem;
+    border-radius: 0 0.5rem 0.5rem 0;
+    border-left: 1px solid color-mix(in srgb, var(--border-color) 75%, transparent);
+}
+
+.nav-profile-menu-split-caret {
+    width: 0;
+    height: 0;
+    border-left: 3.5px solid transparent;
+    border-right: 3.5px solid transparent;
+    border-top: 4.5px solid currentColor;
+    opacity: 0.72;
+}
+
+.nav-controls-group .nav-profile-menu-item {
+    width: 100%;
+    box-sizing: border-box;
+    justify-content: flex-start;
+    gap: 0.55rem;
+    padding: 0.52rem 0.62rem;
+    border-radius: 0.5rem;
+    color: var(--text-color);
+    font-size: 0.84rem;
+    font-weight: 550;
+    text-align: left;
+    white-space: normal;
+}
+
+.nav-profile-menu-item > span:not(.message-unread-badge) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.nav-controls-group .nav-profile-menu-item:hover,
+.nav-controls-group .nav-profile-menu-item:focus-visible,
+.nav-controls-group .nav-profile-menu-item.is-active {
+    background: color-mix(in srgb, var(--link-hover-color) 10%, transparent);
+    color: var(--link-hover-color);
+    outline: none;
+}
+
+.nav-controls-group .nav-profile-menu-item.is-danger {
+    color: #dc2626;
+}
+
+.nav-controls-group .nav-profile-menu-item.is-danger:hover,
+.nav-controls-group .nav-profile-menu-item.is-danger:focus-visible {
+    background: color-mix(in srgb, #ef4444 10%, transparent);
+    color: #dc2626;
+}
+
+html.dark .nav-controls-group .nav-profile-menu-item.is-danger,
+html.dark .nav-controls-group .nav-profile-menu-item.is-danger:hover,
+html.dark .nav-controls-group .nav-profile-menu-item.is-danger:focus-visible {
+    color: #f87171;
+}
+
+.nav-profile-menu-item renop-icon,
+.nav-profile-menu-item renop-icon svg {
+    width: 1rem;
+    height: 1rem;
+    flex-shrink: 0;
+}
+
+.nav-profile-menu-separator {
+    height: 1px;
+    margin: 0.35rem 0.45rem;
+    background: color-mix(in srgb, var(--border-color) 88%, transparent);
+}
+
+.user-avatar-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    flex: 0 0 2.5rem;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background-color: var(--card-bg);
+    font-weight: bold;
+    box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+}
+
+.user-dropdown {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    margin-top: 0.5rem;
+    background-color: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 0.5rem;
+    padding: 1rem;
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+    z-index: 50;
+    min-width: 150px;
+}
+
+.user-avatar-wrap {
+    position: relative;
+    display: inline-flex;
+    width: 2.5rem;
+    height: 2.5rem;
+    flex: 0 0 2.5rem;
+}
+
+.profile-message-unread-badge {
+    position: absolute;
+    top: -0.18rem;
+    right: -0.22rem;
+    margin: 0;
+    min-width: 1.05rem;
+    height: 1.05rem;
+    padding: 0 0.18rem;
+    border: 2px solid var(--bg-color);
+    line-height: 0.85rem;
+    pointer-events: none;
+}
+
+#user-info:hover .user-dropdown {
+    display: block;
+}
+
+@media (max-width: 600px) {
+    .top-nav {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.9rem max(1rem, env(safe-area-inset-right)) 0.55rem max(1rem, env(safe-area-inset-left));
+        gap: 0.5rem;
+    }
+
+    .top-nav-left {
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+
+    .nav-title {
+        font-size: 0.95rem;
+        min-width: 0;
+    }
+
+    .nav-controls-group {
+        padding: 0.18rem;
+    }
+
+    .nav-controls-group .user-text {
+        max-width: 7rem;
+        padding-right: 0.4rem;
+        font-size: 0.8rem;
+    }
+
+    .nav-title-logo {
+        width: 1.4rem;
+        height: 1.4rem;
+        border-radius: 0.36rem;
+    }
+
+    .nav-profile-menu {
+        right: 0;
+        width: min(13.75rem, calc(100vw - 2rem));
+        max-width: calc(100vw - max(1rem, env(safe-area-inset-left)) - max(1rem, env(safe-area-inset-right)));
+    }
+
+    .nav-profile-submenu {
+        position: static;
+        width: 100%;
+        margin: 0.15rem 0 0.25rem;
+        padding: 0.15rem 0 0.15rem 0.65rem;
+        border: 0;
+        border-left: 2px solid color-mix(in srgb, var(--border-color) 75%, transparent);
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
+    .nav-profile-submenu::after {
+        display: none;
+    }
+
+    .nav-profile-menu-group[data-submenu-open="true"] > .nav-profile-menu-group-trigger .nav-profile-submenu-chevron {
+        transform: rotate(90deg);
+    }
+
+    .nav-sign-in-btn {
+        padding: 0.38rem 0.75rem !important;
+        font-size: 0.82rem !important;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .nav-profile-menu {
+        animation: none;
+    }
+
+    .nav-profile-chevron {
+        transition: none;
+    }
+}

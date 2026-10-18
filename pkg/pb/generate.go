@@ -1,21 +1,40 @@
 /*
- * Copyright (c) 2026 404Setup. All rights reserved.
+ *    Copyright 2026 404Setup
  *
- * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *    Licensed under the Apache License, Version 2.0 (the "License");
+ *    you may not use this file except in compliance with the License.
+ *    You may obtain a copy of the License at
  *
- * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *        http://www.apache.org/licenses/LICENSE-2.0
  *
- * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ *    Unless required by applicable law or agreed to in writing, software
+ *    distributed under the License is distributed on an "AS IS" BASIS,
+ *    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *    See the License for the specific language governing permissions and
+ *    limitations under the License.
  */
 
 package pb
 
 // Regenerate from the repository root (preferred):
 //
-//	protoc -I proto --go_out=. --go_opt=module=renop \
+//	protoc -I proto --go_out=. --go_opt=module=github.com/404Setup/RenoP \
 //	  proto/api/v1/api.proto \
+//	  proto/api/v1/common.proto \
+//	  proto/api/v1/account.proto \
+//	  proto/api/v1/auth.proto \
+//	  proto/api/v1/api_token.proto \
+//	  proto/api/v1/mail.proto \
+//	  proto/api/v1/message.proto \
+//	  proto/api/v1/repository.proto \
+//	  proto/api/v1/gpg.proto \
+//	  proto/api/v1/audit.proto \
+//	  proto/api/v1/traffic.proto \
+//	  proto/api/v1/updater.proto \
+//	  proto/api/v1/system.proto \
+//	  proto/api/v1/oauth_server.proto \
 //	  proto/storage/v1/session.proto
 //
 // Or via go generate from this package directory:
 //
-//go:generate protoc -I ../../proto --go_out=../.. --go_opt=module=renop ../../proto/api/v1/api.proto ../../proto/storage/v1/session.proto
+//go:generate protoc -I ../../proto --go_out=../.. --go_opt=module=github.com/404Setup/RenoP ../../proto/api/v1/api.proto ../../proto/storage/v1/session.proto

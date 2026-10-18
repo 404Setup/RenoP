@@ -13,6 +13,7 @@ package docker
 import (
 	"crypto/sha256"
 	"errors"
+	"mime"
 	"renop/pkg/hex"
 	"strings"
 
@@ -59,25 +60,68 @@ func ParseManifest(data []byte, headerContentType string) (*ParsedManifest, erro
 	digest := CalculateDigest(data)
 	size := int64(len(data))
 
-	var rawMap map[string]any
+	var rawMap map[string]json.RawMessage
 	if err := json.UnmarshalOf(data, &rawMap); err != nil {
 		return nil, errors.New("invalid manifest JSON")
 	}
-
-	mediaType, _ := rawMap["mediaType"].(string)
-	if mediaType == "" {
-		mediaType = strings.TrimSpace(headerContentType)
+	var schemaVersion int
+	if json.UnmarshalOf(rawMap["schemaVersion"], &schemaVersion) != nil || schemaVersion != 2 {
+		return nil, errors.New("invalid manifest schema version")
 	}
 
-	if _, hasManifests := rawMap["manifests"]; hasManifests ||
-		mediaType == MediaTypeDockerManifestList ||
-		mediaType == MediaTypeOCIIndex1 {
+	var mediaType string
+	if raw, exists := rawMap["mediaType"]; exists {
+		if json.UnmarshalOf(raw, &mediaType) != nil || mediaType == "" {
+			return nil, errors.New("invalid manifest media type")
+		}
+	}
+	var headerType string
+	if strings.TrimSpace(headerContentType) != "" {
+		var err error
+		headerType, _, err = mime.ParseMediaType(headerContentType)
+		if err != nil {
+			return nil, errors.New("invalid manifest content type")
+		}
+		if headerType == "application/json" {
+			headerType = ""
+		}
+	}
+	if mediaType == "" {
+		mediaType = headerType
+	}
+	_, hasManifests := rawMap["manifests"]
+	if mediaType == "" {
+		if hasManifests {
+			mediaType = MediaTypeDockerManifestList
+		} else {
+			mediaType = MediaTypeDockerManifest2
+		}
+	}
+	if headerType != "" && headerType != mediaType {
+		return nil, errors.New("manifest content type does not match its media type")
+	}
+	var artifactType string
+	if raw, exists := rawMap["artifactType"]; exists {
+		if json.UnmarshalOf(raw, &artifactType) != nil || artifactType == "" {
+			return nil, errors.New("invalid manifest artifact type")
+		}
+		if !validDescriptorMediaType(artifactType) {
+			return nil, errors.New("invalid manifest artifact type")
+		}
+	}
+	if subject, exists := rawMap["subject"]; exists {
+		if err := validateManifestDescriptor(subject); err != nil {
+			return nil, errors.New("invalid manifest subject descriptor")
+		}
+	}
+
+	if mediaType == MediaTypeDockerManifestList || mediaType == MediaTypeOCIIndex1 {
+		if err := validateManifestDescriptors(rawMap["manifests"]); err != nil {
+			return nil, errors.New("invalid manifest index descriptors")
+		}
 		var index ManifestIndex
 		if err := json.UnmarshalOf(data, &index); err != nil {
 			return nil, err
-		}
-		if mediaType == "" {
-			mediaType = MediaTypeDockerManifestList
 		}
 		return &ParsedManifest{
 			Digest:    digest,
@@ -88,17 +132,23 @@ func ParseManifest(data []byte, headerContentType string) (*ParsedManifest, erro
 			RawJSON:   data,
 		}, nil
 	}
+	if mediaType != MediaTypeDockerManifest2 && mediaType != MediaTypeOCIManifest1 || hasManifests {
+		return nil, errors.New("unsupported or inconsistent manifest media type")
+	}
+	if err := validateManifestDescriptor(rawMap["config"]); err != nil {
+		return nil, errors.New("invalid manifest config descriptor")
+	}
+	if err := validateManifestDescriptors(rawMap["layers"]); err != nil {
+		return nil, errors.New("invalid manifest layer descriptors")
+	}
 
 	var single ManifestSchema2
 	if err := json.UnmarshalOf(data, &single); err != nil {
 		return nil, err
 	}
-
-	if mediaType == "" {
-		if single.MediaType != "" {
-			mediaType = single.MediaType
-		} else {
-			mediaType = MediaTypeDockerManifest2
+	if single.Config.MediaType == "application/vnd.oci.empty.v1+json" {
+		if artifactType == "" {
+			return nil, errors.New("empty-config artifacts require an artifact type")
 		}
 	}
 
@@ -114,4 +164,43 @@ func ParseManifest(data []byte, headerContentType string) (*ParsedManifest, erro
 		IsIndex:      false,
 		RawJSON:      data,
 	}, nil
+}
+
+func validateManifestDescriptors(raw json.RawMessage) error {
+	var descriptors []json.RawMessage
+	if json.UnmarshalOf(raw, &descriptors) != nil || descriptors == nil {
+		return errors.New("manifest descriptors must be an array")
+	}
+	for _, descriptor := range descriptors {
+		if err := validateManifestDescriptor(descriptor); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateManifestDescriptor(raw json.RawMessage) error {
+	var descriptor struct {
+		MediaType string `json:"mediaType"`
+		Digest    string `json:"digest"`
+		Size      *int64 `json:"size"`
+	}
+	if json.UnmarshalOf(raw, &descriptor) != nil || descriptor.Size == nil || *descriptor.Size < 0 {
+		return errors.New("manifest descriptor requires a nonnegative size")
+	}
+	if !validDescriptorMediaType(descriptor.MediaType) {
+		return errors.New("manifest descriptor requires a media type")
+	}
+	if len(descriptor.Digest) != 71 || !strings.HasPrefix(descriptor.Digest, "sha256:") || strings.ToLower(descriptor.Digest) != descriptor.Digest {
+		return errors.New("manifest descriptor requires a supported digest")
+	}
+	if _, err := hex.DecodeString(descriptor.Digest[len("sha256:"):]); err != nil {
+		return errors.New("invalid manifest descriptor digest")
+	}
+	return nil
+}
+
+func validDescriptorMediaType(value string) bool {
+	mediaType, parameters, err := mime.ParseMediaType(value)
+	return err == nil && len(parameters) == 0 && strings.Contains(mediaType, "/") && strings.TrimSpace(value) == value
 }

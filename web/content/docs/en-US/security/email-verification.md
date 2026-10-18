@@ -127,7 +127,7 @@ it does not alter credentials or invalidate an active second-factor challenge. B
 use the recipient's preference, including when an email alias identifies the account. Recipients without a preference
 use the initiating page's `Accept-Language`, then `en-US`. Queued messages keep the language chosen at enqueue time.
 
-Supported identifiers are `en-US`, `zh-CN`, `zh-HK`, `zh-TW`, `zh-YUE`, `ko-KR`, `ja-JP`, `de-DE`, `fr-FR`, `ru-RU`,
+Supported identifiers are `en-US`, `zh-Hans`, `zh-Hant`, `ko-KR`, `ja-JP`, `de-DE`, `fr-FR`, `ru-RU`,
 `es-ES`, and `pt-PT`.
 
 | Method | Path                       | Request or response                                                                                             |

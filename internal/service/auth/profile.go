@@ -12,6 +12,7 @@ package auth
 
 import (
 	"errors"
+	"renop/internal/pbconv"
 	"strings"
 	"time"
 
@@ -20,12 +21,12 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/token"
-	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
 	"renop/pkg/id"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func UpdatePassword(c fiber.Ctx, state *core.AppState, opChan chan<- token.TokenOp) error {
@@ -45,7 +46,7 @@ func UpdatePassword(c fiber.Ctx, state *core.AppState, opChan chan<- token.Token
 		return c.Status(fiber.StatusBadRequest).SendString("Password must be between 6 and 72 bytes")
 	}
 
-	change, err := passwordChangeProof(c, state, user.Username, session, mfa, &req)
+	change, err := accountVerificationProof(c, state, user.Username, session, mfa, &req, passwordPasskeyPurpose)
 	if err != nil {
 		return mfaError(c, err)
 	}
@@ -127,7 +128,7 @@ func ListSessions(c fiber.Ctx, state *core.AppState) error {
 	user := userInt.(*config.User)
 
 	sessions := state.ListUserSessions(user.Username, CurrentSessionToken(c))
-	return protohttp.Write(c, pb.FromSessionList(sessions))
+	return protohttp.Write(c, pbconv.FromSessionList(sessions))
 }
 
 func DeleteSession(c fiber.Ctx, state *core.AppState) error {
@@ -186,11 +187,6 @@ func RevokeOtherSessions(c fiber.Ctx, state *core.AppState) error {
 	return protohttp.Write(c, pb.StatusOkSuccess())
 }
 
-type banIPRequest struct {
-	IP       string `json:"ip"`
-	Username string `json:"username"`
-}
-
 func ListAccountIPBans(c fiber.Ctx, state *core.AppState) error {
 	userInt := c.Locals("user")
 	if userInt == nil {
@@ -210,7 +206,7 @@ func ListAccountIPBans(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to list banned IPs")
 	}
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"ips": ips})
+	return protohttp.Write(c, &pb.AccountIPBansResponse{Ips: ips})
 }
 
 func BanAccountIP(c fiber.Ctx, state *core.AppState) error {
@@ -219,8 +215,8 @@ func BanAccountIP(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusUnauthorized).SendString("Unauthorized")
 	}
 	user := userInt.(*config.User)
-	var req banIPRequest
-	if err := utils.ReadJSONLimited(c, &req, 1024); err != nil || strings.TrimSpace(req.IP) == "" {
+	var req pb.BanAccountIPRequest
+	if err := protohttp.ReadLimit(c, &req, 1024); err != nil || strings.TrimSpace(req.Ip) == "" {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid IP address")
 	}
 	username := user.Username
@@ -231,7 +227,10 @@ func BanAccountIP(c fiber.Ctx, state *core.AppState) error {
 	if db == nil {
 		return c.Status(fiber.StatusInternalServerError).SendString("Database unavailable")
 	}
-	if err := db.BanAccountIP(username, strings.TrimSpace(req.IP)); err != nil {
+	if err := db.BanAccountIP(username, strings.TrimSpace(req.Ip)); err != nil {
+		if errors.Is(err, core.ErrAccountBanIPProtected) {
+			return c.Status(fiber.StatusBadRequest).SendString("Cannot ban protected local or CDN IP address")
+		}
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to ban IP")
 	}
 	_, op, authMethod, sID, ip := audit.ExtractAuthDetails(c, state)
@@ -239,13 +238,13 @@ func BanAccountIP(c fiber.Ctx, state *core.AppState) error {
 		Username:   username,
 		Operator:   op,
 		Action:     audit.ActionUserBan,
-		Details:    "Blocked IP " + req.IP + " for account",
+		Details:    "Blocked IP " + req.Ip + " for account",
 		AuthMethod: authMethod,
 		SessionID:  sID,
 		IP:         ip,
 	})
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"success": true})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }
 
 func UnbanAccountIP(c fiber.Ctx, state *core.AppState) error {
@@ -280,5 +279,5 @@ func UnbanAccountIP(c fiber.Ctx, state *core.AppState) error {
 		IP:         ip,
 	})
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"success": true})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }

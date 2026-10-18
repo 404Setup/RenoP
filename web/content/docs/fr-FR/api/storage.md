@@ -24,7 +24,8 @@ dépôt `HIDDEN` est absent des listes mais reste lisible par chemin exact ; un 
 ### Téléverser
 
 - **Requête** : `PUT /{repo}/{path}`
-- **Authentification** : mot de passe ou API Token avec `repository:publish`, puis droits actuels du dépôt ou domaine.
+- **Authentification** : jeton API avec `repository:publish` et droits actuels d’écriture ou du domaine ; Basic refuse
+  les mots de passe de compte.
 - Maven n’accepte que des coordonnées et métadonnées valides sous un domaine vérifié. `files` accepte les chemins
   arbitraires assainis et leur remplacement.
 
@@ -41,8 +42,11 @@ et sessions, puis supprime les fichiers temporaires abandonnés.
 ### Initialiser
 
 - **Chemin** : `POST /api/upload/chunked/`
-- **Content-Type** : `application/x-protobuf` / `application/json` avec `ChunkedUploadInitRequest`.
+- **Content-Type** : `application/x-protobuf` avec `ChunkedUploadInitRequest` binaire ; JSON n’est pas accepté.
 - `purpose` vaut `storage` ou `updater`. Pour le stockage, `path` commence par le nom du dépôt.
+
+Cet exemple présente les champs décodés, pas une requête JSON. Le succès renvoie `ChunkedUploadInitResponse` binaire
+avec `upload_id`, `chunk_size`, `chunk_count` et `purpose`.
 
 ```json
 {
@@ -68,6 +72,9 @@ et sessions, puis supprime les fichiers temporaires abandonnés.
 - **Annuler** : `DELETE /api/upload/chunked/{upload_id}`
 - Une seule finalisation gagne. Elle vérifie les parties et droits, puis valide via le verrou du dépôt.
 
+Le succès renvoie `ChunkedUploadCompleteResponse` binaire ; l’exemple suivant présente les champs décodés.
+L’annulation renvoie `204 No Content`.
+
 ```json
 {
   "status": "created",
@@ -77,8 +84,11 @@ et sessions, puis supprime les fichiers temporaires abandonnés.
 }
 ```
 
-Avec GPG obligatoire, la réponse peut être `202 Accepted` avec `release_id` pendant la quarantaine. Pour
-`purpose=updater`, le succès est `ready_to_restart` sans chemin de dépôt.
+Avec GPG obligatoire, la réponse peut être `202 Accepted` avec `release_id` pendant la quarantaine.
+
+Pour `purpose=updater`, un candidat vérifié renvoie `ready_to_restart` sans chemin de dépôt. Une signature exécutable
+absente, invalide, expirée ou différente renvoie `400` avec `signature_verification_failed` et rejette le candidat ;
+consultez `UpdateState` avec `GET /api/updater/status` et voir [l’API de mise à jour](./updater.md).
 
 ## API des ressources natives gérées
 
@@ -102,3 +112,24 @@ correspondre aux métadonnées. Les index générés ne peuvent pas être télé
 valide liée à la clé configurée. Conan exige le manifeste signé produit par `scripts/conan/sign.py`. APT signe les index
 et Conda n’exige pas de signature détachée supplémentaire. Voir
 la [configuration des dépôts](/docs/configuration/repositories).
+
+APT vérifie entièrement les TAR de contrôle et de données, les fins des flux compressés et les limites des membres ar.
+Le contrôle conserve une limite décodée de 64 MiB, 4 096 entrées et un fichier de contrôle de 1 MiB. Les données sont
+limitées à 8 GiB décodés et 100 000 entrées ; les membres ar supplémentaires valides après les données restent acceptés.
+Les anciens TAR bzip2 de Conda sont vérifiés jusqu'à la fin. Un conteneur `.conda` exige `metadata.json` au format 2,
+un TAR d'informations et un TAR de données ; chaque membre ZIP est lu entièrement avec vérification de sa somme.
+Le conteneur admet au plus 16 membres sans sous-répertoire et 8 GiB d'octets membres. Le TAR d'informations est limité
+à 64 MiB et 4 096 entrées ; les données et les anciens TAR à 8 GiB et 100 000 entrées. APK conserve ses fragments TAR
+gzip indépendants de signature et de contrôle ; les données finales exigent un TAR complet et une fin gzip valide.
+Le contrôle APK reste limité à 64 MiB/4 096 entrées, les données à 8 GiB/100 000 entrées. Seul un remplissage nul peut
+suivre le TAR, pas une archive cachée. Ces contrôles précèdent la publication sans remplacer la vérification des
+signatures.
+
+L’admission RPM lit toute la charge CPIO bornée, et pas seulement ses en-têtes de métadonnées. Elle prend en charge
+`070701`, `070702` et `07070X`,
+avec les index de fichiers simplifiés et les liens physiques, et vérifie les sommes CPIO ainsi que `TRAILER!!!` ou le
+terminateur simplifié obligatoire.
+Les charges brutes, gzip, bzip2, XZ, LZMA historique et Zstandard sont limitées à 8 GiB décodés et `100000` entrées ;
+les dictionnaires sont limités à 64 MiB.
+Seul un remplissage nul peut suivre la terminaison. LZMA historique n’a pas de somme de contrôle ; ces vérifications ne
+remplacent pas la signature native ni l’empreinte de la charge brute.

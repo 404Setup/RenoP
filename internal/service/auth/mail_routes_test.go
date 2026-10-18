@@ -3,6 +3,8 @@
  *
  * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
  * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
  */
 
@@ -18,13 +20,16 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/mail"
 	"renop/internal/service/mailqueue"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func TestMailJobStatusRequiresOwnerOrPrivateTicket(t *testing.T) {
@@ -59,7 +64,7 @@ func TestMailJobStatusRequiresOwnerOrPrivateTicket(t *testing.T) {
 			request.Header.Set("X-Renop-Mail-Ticket", scenario.ticket)
 			if scenario.username != "" {
 				now := time.Now().UnixMilli()
-				session := &core.Session{Username: scenario.username, PublicID: "mail-" + scenario.username, CreatedAt: now, IP: "192.0.2.1", LoginMethod: "password"}
+				session := &core.Session{Username: scenario.username, PublicID: "mail-" + scenario.username, CreatedAt: now, IP: "0.0.0.0", LoginMethod: "password"}
 				session.LastActive.Store(now)
 				require.NoError(t, db.SaveSession(session, "mail-session-"+scenario.username))
 				request.Header.Set("Cookie", sessionCookieName+"=mail-session-"+scenario.username)
@@ -74,6 +79,12 @@ func TestMailJobStatusRequiresOwnerOrPrivateTicket(t *testing.T) {
 			require.NotContains(t, string(body), "ticket_hash")
 			require.NotContains(t, string(body), cfg.Mail.EncryptionKey)
 			require.False(t, strings.Contains(string(body), "Your account"))
+			if scenario.want == 200 {
+				var msg pb.MailReceipt
+				require.NoError(t, proto.Unmarshal(body, &msg))
+				require.Equal(t, receipt.ID, msg.Id)
+				require.Equal(t, "queued", msg.Status)
+			}
 		})
 	}
 }

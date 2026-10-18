@@ -22,16 +22,13 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/auth"
-	"renop/internal/service/cargo"
-	"renop/internal/service/docker"
 	"renop/internal/service/gpg"
-	"renop/internal/service/index"
-	"renop/internal/service/maven"
-	"renop/internal/service/npm"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func toPbFileDetails(d *FileDetails) *pb.FileDetails {
@@ -123,7 +120,7 @@ func CreateFileDetails(state *core.AppState, localFilePath string, withChildren 
 	}
 	name := path.Base(localFilePath)
 
-	if info, ok := idx.GetFileInfo(localFilePath); ok {
+	if info, ok := idx.LookupFileInfo(localFilePath); ok {
 		modTime := time.Unix(0, info.ModTime).UTC().Format(time.RFC3339Nano)
 		size := info.Size
 		return &FileDetails{
@@ -134,14 +131,13 @@ func CreateFileDetails(state *core.AppState, localFilePath string, withChildren 
 		}
 	}
 
-	if idx.HasDir(localFilePath) {
+	if childrenNames, hasDir := idx.LookupDirChildren(localFilePath); hasDir {
 		details := &FileDetails{
 			Type: FileDetailsTypeDirectory,
 			Name: name,
 		}
 
 		if withChildren {
-			childrenNames := idx.GetChildren(localFilePath)
 			files := make([]FileDetails, 0, len(childrenNames))
 			for _, childName := range childrenNames {
 				childPath := path.Join(localFilePath, childName)
@@ -161,6 +157,7 @@ func CreateFileDetails(state *core.AppState, localFilePath string, withChildren 
 	}
 
 	if info.IsDir() {
+		idx.InsertDir(localFilePath)
 		details := &FileDetails{
 			Type: FileDetailsTypeDirectory,
 			Name: name,
@@ -183,7 +180,12 @@ func CreateFileDetails(state *core.AppState, localFilePath string, withChildren 
 	}
 
 	size := info.Size()
-	modTime := info.ModTime().UTC().Format(time.RFC3339Nano)
+	modTimeNano := info.ModTime().UnixNano()
+	idx.InsertFile(localFilePath, index.FileInfo{
+		Size:    size,
+		ModTime: modTimeNano,
+	})
+	modTime := time.Unix(0, modTimeNano).UTC().Format(time.RFC3339Nano)
 	details := &FileDetails{
 		Type:             FileDetailsTypeFile,
 		Name:             name,
@@ -205,18 +207,17 @@ func ResolveAndCheckPath(state *core.AppState, user *config.User, repoName strin
 		pathStr = *path
 	}
 
-	isDir := pathStr == "" || pathStr[len(pathStr)-1] == '/'
 	sanitizedPath, ok := utils.SanitizePath(pathStr)
 	if !ok {
 		return "", fiber.ErrBadRequest
 	}
 
-	canRead, err := canReadConfiguredRepository(state, user, repo, sanitizedPath, isDir)
+	canRead, err := canReadDirectRepository(state, user, repo, sanitizedPath)
 	if err != nil {
 		return "", err
 	}
 	if !canRead {
-		return "", fiber.ErrNotFound
+		return "", fiber.ErrForbidden
 	}
 
 	localFilePath := filepath.Join(cfg.StoragePath, repoName, sanitizedPath)
@@ -227,14 +228,32 @@ func ResolveAndCheckPath(state *core.AppState, user *config.User, repoName strin
 	return localFilePath, nil
 }
 
+func canReadDirectRepository(state *core.AppState, user *config.User, repo *config.Repository, path string) (bool, error) {
+	if repo == nil {
+		return false, nil
+	}
+	if strings.EqualFold(repo.Visibility, "HIDDEN") {
+		return true, nil
+	}
+	return canReadConfiguredRepository(state, user, repo, path, false)
+}
+
 func canReadConfiguredRepository(state *core.AppState, user *config.User, repo *config.Repository, path string, isRoot bool) (bool, error) {
-	if repo != nil && repo.NormalizedFormat() == config.RepositoryFormatMaven {
-		return maven.CanReadRepository(state, user, repo, path, isRoot)
+	if repo == nil {
+		return false, nil
 	}
-	if repo != nil && repo.NormalizedFormat() == config.RepositoryFormatNPM {
-		return npm.CanReadRepository(state, user, repo, path, isRoot)
+	protoAPI, hasProto := lookupProtocolAPI(repo)
+	isPublic := strings.EqualFold(repo.Visibility, "PUBLIC")
+	if isPublic && (!hasProto || !protoAPI.AlwaysInvokeCanRead) {
+		return true, nil
 	}
-	return cargo.CanReadRepository(state, user, repo, path, isRoot)
+	if hasProto && protoAPI.CanRead != nil {
+		return protoAPI.CanRead(state, user, repo, path, isRoot, false)
+	}
+	if user != nil && user.CheckReadPermission(repo.Name, path, repo.Visibility, isRoot) {
+		return true, nil
+	}
+	return false, nil
 }
 
 func GetDetailsAllRepos(c fiber.Ctx, state *core.AppState) error {
@@ -271,10 +290,34 @@ func handleResolvePathError(c fiber.Ctx, err error) error {
 	if errors.Is(err, core.ErrDatabaseUnavailable) {
 		return c.Status(fiber.StatusServiceUnavailable).SendString("Cargo registry metadata is unavailable")
 	}
+	if errors.Is(err, fiber.ErrForbidden) {
+		return c.Status(fiber.StatusForbidden).SendString("Forbidden")
+	}
 	if errors.Is(err, fiber.ErrNotFound) {
 		return c.Status(fiber.StatusNotFound).SendString("Not found")
 	}
 	return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
+}
+
+func customRepositoryRootDetails(c fiber.Ctx, state *core.AppState, user *config.User, repo *config.Repository) (bool, error) {
+	if repo == nil {
+		return false, nil
+	}
+	protoAPI, ok := lookupProtocolAPI(repo)
+	if !ok || protoAPI.CustomDetailsRoot == nil {
+		return false, nil
+	}
+	details, handled, err := protoAPI.CustomDetailsRoot(state, user, repo)
+	if !handled {
+		return false, err
+	}
+	if err != nil {
+		if errors.Is(err, fiber.ErrForbidden) {
+			return true, c.Status(fiber.StatusForbidden).SendString("Forbidden")
+		}
+		return true, err
+	}
+	return true, protohttp.Write(c, toPbFileDetails(details))
 }
 
 func GetDetailsRoot(c fiber.Ctx, state *core.AppState) error {
@@ -282,15 +325,8 @@ func GetDetailsRoot(c fiber.Ctx, state *core.AppState) error {
 	user := auth.GetUser(c)
 
 	cfg := state.Inner.Config.Load()
-	if repo, exists := cfg.Maven.Repositories[repoName]; exists && repo.NormalizedFormat() == config.RepositoryFormatDocker {
-		if !docker.CanReadDocker(state, user, repo, repoName) {
-			return c.Status(fiber.StatusForbidden).SendString("Forbidden")
-		}
-		return protohttp.Write(c, toPbFileDetails(&FileDetails{
-			Type:   FileDetailsTypeDirectory,
-			Name:   repoName,
-			Format: config.RepositoryFormatDocker,
-		}))
+	if handled, err := customRepositoryRootDetails(c, state, user, cfg.Maven.Repositories[repoName]); handled {
+		return err
 	}
 
 	localFilePath, err := ResolveAndCheckPath(state, user, repoName, nil)
@@ -317,15 +353,8 @@ func GetDetails(c fiber.Ctx, state *core.AppState) error {
 	user := auth.GetUser(c)
 
 	cfg := state.Inner.Config.Load()
-	if repo, exists := cfg.Maven.Repositories[repoName]; exists && repo.NormalizedFormat() == config.RepositoryFormatDocker {
-		if !docker.CanReadDocker(state, user, repo, repoName) {
-			return c.Status(fiber.StatusForbidden).SendString("Forbidden")
-		}
-		return protohttp.Write(c, toPbFileDetails(&FileDetails{
-			Type:   FileDetailsTypeDirectory,
-			Name:   repoName,
-			Format: config.RepositoryFormatDocker,
-		}))
+	if handled, err := customRepositoryRootDetails(c, state, user, cfg.Maven.Repositories[repoName]); handled {
+		return err
 	}
 
 	pathParam := c.Params("*")
@@ -364,15 +393,8 @@ func filterLockedPackageDetails(state *core.AppState, user *config.User, reposit
 	if repo == nil {
 		return nil
 	}
-	var filter func(*core.AppState, *config.User, string, []string) ([]bool, error)
-	switch repo.NormalizedFormat() {
-	case config.RepositoryFormatCargo:
-		filter = cargo.VisibleMetadataPaths
-	case config.RepositoryFormatNPM:
-		filter = npm.VisibleMetadataPaths
-	case config.RepositoryFormatMaven:
-		filter = maven.VisibleMetadataPaths
-	default:
+	protoAPI, ok := lookupProtocolAPI(repo)
+	if !ok || protoAPI.VisibleMetadataPaths == nil {
 		return nil
 	}
 	paths := make([]string, 1, len(details.Files)+1)
@@ -380,7 +402,7 @@ func filterLockedPackageDetails(state *core.AppState, user *config.User, reposit
 	for _, file := range details.Files {
 		paths = append(paths, path.Join(parent, file.Name))
 	}
-	visible, err := filter(state, user, repository, paths)
+	visible, err := protoAPI.VisibleMetadataPaths(state, user, repository, paths)
 	if err != nil {
 		return fiber.ErrServiceUnavailable
 	}
@@ -407,7 +429,7 @@ func GetRepoDetails(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusNotFound).SendString("Not found")
 	}
 
-	canRead, err := canReadConfiguredRepository(state, user, repo, "", true)
+	canRead, err := canReadDirectRepository(state, user, repo, "")
 	if err != nil {
 		return c.Status(fiber.StatusServiceUnavailable).SendString("Repository metadata is unavailable")
 	}
@@ -423,39 +445,27 @@ func GetRepoDetails(c fiber.Ctx, state *core.AppState) error {
 	var metadataCount int64
 
 	repoDir := filepath.Join(cfg.StoragePath, repoName)
+	protoAPI, hasProto := lookupProtocolAPI(repo)
 	var visible func(string) bool
-	if repo.NormalizedFormat() == config.RepositoryFormatMaven {
-		visible, err = maven.MetadataPathFilter(state, user, repoName)
+	if hasProto && protoAPI.MetadataPathFilter != nil {
+		visible, err = protoAPI.MetadataPathFilter(state, user, repoName)
 		if err != nil {
 			return fiber.ErrServiceUnavailable
 		}
 	}
 
-	if repo.NormalizedFormat() == config.RepositoryFormatDocker {
-		if db := state.GetDB(); db != nil {
-			if user.CheckModeratePermission(repoName) {
-				totalImages, totalTags, blobSize, err := db.GetDockerRepositoryStats(repoName)
-				if err == nil {
-					totalFiles = totalImages + totalTags
-					artifactCount = totalImages
-					metadataCount = totalTags
-					totalSize = blobSize
-					artifactSize = blobSize
-				}
-			} else if images, err := db.ListDockerImages(repoName, "", 100); err == nil {
-				images, err = docker.FilterReadableDockerImages(state, user, repo, images)
-				if err != nil {
-					return c.Status(fiber.StatusServiceUnavailable).SendString("Repository metadata is unavailable")
-				}
-				for _, image := range images {
-					if image == nil {
-						continue
-					}
-					artifactCount++
-					metadataCount += int64(image.TagCount)
-				}
-				totalFiles = artifactCount + metadataCount
-			}
+	if hasProto && protoAPI.CustomRepoStats != nil {
+		stats, handled, statsErr := protoAPI.CustomRepoStats(state, user, repo)
+		if statsErr != nil {
+			return c.Status(fiber.StatusServiceUnavailable).SendString("Repository metadata is unavailable")
+		}
+		if handled {
+			totalSize = stats.totalSize
+			artifactSize = stats.artifactSize
+			metadataSize = stats.metadataSize
+			totalFiles = stats.totalFiles
+			artifactCount = stats.artifactCount
+			metadataCount = stats.metadataCount
 		}
 	} else {
 		state.Inner.FileIndex.Walk(repoDir, func(filePath string, fileInfo index.FileInfo, isDir bool) bool {
@@ -508,5 +518,7 @@ func GetRepoDetails(c fiber.Ctx, state *core.AppState) error {
 		Mirrors:             mirrors,
 		RequireGpgSignature: repo.RequireGPGSignature,
 		Format:              repo.ConfiguredFormat(),
+		PnprEnabled:         repo.PNPREnabled,
+		RequireSignature:    repo.RequireSignature,
 	})
 }

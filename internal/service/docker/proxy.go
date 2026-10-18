@@ -25,11 +25,11 @@ import (
 
 	"github.com/goccy/go-json"
 
-	"renop/internal/cache"
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/service/proxy"
 	"renop/internal/utils"
+	"renop/pkg/cache"
 )
 
 type dockerAuthTokenResponse struct {
@@ -391,7 +391,7 @@ func fetchMirrorBlobSingle(
 	}
 	client, err := proxy.ClientForMirror(&mirror, proxyCfg)
 	if err != nil || client == nil {
-		client = http.DefaultClient
+		client = utils.OutboundClient(0)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, blobURL, nil)

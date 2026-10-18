@@ -52,7 +52,10 @@ contient les droits et routes du compte, mais laisse `session_token` vide.
 - **Disponibilité GitHub** : `GET /api/auth/github/status`
 
 GitHub n’apparaît qu’après configuration OAuth. RenoP demande la lecture du compte et des organisations, conserve les
-identifiants immuables et l’instantané des principals, mais jamais le jeton d’accès OAuth.
+identifiants immuables et l’instantané des principals, et conserve l’autorisation du fournisseur dans une preuve de
+session chiffrée pour la déconnexion et la révocation. Cette preuve est authentifiée avec l’ID public de session et
+la configuration actuelle du fournisseur. Les profils publics et listes de sessions ne renvoient jamais les secrets
+OAuth.
 
 Les identités GitHub non associées doivent terminer l'[inscription](../security/registration.md) et définir un mot de
 passe. OAuth demande `read:user read:org user:email` ; le rappel exige le cookie du navigateur ayant lancé
@@ -186,7 +189,9 @@ La liste expose un ID public, la méthode, les dates, l’IP et l’agent utilis
 ## Fermeture définitive du compte
 
 `GET /api/auth/profile/retirement` renvoie les conditions de fermeture du compte courant. Cette route et
-`DELETE /api/auth/profile/retirement` exigent une session de navigateur. La suppression accepte du JSON :
+`DELETE /api/auth/profile/retirement` exigent une session de navigateur. GET et le refus `409` renvoient
+`AccountRetirementPlan`. DELETE accepte `AccountRetirementRequest` en protobuf ; cet exemple montre la forme décodée,
+pas le corps HTTP :
 
 ```json
 {"confirmation":"alice"}
@@ -223,7 +228,8 @@ La route administrateur `DELETE /api/tokens/:name` applique les mêmes condition
 
 ## Liens du profil public
 
-PUT /api/auth/profile/links accepte un objet JSON avec le site, Discord, les liens personnalisés et
+`PUT /api/auth/profile/links` accepte le protobuf binaire `UserProfileLinks` (10 Kio maximum) et renvoie le même type.
+L’exemple JSON décodé ci-dessous présente le site, Discord, les liens personnalisés et
 `visibility.github` / `visibility.gitlab`. Ces options sont désactivées par défaut. Les URL GitHub et `providers` sont
 en lecture seule : elles proviennent des identités associées actuelles, et GitLab doit correspondre à l’autorité
 configurée. Les préférences ne sont visibles que par leur propriétaire. Les URL GitHub des équipes restent modifiables.

@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/goccy/go-json"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestNativeRepositoryFormatsAreConfigurable(t *testing.T) {
@@ -44,20 +44,20 @@ func TestNativeRepositoryFormatsAreConfigurable(t *testing.T) {
 
 func TestRegistrationPermissionDefaultsAndIsolation(t *testing.T) {
 	cfg := DefaultConfig()
-	copy := cfg.DeepCopy()
-	copy.Registration.DefaultPermissions[0] = "admin"
+	cfg2 := cfg.DeepCopy()
+	cfg2.Registration.DefaultPermissions[0] = "admin"
 	if !slices.Equal(cfg.Registration.Permissions(), []string{"base"}) {
 		t.Fatal("registration permission defaults were mutated through a copy")
 	}
 	for _, permissions := range [][]string{{"base", "base"}, {"unknown"}, {"canview:"}, {"canupdate:../private"}} {
-		copy.Registration.DefaultPermissions = permissions
-		if copy.Registration.Validate() == nil {
+		cfg2.Registration.DefaultPermissions = permissions
+		if cfg2.Registration.Validate() == nil {
 			t.Fatalf("invalid permissions accepted: %v", permissions)
 		}
 	}
 	for _, permissions := range [][]string{nil, {}, {"base", "canview:*", "canupdate:releases", "canmoderate:private", "admin"}} {
-		copy.Registration.DefaultPermissions = permissions
-		if err := copy.Registration.Validate(); err != nil {
+		cfg2.Registration.DefaultPermissions = permissions
+		if err := cfg2.Registration.Validate(); err != nil {
 			t.Fatalf("valid permissions rejected: %v: %v", permissions, err)
 		}
 	}
@@ -69,8 +69,8 @@ func TestDefaultSuperTeamConfigAndDeepCopy(t *testing.T) {
 	if cfg.SuperTeams.CreateLimit != 5 || cfg.SuperTeams.JoinLimit != 20 {
 		t.Fatalf("unexpected global team defaults: %+v", cfg.SuperTeams)
 	}
-	copy := cfg.DeepCopy()
-	copy.SuperTeams.CreateLimit = 9
+	cfg2 := cfg.DeepCopy()
+	cfg2.SuperTeams.CreateLimit = 9
 	if cfg.SuperTeams.CreateLimit != 5 {
 		t.Fatal("global team config was not copied independently")
 	}
@@ -82,8 +82,8 @@ func TestDefaultAvatarLimitAndDeepCopy(t *testing.T) {
 	if cfg.Server.AvatarMaxSizeBytes != DefaultAvatarMaxSizeBytes {
 		t.Fatalf("unexpected avatar size default: %d", cfg.Server.AvatarMaxSizeBytes)
 	}
-	copy := cfg.DeepCopy()
-	copy.Server.AvatarMaxSizeBytes = 2 << 20
+	cfg2 := cfg.DeepCopy()
+	cfg2.Server.AvatarMaxSizeBytes = 2 << 20
 	if cfg.Server.AvatarMaxSizeBytes != DefaultAvatarMaxSizeBytes {
 		t.Fatal("avatar size limit was not copied independently")
 	}
@@ -96,8 +96,8 @@ func TestDefaultPublicationQuotaConfigAndDeepCopy(t *testing.T) {
 		cfg.PublicationQuota.PublicationLimit != 20 || cfg.PublicationQuota.Period != "month" {
 		t.Fatalf("unexpected publication quota defaults: %+v", cfg.PublicationQuota)
 	}
-	copy := cfg.DeepCopy()
-	copy.PublicationQuota.FileLimit = 10
+	cfg2 := cfg.DeepCopy()
+	cfg2.PublicationQuota.FileLimit = 10
 	if cfg.PublicationQuota.FileLimit != 600 {
 		t.Fatal("publication quota config was not copied independently")
 	}

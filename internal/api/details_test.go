@@ -25,9 +25,10 @@ import (
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/service/gpg"
-	"renop/internal/service/index"
-	"renop/internal/testutil"
-	"renop/pkg/pb"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func TestHiddenRepositoryIsNotDiscoverableButDirectFileRemainsReadable(t *testing.T) {
@@ -56,7 +57,9 @@ func TestHiddenRepositoryIsNotDiscoverableButDirectFileRemainsReadable(t *testin
 		return c.Next()
 	})
 	app.Get("/api/repositories/details", func(c fiber.Ctx) error { return GetDetailsAllRepos(c, state) })
+	app.Get("/api/repositories/details/:repo_name", func(c fiber.Ctx) error { return GetDetailsRoot(c, state) })
 	app.Get("/api/repositories/details/:repo_name/*", func(c fiber.Ctx) error { return GetDetails(c, state) })
+	app.Get("/api/repositories/repo-details/:repo_name", func(c fiber.Ctx) error { return GetRepoDetails(c, state) })
 
 	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/repositories/details", nil))
 	if err != nil {
@@ -118,6 +121,21 @@ func TestHiddenRepositoryIsNotDiscoverableButDirectFileRemainsReadable(t *testin
 	if detail.Name != "artifact.txt" || detail.Type != string(FileDetailsTypeFile) {
 		t.Fatalf("unexpected hidden file details: name=%q type=%q", detail.Name, detail.Type)
 	}
+
+	for _, route := range []string{
+		"/api/repositories/details/hidden",
+		"/api/repositories/details/hidden/known/",
+		"/api/repositories/repo-details/hidden",
+	} {
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, route, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != fiber.StatusOK {
+			t.Fatalf("guest direct URL access %s status = %d, want 200", route, resp.StatusCode)
+		}
+	}
 }
 
 func TestCreateFileDetailsDoesNotExposeBlockedPhysicalFile(t *testing.T) {
@@ -177,5 +195,40 @@ func TestAnnotateGPGSignaturesMarksVerifiedArtifacts(t *testing.T) {
 	}
 	if details.Files[1].Signed || details.Files[2].Signed {
 		t.Fatal("unverified files were marked signed")
+	}
+}
+
+func TestCreateFileDetailsFallsBackToDBWhenIndexMisses(t *testing.T) {
+	db, err := database.InitDB(config.DatabaseConfig{
+		Driver:       "sqlite3",
+		Dsn:          filepath.Join(testutil.TempDir(t), "details-db-fallback.db"),
+		MaxOpenConns: 1,
+		MaxIdleConns: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	dirPath := filepath.ToSlash(filepath.Join(testutil.TempDir(t), "releases", "com", "example"))
+	filePath := dirPath + "/demo-1.0.0.jar"
+	if err := db.UpsertStorageFile(filePath, 2048, 1700000000000000000); err != nil {
+		t.Fatal(err)
+	}
+
+	state := core.NewAppState()
+	state.Inner.DB = db
+	state.Inner.FileIndex = index.NewFileIndex()
+	state.Inner.FileIndex.SetPersistentStore(db)
+
+	dirDetails := CreateFileDetails(state, dirPath, true)
+	if dirDetails == nil || dirDetails.Type != FileDetailsTypeDirectory || len(dirDetails.Files) != 1 {
+		t.Fatalf("expected DB-backed directory listing, got %#v", dirDetails)
+	}
+	if dirDetails.Files[0].Name != "demo-1.0.0.jar" || dirDetails.Files[0].ContentLength == nil || *dirDetails.Files[0].ContentLength != 2048 {
+		t.Fatalf("unexpected DB-backed file entry: %#v", dirDetails.Files[0])
+	}
+	if !state.Inner.FileIndex.HasFile(filePath) {
+		t.Fatal("expected DB lookup to warm FileIndex cache")
 	}
 }

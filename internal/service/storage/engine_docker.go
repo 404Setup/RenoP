@@ -11,16 +11,18 @@
 package storage
 
 import (
+	"github.com/gofiber/fiber/v3"
+
 	"renop/internal/config"
 	"renop/internal/core"
-
-	"github.com/gofiber/fiber/v3"
+	"renop/internal/service/docker"
 )
 
-func dockerEngine() repositoryEngine {
-	return repositoryEngine{
-		read: readRepositoryFiles,
-		handle: func(c fiber.Ctx, state *core.AppState, _ *config.Repository, _, _ string, concrete bool) (bool, error) {
+func dockerProtocol() Protocol {
+	return Protocol{
+		ID:   config.RepositoryFormatDocker,
+		Read: readRepositoryFiles,
+		Handle: func(c fiber.Ctx, state *core.AppState, _ *config.Repository, _, _ string, concrete bool) (bool, error) {
 			if !concrete {
 				if handled, err := TryHTMLFallback(state, c); handled {
 					return true, err
@@ -30,6 +32,19 @@ func dockerEngine() repositoryEngine {
 				return true, c.Status(fiber.StatusOK).SendString("Docker repository must be accessed via Docker client or /v2/ API")
 			}
 			return true, c.Status(fiber.StatusMethodNotAllowed).SendString("Docker repositories must be modified through the Docker registry API")
+		},
+		MountPublicRoutes: func(app fiber.Router, state *core.AppState, cfg *config.Config) {
+			storagePath := ""
+			if cfg != nil {
+				storagePath = cfg.StoragePath
+			}
+			docker.SetupDockerRoutes(app, state, NewDockerStore(storagePath))
+		},
+		CleanupMetadata: func(state *core.AppState, repoName string) error {
+			if db := state.GetDB(); db != nil {
+				return db.DeleteDockerRepository(repoName)
+			}
+			return nil
 		},
 	}
 }

@@ -18,17 +18,35 @@ import (
 	"strings"
 
 	"github.com/goccy/go-json"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const (
-	DefaultAvatarMaxSizeBytes uint32 = 1 << 20
+	DefaultAvatarMaxSizeBytes uint32 = 8 << 20
 	MinAvatarMaxSizeBytes     uint32 = 64 << 10
 	MaxAvatarMaxSizeBytes     uint32 = 16 << 20
+
+	DefaultAvatarTargetFormat     string = "webp"
+	DefaultAvatarCompressionTierA uint32 = 2495610 // 2.38 MB (2.38 * 1024 * 1024)
+	DefaultAvatarCompressionTierB uint32 = 1247805 // Tier A / 2 (approx 1.18 MB)
 )
+
+func NormalizeAvatarTargetFormat(format string) string {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "avif":
+		return "avif"
+	case "jxl":
+		return "jxl"
+	case "apng":
+		return "apng"
+	default:
+		return "webp"
+	}
+}
 
 type ServerConfig struct {
 	Host        string `json:"host" yaml:"host"`
+	UnixSocket  string `json:"unix_socket" yaml:"unix_socket"`
 	SslCertPath string `json:"ssl_cert_path" yaml:"ssl_cert_path"`
 	SslKeyPath  string `json:"ssl_key_path" yaml:"ssl_key_path"`
 
@@ -41,15 +59,17 @@ type ServerConfig struct {
 	// (*.pkg.one matches pkg.one and any subdomain). Domains always remain allowed.
 	CorsOrigins []string `json:"cors_origins" yaml:"cors_origins"`
 
-	CdnIPHeader          string       `json:"cdn_ip_header" yaml:"cdn_ip_header"`
-	TrustedProxies       []string     `json:"trusted_proxies" yaml:"trusted_proxies"`
-	ParsedTrustedProxies []*net.IPNet `json:"-" yaml:"-"`
-	FileCacheSizeMb      uint32       `json:"file_cache_size_mb" yaml:"file_cache_size_mb"`
-	MaxActiveRequests    uint32       `json:"max_active_requests" yaml:"max_active_requests"`
-	AvatarMaxSizeBytes   uint32       `json:"avatar_max_size_bytes" yaml:"avatar_max_size_bytes"`
-	Port                 uint16       `json:"port" yaml:"port"`
-	SslEnabled           bool         `json:"ssl_enabled" yaml:"ssl_enabled"`
-	EnableCompression    bool         `json:"enable_compression" yaml:"enable_compression"`
+	CdnIPHeader            string       `json:"cdn_ip_header" yaml:"cdn_ip_header"`
+	TrustedProxies         []string     `json:"trusted_proxies" yaml:"trusted_proxies"`
+	ParsedTrustedProxies   []*net.IPNet `json:"-" yaml:"-"`
+	FileCacheSizeMb        uint32       `json:"file_cache_size_mb" yaml:"file_cache_size_mb"`
+	MaxActiveRequests      uint32       `json:"max_active_requests" yaml:"max_active_requests"`
+	AvatarMaxSizeBytes     uint32       `json:"avatar_max_size_bytes" yaml:"avatar_max_size_bytes"`
+	AvatarTargetFormat     string       `json:"avatar_target_format" yaml:"avatar_target_format"`
+	AvatarCompressionTierA uint32       `json:"avatar_compression_tier_a" yaml:"avatar_compression_tier_a"`
+	AvatarCompressionTierB uint32       `json:"avatar_compression_tier_b" yaml:"avatar_compression_tier_b"`
+	Port                   uint16       `json:"port" yaml:"port"`
+	SslEnabled             bool         `json:"ssl_enabled" yaml:"ssl_enabled"`
 
 	// DebugMode enables manager-only memory profile dump APIs. Requires process restart to activate.
 	DebugMode bool `json:"debug_mode" yaml:"debug_mode"`
@@ -61,33 +81,40 @@ type ServerConfig struct {
 	// GitHubOAuth contains administrator-managed GitHub login credentials.
 	GitHubOAuth    GitHubOAuthConfig     `json:"github_oauth" yaml:"github_oauth"`
 	OAuthProviders []OAuthProviderConfig `json:"oauth_providers" yaml:"oauth_providers"`
+	OAuthServer    OAuthServerConfig     `json:"oauth_server" yaml:"oauth_server"`
 }
 
 // serverConfigWire is used for JSON/YAML unmarshalling so we can accept the
 // legacy singular "domain" key while serializing only "domains".
 type serverConfigWire struct {
-	Host               string                `json:"host" yaml:"host"`
-	SslCertPath        string                `json:"ssl_cert_path" yaml:"ssl_cert_path"`
-	SslKeyPath         string                `json:"ssl_key_path" yaml:"ssl_key_path"`
-	Domain             string                `json:"domain" yaml:"domain"`
-	Domains            []string              `json:"domains" yaml:"domains"`
-	CorsOrigins        []string              `json:"cors_origins" yaml:"cors_origins"`
-	CdnIPHeader        string                `json:"cdn_ip_header" yaml:"cdn_ip_header"`
-	TrustedProxies     []string              `json:"trusted_proxies" yaml:"trusted_proxies"`
-	FileCacheSizeMb    *uint32               `json:"file_cache_size_mb" yaml:"file_cache_size_mb"`
-	MaxActiveRequests  uint32                `json:"max_active_requests" yaml:"max_active_requests"`
-	AvatarMaxSizeBytes uint32                `json:"avatar_max_size_bytes" yaml:"avatar_max_size_bytes"`
-	Port               uint16                `json:"port" yaml:"port"`
-	SslEnabled         bool                  `json:"ssl_enabled" yaml:"ssl_enabled"`
-	EnableCompression  bool                  `json:"enable_compression" yaml:"enable_compression"`
-	DebugMode          bool                  `json:"debug_mode" yaml:"debug_mode"`
-	GPG                *GPGConfig            `json:"gpg" yaml:"gpg"`
-	GitHubOAuth        *GitHubOAuthConfig    `json:"github_oauth" yaml:"github_oauth"`
-	OAuthProviders     []OAuthProviderConfig `json:"oauth_providers" yaml:"oauth_providers"`
+	Host                   string                `json:"host" yaml:"host"`
+	UnixSocket             string                `json:"unix_socket" yaml:"unix_socket"`
+	SslCertPath            string                `json:"ssl_cert_path" yaml:"ssl_cert_path"`
+	SslKeyPath             string                `json:"ssl_key_path" yaml:"ssl_key_path"`
+	Domain                 string                `json:"domain" yaml:"domain"`
+	Domains                []string              `json:"domains" yaml:"domains"`
+	CorsOrigins            []string              `json:"cors_origins" yaml:"cors_origins"`
+	CdnIPHeader            string                `json:"cdn_ip_header" yaml:"cdn_ip_header"`
+	TrustedProxies         []string              `json:"trusted_proxies" yaml:"trusted_proxies"`
+	FileCacheSizeMb        *uint32               `json:"file_cache_size_mb" yaml:"file_cache_size_mb"`
+	MaxActiveRequests      uint32                `json:"max_active_requests" yaml:"max_active_requests"`
+	AvatarMaxSizeBytes     uint32                `json:"avatar_max_size_bytes" yaml:"avatar_max_size_bytes"`
+	AvatarTargetFormat     string                `json:"avatar_target_format" yaml:"avatar_target_format"`
+	AvatarCompressionTierA uint32                `json:"avatar_compression_tier_a" yaml:"avatar_compression_tier_a"`
+	AvatarCompressionTierB uint32                `json:"avatar_compression_tier_b" yaml:"avatar_compression_tier_b"`
+	Port                   uint16                `json:"port" yaml:"port"`
+	SslEnabled             bool                  `json:"ssl_enabled" yaml:"ssl_enabled"`
+	DebugMode              bool                  `json:"debug_mode" yaml:"debug_mode"`
+	GPG                    *GPGConfig            `json:"gpg" yaml:"gpg"`
+	GitHubOAuth            *GitHubOAuthConfig    `json:"github_oauth" yaml:"github_oauth"`
+	OAuthProviders         []OAuthProviderConfig `json:"oauth_providers" yaml:"oauth_providers"`
+	OAuthServer            OAuthServerConfig     `json:"oauth_server" yaml:"oauth_server"`
 }
 
 func (s *ServerConfig) applyWire(w *serverConfigWire) {
+	s.OAuthServer = w.OAuthServer
 	s.Host = w.Host
+	s.UnixSocket = w.UnixSocket
 	s.SslCertPath = w.SslCertPath
 	s.SslKeyPath = w.SslKeyPath
 	// nil = key omitted (apply defaults later); non-nil (incl. empty) = explicit.
@@ -103,9 +130,11 @@ func (s *ServerConfig) applyWire(w *serverConfigWire) {
 	}
 	s.MaxActiveRequests = w.MaxActiveRequests
 	s.AvatarMaxSizeBytes = w.AvatarMaxSizeBytes
+	s.AvatarTargetFormat = NormalizeAvatarTargetFormat(w.AvatarTargetFormat)
+	s.AvatarCompressionTierA = w.AvatarCompressionTierA
+	s.AvatarCompressionTierB = w.AvatarCompressionTierB
 	s.Port = w.Port
 	s.SslEnabled = w.SslEnabled
-	s.EnableCompression = w.EnableCompression
 	s.DebugMode = w.DebugMode
 	if w.GPG != nil {
 		s.GPG = w.GPG.DeepCopy()
@@ -145,6 +174,13 @@ func (s *ServerConfig) setDefaults() {
 	}
 	if s.AvatarMaxSizeBytes < MinAvatarMaxSizeBytes || s.AvatarMaxSizeBytes > MaxAvatarMaxSizeBytes {
 		s.AvatarMaxSizeBytes = DefaultAvatarMaxSizeBytes
+	}
+	s.AvatarTargetFormat = NormalizeAvatarTargetFormat(s.AvatarTargetFormat)
+	if s.AvatarCompressionTierA == 0 {
+		s.AvatarCompressionTierA = DefaultAvatarCompressionTierA
+	}
+	if s.AvatarCompressionTierB == 0 {
+		s.AvatarCompressionTierB = s.AvatarCompressionTierA / 2
 	}
 	if s.TrustedProxies == nil {
 		s.TrustedProxies = DefaultTrustedProxies()
@@ -441,20 +477,23 @@ func (s *ServerConfig) IsTrustedProxy(ipStr string) bool {
 
 func (s *ServerConfig) DeepCopy() ServerConfig {
 	cloned := ServerConfig{
-		Host:               strings.Clone(s.Host),
-		Port:               s.Port,
-		SslEnabled:         s.SslEnabled,
-		SslCertPath:        strings.Clone(s.SslCertPath),
-		SslKeyPath:         strings.Clone(s.SslKeyPath),
-		EnableCompression:  s.EnableCompression,
-		FileCacheSizeMb:    s.FileCacheSizeMb,
-		MaxActiveRequests:  s.MaxActiveRequests,
-		AvatarMaxSizeBytes: s.AvatarMaxSizeBytes,
-		CdnIPHeader:        strings.Clone(s.CdnIPHeader),
-		DebugMode:          s.DebugMode,
-		GPG:                s.GPG.DeepCopy(),
-		GitHubOAuth:        s.GitHubOAuth.DeepCopy(),
-		OAuthProviders:     slices.Clone(s.OAuthProviders),
+		Host:                   strings.Clone(s.Host),
+		Port:                   s.Port,
+		SslEnabled:             s.SslEnabled,
+		SslCertPath:            strings.Clone(s.SslCertPath),
+		SslKeyPath:             strings.Clone(s.SslKeyPath),
+		FileCacheSizeMb:        s.FileCacheSizeMb,
+		MaxActiveRequests:      s.MaxActiveRequests,
+		AvatarMaxSizeBytes:     s.AvatarMaxSizeBytes,
+		AvatarTargetFormat:     s.AvatarTargetFormat,
+		AvatarCompressionTierA: s.AvatarCompressionTierA,
+		AvatarCompressionTierB: s.AvatarCompressionTierB,
+		CdnIPHeader:            strings.Clone(s.CdnIPHeader),
+		DebugMode:              s.DebugMode,
+		GPG:                    s.GPG.DeepCopy(),
+		GitHubOAuth:            s.GitHubOAuth.DeepCopy(),
+		OAuthProviders:         slices.Clone(s.OAuthProviders),
+		OAuthServer:            s.OAuthServer,
 	}
 	if s.Domains != nil {
 		cloned.Domains = make([]string, len(s.Domains))

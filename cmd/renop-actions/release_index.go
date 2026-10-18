@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"renop/pkg/automation/network"
 	"sort"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ import (
 	"github.com/goccy/go-json"
 	"google.golang.org/protobuf/proto"
 
-	"renop/pkg/pb"
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func runReleaseIndex(args []string) error {
@@ -40,9 +41,7 @@ func runReleaseIndex(args []string) error {
 		token = os.Getenv("MVNC_TOKEN")
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return errors.New("release inventory redirects are not permitted")
-	}}
+	client := network.NewNoRedirectClient(30 * time.Second)
 
 	directories, err := readDirectories(context.Background(), client, *url, token)
 	if err == nil {

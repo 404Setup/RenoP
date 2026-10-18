@@ -12,6 +12,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,9 +31,11 @@ import (
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/service/auth"
-	"renop/internal/service/index"
-	"renop/internal/testutil"
-	"renop/pkg/pb"
+	"renop/internal/service/storage"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func setupGitRepoTestApp(t *testing.T) (*database.DB, *core.AppState, *fiber.App) {
@@ -88,6 +91,11 @@ func setupGitRepoTestApp(t *testing.T) (*database.DB, *core.AppState, *fiber.App
 	}
 	state.Inner.TokensCount.Store(3)
 
+	previousChecker := storage.SetGitUpstreamChecker(func(_ context.Context, _ *config.Config, _ *config.Repository, owner, upstreamRepo string) (string, bool, error) {
+		return owner + "/" + upstreamRepo, true, nil
+	})
+	t.Cleanup(func() { storage.SetGitUpstreamChecker(previousChecker) })
+
 	app := fiber.New()
 	app.Use(auth.AuthMiddleware(state))
 	setupGitRepoRoutes(app.Group("/api"), state)
@@ -98,19 +106,27 @@ func setupGitRepoTestApp(t *testing.T) (*database.DB, *core.AppState, *fiber.App
 func doGitRepoRequest(t *testing.T, app *fiber.App, method, urlPath, user string, payload any) (int, []byte) {
 	t.Helper()
 	var bodyReader io.Reader
+	contentType := "application/x-protobuf"
 	if payload != nil {
-		data, err := json.MarshalOf(payload)
-		require.NoError(t, err)
-		bodyReader = bytes.NewReader(data)
+		if pm, ok := payload.(proto.Message); ok {
+			data, err := proto.Marshal(pm)
+			require.NoError(t, err)
+			bodyReader = bytes.NewReader(data)
+		} else {
+			data, err := json.MarshalOf(payload)
+			require.NoError(t, err)
+			bodyReader = bytes.NewReader(data)
+			contentType = "application/json"
+		}
 	}
 	req := httptest.NewRequest(method, urlPath, bodyReader)
 	if payload != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 	}
 	if user != "" {
 		req.AddCookie(&http.Cookie{Name: "renop_session", Value: "session-" + user})
 	}
-	resp, err := app.Test(req)
+	resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
@@ -138,8 +154,8 @@ func TestGitRepoPolicyAPI(t *testing.T) {
 	newDailyBytes := int64(50 * 1024 * 1024 * 1024)
 	retainWorkflows := false
 	retainReleases := false
-	cooldown := 48
-	updateReq := updateGitRepoPolicyRequest{
+	cooldown := int32(48)
+	updateReq := &pb.GitRepoSetPolicyRequest{
 		Mode:                      "strict",
 		MaxVersionSizeBytes:       &newSizeBytes,
 		MaxDailyTrafficBytes:      &newDailyBytes,
@@ -174,20 +190,20 @@ func TestGitRepoRegisterAPI_GitHub(t *testing.T) {
 	db, state, app := setupGitRepoTestApp(t)
 
 	// Unauthenticated
-	code, _ := doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "", map[string]any{
-		"target_repo": "owner/repo",
+	code, _ := doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "", &pb.GitRepoRegisterRequest{
+		TargetRepo: "owner/repo",
 	})
 	require.Equal(t, 401, code)
 
 	// Invalid target_repo format
-	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", map[string]any{
-		"target_repo": "invalid-no-slash",
+	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "invalid-no-slash",
 	})
 	require.Equal(t, 400, code)
 
 	// GitHub OAuth disabled on server initially
-	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", map[string]any{
-		"target_repo": "alice-gh/project",
+	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "alice-gh/project",
 	})
 	require.Equal(t, 400, code)
 
@@ -202,8 +218,8 @@ func TestGitRepoRegisterAPI_GitHub(t *testing.T) {
 	state.Inner.Config.Store(cfg)
 
 	// Alice does not have GitHub identity stored yet -> 403 Forbidden
-	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", map[string]any{
-		"target_repo": "alice-gh/project",
+	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "alice-gh/project",
 	})
 	require.Equal(t, 403, code)
 
@@ -217,30 +233,30 @@ func TestGitRepoRegisterAPI_GitHub(t *testing.T) {
 	}, now))
 
 	// Register Alice's personal repo -> 201 Created
-	code, body := doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", map[string]any{
-		"target_repo": "alice-gh/project",
+	code, body := doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "alice-gh/project",
 	})
 	require.Equal(t, 201, code, string(body))
-	var task core.ReviewTask
-	require.NoError(t, json.UnmarshalOf(body, &task))
+	var task pb.ReviewTaskDto
+	require.NoError(t, proto.Unmarshal(body, &task))
 	assert.Equal(t, core.ReviewKindGitRepoRegistration, task.Kind)
 	assert.Equal(t, "alice-gh/project", task.ResourceKey)
 
 	// Register Alice's org repo -> 201 Created
-	code, body = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", map[string]any{
-		"target_repo": "sample-org/backend",
+	code, body = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "sample-org/backend",
 	})
 	require.Equal(t, 201, code, string(body))
 
 	// Attempting to register un-owned org repo -> 403 Forbidden
-	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", map[string]any{
-		"target_repo": "other-org/other-repo",
+	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "other-org/other-repo",
 	})
 	require.Equal(t, 403, code)
 
 	// Duplicate registration task -> 409 Conflict
-	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", map[string]any{
-		"target_repo": "alice-gh/project",
+	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "alice-gh/project",
 	})
 	require.Equal(t, 409, code)
 
@@ -248,8 +264,8 @@ func TestGitRepoRegisterAPI_GitHub(t *testing.T) {
 	cfg = state.Inner.Config.Load()
 	cfg.Maven.Repositories["github-mirror"].GitRepo.RegisteredRepos = []string{"alice-gh/already-there"}
 	state.Inner.Config.Store(cfg)
-	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", map[string]any{
-		"target_repo": "alice-gh/already-there",
+	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "alice-gh/already-there",
 	})
 	require.Equal(t, 409, code)
 
@@ -265,8 +281,8 @@ func TestGitRepoRegisterAPI_GitHub(t *testing.T) {
 	cfg.Maven.Repositories["github-mirror"].Mirrors = []config.Mirror{{URL: upstreamServer.URL}}
 	state.Inner.Config.Store(cfg)
 
-	code, body = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", map[string]any{
-		"target_repo": "alice-gh/nonexistent",
+	code, body = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "alice-gh/nonexistent",
 	})
 	require.Equal(t, 404, code, string(body))
 }
@@ -290,8 +306,8 @@ func TestGitRepoRegisterAPI_GitLab(t *testing.T) {
 	state.Inner.Config.Store(cfg)
 
 	// Alice does not have GitLab identity -> 403 Forbidden
-	code, _ := doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/gitlab-mirror/register", "alice", map[string]any{
-		"target_repo": "alice-gl/project",
+	code, _ := doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/gitlab-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "alice-gl/project",
 	})
 	require.Equal(t, 403, code)
 
@@ -310,20 +326,20 @@ func TestGitRepoRegisterAPI_GitLab(t *testing.T) {
 	require.NoError(t, db.RefreshOAuthIdentity(mfa.UserID, gitlabIdentity, now+1))
 
 	// Register Alice's GitLab repo -> 201 Created
-	code, body := doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/gitlab-mirror/register", "alice", map[string]any{
-		"target_repo": "alice-gl/project",
+	code, body := doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/gitlab-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "alice-gl/project",
 	})
 	require.Equal(t, 201, code, string(body))
 
 	// Register Alice's GitLab group repo -> 201 Created
-	code, body = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/gitlab-mirror/register", "alice", map[string]any{
-		"target_repo": "gitlab-group/service",
+	code, body = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/gitlab-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "gitlab-group/service",
 	})
 	require.Equal(t, 201, code, string(body))
 
 	// Unowned group -> 403 Forbidden
-	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/gitlab-mirror/register", "alice", map[string]any{
-		"target_repo": "other-group/service",
+	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/gitlab-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "other-group/service",
 	})
 	require.Equal(t, 403, code)
 }
@@ -366,7 +382,7 @@ func TestGitRepoQuotaRequestAPI(t *testing.T) {
 	cfg.Maven.Repositories["github-mirror"].GitRepo.SuperTeamPrefix = "devteam"
 	state.Inner.Config.Store(cfg)
 
-	quotaPayload := gitRepoQuotaRequest{
+	quotaPayload := &pb.GitRepoQuotaRequest{
 		TargetRepo:               "owner/repo",
 		MaxVersionSizeBytes:      500 * 1024 * 1024,
 		MaxDailyTrafficBytes:     50 * 1024 * 1024 * 1024,
@@ -385,8 +401,8 @@ func TestGitRepoQuotaRequestAPI(t *testing.T) {
 	// Alice with L3 role can submit request -> 201 Created
 	code, body := doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/quota-request", "alice", quotaPayload)
 	require.Equal(t, 201, code, string(body))
-	var task core.ReviewTask
-	require.NoError(t, json.UnmarshalOf(body, &task))
+	var task pb.ReviewTaskDto
+	require.NoError(t, proto.Unmarshal(body, &task))
 	assert.Equal(t, core.ReviewKindGitRepoQuota, task.Kind)
 
 	// Duplicate pending request -> 409 Conflict
@@ -415,10 +431,9 @@ func TestGitRepoQuotaRequestAPI(t *testing.T) {
 func TestGitRepoLocksAPI(t *testing.T) {
 	_, _, app := setupGitRepoTestApp(t)
 
-	lockPayload := gitRepoLockRequest{
+	lockPayload := &pb.GitRepoSetLockRequest{
 		TargetRepo: "owner/repo",
 		Version:    "v1.0.0",
-		Mode:       core.ResourceLockWrite,
 		Reason:     "abuse",
 	}
 
@@ -427,14 +442,64 @@ func TestGitRepoLocksAPI(t *testing.T) {
 	require.Equal(t, 403, code)
 
 	// Moderator can lock -> 200 OK
-	code, _ = doGitRepoRequest(t, app, "PUT", "/api/git-repo/repositories/github-mirror/locks", "mod", lockPayload)
-	require.Equal(t, 200, code)
+	code, body := doGitRepoRequest(t, app, "PUT", "/api/git-repo/repositories/github-mirror/locks", "mod", lockPayload)
+	require.Equal(t, 200, code, string(body))
 
 	// Non-moderator cannot unlock -> 403 Forbidden
 	code, _ = doGitRepoRequest(t, app, "DELETE", "/api/git-repo/repositories/github-mirror/locks?target_repo=owner/repo&version=v1.0.0", "alice", nil)
 	require.Equal(t, 403, code)
 
 	// Moderator can unlock -> 200 OK
-	code, _ = doGitRepoRequest(t, app, "DELETE", "/api/git-repo/repositories/github-mirror/locks?target_repo=owner/repo&version=v1.0.0", "mod", nil)
-	require.Equal(t, 200, code)
+	code, body = doGitRepoRequest(t, app, "DELETE", "/api/git-repo/repositories/github-mirror/locks?target_repo=owner/repo&version=v1.0.0", "mod", nil)
+	require.Equal(t, 200, code, string(body))
+}
+
+func TestGitRepoRegisterAPI_LaxModeAdminSkipsOAuthCheck(t *testing.T) {
+	_, state, app := setupGitRepoTestApp(t)
+
+	upstreamMux := http.NewServeMux()
+	upstreamMux.HandleFunc("/repos/404Setup/RenoP", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"full_name":"404Setup/RenoP"}`))
+	})
+	upstreamMux.HandleFunc("/api/v4/projects/gitlab-org%2Fgitlab", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"path_with_namespace":"gitlab-org/gitlab"}`))
+	})
+	upstreamServer := httptest.NewServer(upstreamMux)
+	defer upstreamServer.Close()
+
+	cfg := state.Inner.Config.Load()
+	cfg.Maven.Repositories["github-mirror"].GitRepo.Mode = config.GitRepoModeLax
+	cfg.Maven.Repositories["github-mirror"].Mirrors = []config.Mirror{{URL: upstreamServer.URL}}
+	cfg.Maven.Repositories["gitlab-mirror"].GitRepo.Mode = config.GitRepoModeLax
+	cfg.Maven.Repositories["gitlab-mirror"].Mirrors = []config.Mirror{{URL: upstreamServer.URL}}
+	state.Inner.Config.Store(cfg)
+
+	// Regular user in lax mode without OAuth enabled still requires OAuth -> 400
+	code, _ := doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "alice", &pb.GitRepoRegisterRequest{
+		TargetRepo: "404Setup/RenoP",
+	})
+	require.Equal(t, 400, code)
+
+	// Manager (admin) in lax mode skips OAuth enabled/ownership checks -> 201 Created
+	code, body := doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "admin", &pb.GitRepoRegisterRequest{
+		TargetRepo: "404Setup/RenoP",
+	})
+	require.Equal(t, 201, code, string(body))
+
+	// Moderator in lax mode for GitLab also skips OAuth enabled/ownership checks -> 201 Created
+	code, body = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/gitlab-mirror/register", "mod", &pb.GitRepoRegisterRequest{
+		TargetRepo: "gitlab-org/gitlab",
+	})
+	require.Equal(t, 201, code, string(body))
+
+	// Switching to strict mode enforces OAuth even for admin -> 400
+	cfg = state.Inner.Config.Load()
+	cfg.Maven.Repositories["github-mirror"].GitRepo.Mode = config.GitRepoModeStrict
+	state.Inner.Config.Store(cfg)
+	code, _ = doGitRepoRequest(t, app, "POST", "/api/git-repo/repositories/github-mirror/register", "admin", &pb.GitRepoRegisterRequest{
+		TargetRepo: "404Setup/RenoP",
+	})
+	require.Equal(t, 400, code)
 }

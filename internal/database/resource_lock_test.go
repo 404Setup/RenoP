@@ -22,7 +22,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -51,9 +51,9 @@ func TestCustomResourceLockReasonSurvivesMigrationAndRestart(t *testing.T) {
 	db, err = database.InitDB(cfg)
 	require.NoError(t, err)
 	for _, invalid := range []string{"", " ", "line\nbreak", "\x00", "\xff", strings.Repeat("界", 257)} {
-		copy := *lock
-		copy.ReasonText = invalid
-		require.ErrorIs(t, db.SetResourceLock(&copy, "", ""), core.ErrResourceLockInvalid)
+		resourceLock := *lock
+		resourceLock.ReasonText = invalid
+		require.ErrorIs(t, db.SetResourceLock(&resourceLock, "", ""), core.ErrResourceLockInvalid)
 	}
 	locks, err = db.GetResourceLocks(lock.ResourceLockTarget, false)
 	require.NoError(t, err)

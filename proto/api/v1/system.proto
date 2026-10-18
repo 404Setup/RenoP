@@ -1,0 +1,513 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+import "api/v1/common.proto";
+import "api/v1/updater.proto";
+
+message StatusSnapshot {
+  int64 timestamp = 1;
+  uint64 used_memory = 2;
+  uint64 used_threads = 3;
+  uint64 open_files = 4;
+  uint64 vss_memory = 5;
+}
+
+message StatusSnapshotList {
+  repeated StatusSnapshot snapshots = 1;
+}
+
+message InstanceStatus {
+  string version = 1;
+  bool development = 2;
+  int64 uptime = 3;
+  uint64 used_memory = 4;
+  uint64 total_memory = 5;
+  uint64 renop_used_disk = 6;
+  uint64 disk_used = 7;
+  uint64 disk_total = 8;
+  uint64 used_threads = 9;
+  uint64 available_threads = 10;
+  uint64 total_threads = 11;
+  string architecture = 12;
+  string os = 13;
+  int32 logical_cores = 14;
+  int32 physical_cores = 15;
+  uint64 failures_count = 16;
+  UpdateState update_state = 17;
+  uint64 vss_memory = 18;
+  bool debug_mode = 19;
+  uint64 database_used_bytes = 20;
+  uint64 cache_used_bytes = 21;
+  string software_version = 22;
+  string release_version = 23;
+  string build_version = 24;
+  uint64 network_inbound_bytes = 25;
+  uint64 network_outbound_bytes = 26;
+  uint64 network_inbound_rate_bps = 27;
+  uint64 network_outbound_rate_bps = 28;
+  uint64 active_connections = 29;
+}
+
+message RuntimeMemoryBreakdown {
+  string note = 1;
+  uint64 process_rss = 2;
+  uint64 process_vss = 3;
+  uint64 go_retained = 4;
+  uint64 heap_inuse = 5;
+  uint64 heap_alloc = 6;
+  uint64 heap_sys = 7;
+  uint64 heap_idle = 8;
+  uint64 heap_released = 9;
+  uint64 heap_objects = 10;
+  uint64 stack_inuse = 11;
+  uint64 stack_sys = 12;
+  uint64 mspan_inuse = 13;
+  uint64 mspan_sys = 14;
+  uint64 mcache_inuse = 15;
+  uint64 mcache_sys = 16;
+  uint64 buck_hash_sys = 17;
+  uint64 gc_sys = 18;
+  uint64 other_sys = 19;
+  uint64 sys = 20;
+  uint64 off_heap_runtime_estimate = 21;
+  int64 rss_minus_go_retained = 22;
+  uint64 num_goroutine = 23;
+  int32 num_cpu = 24;
+}
+
+message SettingsDomainsResponse {
+  repeated string domains = 1;
+}
+
+message AuditLogConfig {
+  int32 retention_days = 1;
+  int32 max_rows = 2;
+}
+
+message DatabaseConfig {
+  bool enabled = 1;
+  string driver = 2;
+  string dsn = 3;
+  int32 max_open_conns = 4;
+  int32 max_idle_conns = 5;
+  int32 conn_max_lifetime_sec = 6;
+}
+
+message GpgConfig {
+  repeated string key_servers = 1;
+}
+
+message ServerConfig {
+  string host = 1;
+  uint32 port = 2;
+  bool ssl_enabled = 3;
+  string ssl_cert_path = 4;
+  string ssl_key_path = 5;
+  repeated string domains = 6;
+  reserved 7;
+  reserved "enable_compression";
+  uint32 file_cache_size_mb = 8;
+  uint32 max_active_requests = 9;
+  repeated string trusted_proxies = 10;
+  string cdn_ip_header = 11;
+  repeated string cors_origins = 12;
+  bool debug_mode = 13;
+  DatabaseConfig database = 14;
+  AuditLogConfig audit_log = 15;
+  GpgConfig gpg = 16;
+  uint32 avatar_max_size_bytes = 17;
+  string avatar_target_format = 18;
+  uint32 avatar_compression_tier_a = 19;
+  uint32 avatar_compression_tier_b = 20;
+}
+
+message StorageConfig {
+  string storage_path = 1;
+  bool enable_javadoc_preview = 2;
+  string javadoc_extract_path = 3;
+  int64 max_javadoc_size_mb = 4;
+  bool enable_cargodoc_preview = 5;
+  string cargodoc_extract_path = 6;
+  int64 max_cargodoc_size_mb = 7;
+}
+
+message UpdaterConfig {
+  // "release" | "nightly"
+  string channel = 1;
+  // "manual" | "auto_check" | "auto_install" | "safe_install"
+  string mode = 2;
+}
+
+// Index domain has no writable configuration fields.
+message IndexDomainSettings {}
+
+message LegalMetadata {
+  string revision = 1;
+  bool cookie_banner = 2;
+  string content_revision = 3;
+}
+
+message LegalDocumentSet {
+  string privacy_policy = 1;
+  string terms_of_service = 2;
+  string legal_notice = 3;
+}
+
+message LegalSettings {
+  string privacy_policy = 1;
+  string terms_of_service = 2;
+  string legal_notice = 3;
+  bool cookie_banner = 4;
+  map<string, LegalDocumentSet> translations = 5;
+}
+
+message FrontendConfig {
+  string id = 1;
+  string title = 2;
+  string description = 3;
+  string organization_website = 4;
+  string organization_logo = 5;
+  string background_url = 6;
+  string icp_license = 7;
+  reserved 8;
+  reserved "legal_notice_url";
+  string public_security_filing = 9;
+  string font_preset = 10;
+  string font_url = 11;
+  string font_css = 12;
+  // Administrator settings only; omitted by public frontend projections.
+  LegalSettings legal = 13;
+}
+
+message MavenDomainConfig {
+  int32 release_value = 1;
+  string release_unit = 2;
+}
+
+message SuperTeamConfig {
+  int32 create_limit = 1;
+  int32 join_limit = 2;
+}
+
+message PublicationQuotaConfig {
+  int64 file_limit = 1;
+  int64 byte_limit = 2;
+  int64 publication_limit = 3;
+  string period = 4;
+}
+
+message PublicationQuotaStatus {
+  string owner_type = 1;
+  string owner_key = 2;
+  int64 file_limit = 3;
+  int64 byte_limit = 4;
+  int64 publication_limit = 5;
+  string period = 6;
+  int64 period_start = 7;
+  int64 period_end = 8;
+  int64 files_used = 9;
+  int64 bytes_used = 10;
+  int64 publications_used = 11;
+  int64 files_reserved = 12;
+  int64 bytes_reserved = 13;
+  int64 publications_reserved = 14;
+  bool inherited = 15;
+  bool unlimited = 16;
+}
+
+message PublicationQuotaOverrideRequest {
+  optional int64 file_limit = 1;
+  optional int64 byte_limit = 2;
+  optional int64 publication_limit = 3;
+  optional string period = 4;
+  optional bool unlimited = 5;
+}
+
+message DownloadStatisticRecord {
+  string username = 1;
+  string repository = 2;
+  string format = 3;
+  string namespace = 4;
+  string package = 5;
+  string version = 6;
+  int64 count = 7;
+  int64 bytes = 8;
+  int64 updated_at = 9;
+}
+
+message DownloadStatisticsPage {
+  string group_by = 1;
+  int64 count = 2;
+  int64 bytes = 3;
+  repeated DownloadStatisticRecord records = 4;
+  int32 total = 5;
+  int32 limit = 6;
+  int32 offset = 7;
+}
+
+message DatabaseStatsResponse {
+  string driver = 1;
+  uint64 total_size_bytes = 2;
+  repeated TableStat tables = 3;
+  int64 reclaimable_rows = 4;
+  uint64 reclaimable_bytes = 5;
+}
+
+message DatabaseCleanupResponse {
+  int64 cleaned_rows = 1;
+  uint64 reclaimed_bytes = 2;
+}
+
+message StorageItem {
+  string category = 1;
+  string name = 2;
+  uint64 size_bytes = 3;
+  int32 count = 4;
+}
+
+message StorageStatsResponse {
+  uint64 renop_used_bytes = 1;
+  uint64 disk_used_bytes = 2;
+  uint64 disk_total_bytes = 3;
+  uint64 disk_free_bytes = 4;
+  int32 temp_files_count = 5;
+  uint64 temp_files_bytes = 6;
+  int32 updater_residuals_count = 7;
+  uint64 updater_residuals_bytes = 8;
+  repeated StorageItem items = 9;
+}
+
+message StorageCleanupResponse {
+  int32 cleaned_files = 1;
+  uint64 reclaimed_bytes = 2;
+}
+
+message CacheStatsResponse {
+  uint64 total_bytes = 1;
+  int32 entries_count = 2;
+  string mode = 3;
+  uint64 file_cache_bytes = 4;
+  uint64 native_index_bytes = 5;
+  int32 db_cache_entries = 6;
+  uint64 db_cache_bytes = 7;
+  uint64 remote_cache_bytes = 8;
+}
+
+message CachePurgeResponse {
+  uint64 reclaimed_bytes = 1;
+  bool success = 2;
+}
+
+message IPDatabaseConfig {
+  string mode = 1;
+  string vendor = 2;
+  string api_endpoint = 3;
+  string api_key = 4;
+  int64 cache_ttl_seconds = 5;
+  bool mmdb_loaded = 6;
+  string mmdb_filename = 7;
+  int64 mmdb_file_size = 8;
+  int64 mmdb_uploaded_at = 9;
+  bool api_key_configured = 10;
+  bool clear_api_key = 11;
+}
+
+message RegistrationInterval {
+  int64 value = 1;
+  string unit = 2;
+}
+
+message RegistrationConfig {
+  bool enabled = 1;
+  int64 ip_limit = 2;
+  RegistrationInterval ip_interval = 3;
+  RegistrationInterval provider_cooldown = 4;
+  repeated string default_permissions = 5;
+  bool clear_default_permissions = 6;
+}
+
+message CaptchaSettings {
+  string provider = 1;
+  string site_key = 2;
+  string secret_key = 3;
+  bool secret_configured = 4;
+  double min_score = 5;
+  map<string, bool> scopes = 6;
+  string friendly_region = 7;
+  bool clear_secret = 8;
+}
+
+message CacheSettings {
+  string mode = 1;
+  string address = 2;
+  string username = 3;
+  string password = 4;
+  bool password_configured = 5;
+  bool clear_password = 6;
+  int32 database = 7;
+  bool tls = 8;
+  int32 timeout_ms = 9;
+  bool restart_required = 10;
+}
+
+message TestCacheSettingsRequest {
+  string mode = 1;
+  string address = 2;
+  string username = 3;
+  string password = 4;
+  int32 database = 5;
+  bool tls = 6;
+  int32 timeout_ms = 7;
+}
+
+message TestCacheSettingsResponse {
+  bool ok = 1;
+}
+
+message GitHubOAuthSettings {
+  string client_id = 1;
+  string client_secret = 2;
+  string callback_url = 3;
+  bool enabled = 4;
+  bool client_secret_configured = 5;
+  bool clear_client_secret = 6;
+  string revocation_secret = 7;
+  bool revocation_secret_configured = 8;
+  bool clear_revocation_secret = 9;
+}
+
+message NetworkTrafficSample {
+  int64 timestamp = 1;
+  uint64 inbound_rate_bps = 2;
+  uint64 outbound_rate_bps = 3;
+  uint64 active_connections = 4;
+  uint64 active_requests = 5;
+}
+
+message NetworkDailyTraffic {
+  int64 day_ts = 1;
+  uint64 inbound_bytes = 2;
+  uint64 outbound_bytes = 3;
+  uint64 total_connections = 4;
+}
+
+message NetworkInterfaceStat {
+  string name = 1;
+  uint64 bytes_sent = 2;
+  uint64 bytes_recv = 3;
+  uint64 packets_sent = 4;
+  uint64 packets_recv = 5;
+  uint64 errin = 6;
+  uint64 errout = 7;
+  uint64 dropin = 8;
+  uint64 dropout = 9;
+}
+
+message NetworkSocketStateCount {
+  string status = 1;
+  uint64 count = 2;
+}
+
+message NetworkTrafficDetailsResponse {
+  uint64 total_inbound_bytes = 1;
+  uint64 total_outbound_bytes = 2;
+  uint64 session_inbound_bytes = 3;
+  uint64 session_outbound_bytes = 4;
+  uint64 period_inbound_bytes = 5;
+  uint64 period_outbound_bytes = 6;
+  uint64 current_inbound_rate_bps = 7;
+  uint64 current_outbound_rate_bps = 8;
+  uint64 peak_inbound_rate_bps = 9;
+  uint64 peak_outbound_rate_bps = 10;
+  uint64 active_connections = 11;
+  uint64 peak_active_connections = 12;
+  uint64 total_connections = 13;
+  uint64 active_requests = 14;
+  string period = 15;
+  int64 from_ts = 16;
+  int64 to_ts = 17;
+  repeated NetworkTrafficSample samples = 18;
+  repeated NetworkDailyTraffic daily = 19;
+  repeated NetworkInterfaceStat interfaces = 20;
+  repeated NetworkSocketStateCount socket_states = 21;
+  int64 updated_at = 22;
+}
+
+message StatisticsScopePackage {
+  string format = 1;
+  string repository = 2;
+  string namespace = 3;
+  string package_name = 4;
+  string role = 5;
+  string team_prefix = 6;
+}
+
+message StatisticsScopeTeam {
+  string prefix = 1;
+  string display_name = 2;
+  string role = 3;
+}
+
+message StatisticsScopesResponse {
+  bool can_view_global = 1;
+  repeated string repositories = 2;
+  repeated StatisticsScopeTeam teams = 3;
+  repeated StatisticsScopePackage packages = 4;
+  bool default_has_data = 5;
+}
+
+message StatisticsSummary {
+  int64 total_downloads = 1;
+  int64 total_bytes = 2;
+  int64 period_downloads = 3;
+  int64 period_bytes = 4;
+  int64 prev_period_downloads = 5;
+  int64 prev_period_bytes = 6;
+  int64 unique_packages = 7;
+  int64 unique_users = 8;
+  int64 unique_repositories = 9;
+  int64 unique_versions = 10;
+  int64 migrated_legacy_records = 11;
+  int64 last_activity_at = 12;
+}
+
+message StatisticsTimePoint {
+  int64 day_ts = 1;
+  int64 downloads = 2;
+  int64 bytes = 3;
+}
+
+message StatisticsBreakdownItem {
+  string key = 1;
+  string label = 2;
+  string format = 3;
+  string repository = 4;
+  string namespace = 5;
+  string package_name = 6;
+  string version = 7;
+  string username = 8;
+  int64 downloads = 9;
+  int64 bytes = 10;
+  int64 versions_count = 11;
+  int64 last_download_at = 12;
+  double share_percent = 13;
+}
+
+message StatisticsReportResponse {
+  string scope = 1;
+  string scope_target = 2;
+  string range = 3;
+  string group_by = 4;
+  int64 from_ts = 5;
+  int64 to_ts = 6;
+  StatisticsSummary summary = 7;
+  repeated StatisticsTimePoint timeline = 8;
+  repeated StatisticsBreakdownItem formats = 9;
+  repeated StatisticsBreakdownItem repositories = 10;
+  repeated StatisticsBreakdownItem items = 11;
+  string next_cursor = 12;
+  int64 total_items = 13;
+}

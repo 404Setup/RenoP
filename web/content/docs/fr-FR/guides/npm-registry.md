@@ -30,8 +30,8 @@ Pour ne router qu'un scope vers RenoP, conservez le registre par défaut et conf
 always-auth=true
 ```
 
-Utilisez HTTPS hors d'un réseau local de développement fiable. Préférez les API Tokens pour l'automatisation ; les
-mots de passe de compte restent limités à l'authentification des protocoles de paquets standard.
+Utilisez HTTPS hors d’un réseau local de développement fiable. Utilisez un jeton API pour l’automatisation npm et
+comme mot de passe Basic ; Basic refuse les mots de passe de compte.
 
 ## Préparer et publier un paquet
 

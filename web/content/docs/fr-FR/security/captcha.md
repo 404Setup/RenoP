@@ -62,7 +62,8 @@ réseau, résultats inconnus d’envoi de courriel et autres échecs ne déclenc
 accepte les champs JSON `scope`, `provider`, `site_key` et `response`, avec une réponse CAPTCHA limitée à 16 KiB et un
 corps JSON à 32 KiB. Le succès renvoie un `proof` à usage unique valable 120 secondes.
 
-Envoyez ce justificatif dans `X-Renop-Captcha` ou par paramètre de requête (`captcha` ou `proof`) avec les mêmes cookies. Il est lié à l’action, à la session et à la
+Envoyez ce justificatif dans `X-Renop-Captcha` ou par paramètre de requête (`captcha` ou `proof`) avec les mêmes
+cookies. Il est lié à l’action, à la session et à la
 configuration. Une preuve absente donne `428`, `X-Renop-Error-Code: captcha_required` et `X-Renop-Captcha-Scope` ; une
 preuve invalide ou réutilisée donne `400`. Les pannes du fournisseur donnent `503`.
 

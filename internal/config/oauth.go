@@ -21,6 +21,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/goccy/go-json"
 	"github.com/google/uuid"
 )
 
@@ -36,28 +37,31 @@ type OAuthClaims struct {
 
 // OAuthProviderConfig describes one administrator-managed OAuth client; credentials are never public settings.
 type OAuthProviderConfig struct {
-	ID               string      `json:"id" yaml:"id"`
-	Type             string      `json:"type" yaml:"type"`
-	Name             string      `json:"name" yaml:"name"`
-	Enabled          bool        `json:"enabled" yaml:"enabled"`
-	ClientID         string      `json:"client_id" yaml:"client_id"`
-	ClientSecret     string      `json:"client_secret" yaml:"client_secret"`
-	CallbackURL      string      `json:"callback_url" yaml:"callback_url"`
-	Tenant           string      `json:"tenant" yaml:"tenant"`
-	BaseURL          string      `json:"base_url" yaml:"base_url"`
-	Site             string      `json:"site" yaml:"site"`
-	APIKey           string      `json:"api_key" yaml:"api_key"`
-	AuthorizeURL     string      `json:"authorize_url" yaml:"authorize_url"`
-	TokenURL         string      `json:"token_url" yaml:"token_url"`
-	RevocationURL    string      `json:"revocation_url" yaml:"revocation_url"`
-	RevocationSecret string      `json:"revocation_secret" yaml:"revocation_secret"`
-	UserInfoURL      string      `json:"userinfo_url" yaml:"userinfo_url"`
-	Issuer           string      `json:"issuer" yaml:"issuer"`
-	JWKSURL          string      `json:"jwks_url" yaml:"jwks_url"`
-	Scopes           string      `json:"scopes" yaml:"scopes"`
-	TokenAuth        string      `json:"token_auth" yaml:"token_auth"`
-	DisablePKCE      bool        `json:"disable_pkce" yaml:"disable_pkce"`
-	Claims           OAuthClaims `json:"claims" yaml:"claims"`
+	ID                 string      `json:"id" yaml:"id"`
+	Type               string      `json:"type" yaml:"type"`
+	Name               string      `json:"name" yaml:"name"`
+	Enabled            bool        `json:"enabled" yaml:"enabled"`
+	ClientID           string      `json:"client_id" yaml:"client_id"`
+	ClientSecret       string      `json:"client_secret" yaml:"client_secret"`
+	CallbackURL        string      `json:"callback_url" yaml:"callback_url"`
+	Tenant             string      `json:"tenant" yaml:"tenant"`
+	BaseURL            string      `json:"base_url" yaml:"base_url"`
+	Site               string      `json:"site" yaml:"site"`
+	APIKey             string      `json:"api_key" yaml:"api_key"`
+	AuthorizeURL       string      `json:"authorize_url" yaml:"authorize_url"`
+	TokenURL           string      `json:"token_url" yaml:"token_url"`
+	RevocationURL      string      `json:"revocation_url" yaml:"revocation_url"`
+	RevocationSecret   string      `json:"revocation_secret" yaml:"revocation_secret"`
+	UserInfoURL        string      `json:"userinfo_url" yaml:"userinfo_url"`
+	Issuer             string      `json:"issuer" yaml:"issuer"`
+	JWKSURL            string      `json:"jwks_url" yaml:"jwks_url"`
+	Scopes             string      `json:"scopes" yaml:"scopes"`
+	Perms              string      `json:"perms" yaml:"perms"`
+	LogoutURL          string      `json:"logout_url" yaml:"logout_url"`
+	ReuseAuthorization bool        `json:"reuse_authorization" yaml:"reuse_authorization"`
+	TokenAuth          string      `json:"token_auth" yaml:"token_auth"`
+	DisablePKCE        bool        `json:"disable_pkce" yaml:"disable_pkce"`
+	Claims             OAuthClaims `json:"claims" yaml:"claims"`
 }
 
 var oauthIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
@@ -92,6 +96,8 @@ func (p OAuthProviderConfig) Resolved() OAuthProviderConfig {
 	p.APIKey = strings.TrimSpace(p.APIKey)
 	p.CallbackURL = strings.TrimSpace(p.CallbackURL)
 	p.BaseURL = strings.TrimSpace(p.BaseURL)
+	p.Perms = strings.TrimSpace(p.Perms)
+	p.LogoutURL = strings.TrimSpace(p.LogoutURL)
 	p.TokenAuth = strings.TrimSpace(p.TokenAuth)
 	if p.TokenAuth == "" {
 		p.TokenAuth = "client_secret_post"
@@ -134,6 +140,9 @@ func (p OAuthProviderConfig) Resolved() OAuthProviderConfig {
 		defaultScopes = "openid profile email read_api"
 	case "cloudflare":
 		p.AuthorizeURL, p.TokenURL = "https://dash.cloudflare.com/oauth2/auth", "https://dash.cloudflare.com/oauth2/token"
+		if p.RevocationURL == "" {
+			p.RevocationURL = "https://dash.cloudflare.com/oauth2/revoke"
+		}
 		p.UserInfoURL, p.Issuer, p.JWKSURL = "https://dash.cloudflare.com/oauth2/userinfo", "", ""
 		p.Claims = OAuthClaims{Subject: "sub"}
 		defaultScopes = ""
@@ -184,6 +193,12 @@ func (p OAuthProviderConfig) Validate() error {
 		p.Site != "" && !oauthTenantPattern.MatchString(p.Site) {
 		return invalid
 	}
+	if p.Perms != "" {
+		var permissions map[string]json.RawMessage
+		if len(p.Perms) > 8192 || json.UnmarshalOf([]byte(p.Perms), &permissions) != nil || len(permissions) == 0 || len(permissions) > 128 {
+			return invalid
+		}
+	}
 	if p.RevocationSecret != "" && len(p.RevocationSecret) < 32 {
 		return invalid
 	}
@@ -209,7 +224,7 @@ func (p OAuthProviderConfig) Validate() error {
 	if !slices.Contains([]string{"client_secret_post", "client_secret_basic", "none"}, p.TokenAuth) || p.DisablePKCE && p.TokenAuth == "none" {
 		return invalid
 	}
-	for _, value := range []string{p.AuthorizeURL, p.TokenURL, p.UserInfoURL, p.JWKSURL, p.RevocationURL} {
+	for _, value := range []string{p.AuthorizeURL, p.TokenURL, p.UserInfoURL, p.JWKSURL, p.RevocationURL, p.LogoutURL} {
 		if value != "" && !ValidOAuthURL(value) {
 			return invalid
 		}

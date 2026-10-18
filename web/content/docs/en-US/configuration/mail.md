@@ -87,7 +87,7 @@ external service.
 The list is a release snapshot, not an exhaustive directory of every newly created provider. Custom rules can supplement
 it. Builds automatically generate the ignored `internal/mail/data/` from revisions and checksums pinned in
 `scripts/update-disposable-domains.ps1`; verified local data is reused offline. Source licenses are in
-`THIRD_PARTY_NOTICES.md`.
+the generated `licenses/` directory.
 
 ## Providers and Endpoints
 
@@ -210,8 +210,8 @@ outcomes remain distinct.
 SES and SendGrid status lookup requires the corresponding provider feature and permissions. Graph and Gmail sent status
 does not prove recipient delivery.
 Feishu/Lark uses the recipient-specific `send_status` API to distinguish delivery, rejection, and pending processing.
-Direct Mail's public statistics response lacks message IDs; RenoP queries it but reports `unknown` rather than
-attributing another message's outcome.
+Direct Mail's public statistics response lacks message IDs; RenoP does not poll it for individual messages and keeps
+accepted submissions as `accepted` rather than attributing another message's outcome.
 Cloudflare returns its initial result directly; no unsupported per-message polling endpoint is assumed.
 
 Lookups run after submission with bounded backoff. Repeated lookup failure or expiration produces an unknown result and
@@ -223,7 +223,7 @@ credentials, and raw diagnostics.
 
 `template_style` selects `card`, `compact`, or `notice`. Templates use the service’s neutral surfaces, rounded cards,
 pill buttons, and light/dark palette. Mail follows the recipient’s saved account language; new registrations and
-recipients without a preference use the initiating page’s `Accept-Language`, falling back to `en-US`. The frontend’s 12
+recipients without a preference use the initiating page’s `Accept-Language`, falling back to `en-US`. The frontend’s 10
 languages are supported. Language is captured when a message is queued. The old global `locale` setting is ignored and
 is no longer shown in settings.
 All styles include matching plain text, escaped substitutions, and HTTPS action links restricted to the configured
@@ -307,6 +307,7 @@ Jobs finalized by the worker discard HTML/text content. Interrupted submissions 
 history cleanup.
 Logs and status APIs do not expose message bodies or recipient addresses.
 
-After a successful submission, RenoP records `accepted` and stops status polling for connectors without a supported
+After a successful submission without an initial delivery result, RenoP records `accepted` and stops status polling for
+connectors without a supported
 per-message lookup. This includes Cloudflare and Alibaba Direct Mail; acceptance does not prove delivery. Existing
 `queued_provider` records are displayed as `accepted` and are not retried.

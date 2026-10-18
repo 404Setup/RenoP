@@ -11,12 +11,18 @@
 package storage
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,8 +32,105 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
+	"renop/internal/utils"
+	"renop/pkg/securenet"
 )
+
+func TestGitArtifactStreamFraming(t *testing.T) {
+	for _, provider := range []string{config.RepositoryFormatGithub, config.RepositoryFormatGitLab} {
+		for _, action := range []string{"releases/v1/file.zip", "actions/123/file.zip"} {
+			for _, chunked := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/chunked=%t", provider, action, chunked), func(t *testing.T) {
+					upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+						if chunked {
+							writer.WriteHeader(http.StatusOK)
+							writer.(http.Flusher).Flush()
+						}
+						_, _ = io.WriteString(writer, "archive bytes")
+					}))
+					defer upstream.Close()
+					policy := config.DefaultGitRepoPolicy()
+					policy.RegisteredRepos = []string{"owner/repo"}
+					app, _, _ := newGitRouteTestApp(t, provider, policy, upstream.URL, false)
+					response, err := app.Test(httptest.NewRequest(http.MethodGet, "/git-mirror/owner/repo/"+action, nil))
+					require.NoError(t, err)
+					defer response.Body.Close()
+					require.Equal(t, http.StatusOK, response.StatusCode)
+					body, err := io.ReadAll(response.Body)
+					require.NoError(t, err)
+					require.Equal(t, "archive bytes", string(body))
+				})
+			}
+		}
+	}
+}
+
+func TestGitDownloadClientAndTruncatedStream(t *testing.T) {
+	client, err := gitHTTPClient(config.DefaultConfig(), "direct")
+	require.NoError(t, err)
+	require.Equal(t, 30*time.Minute, client.Timeout, "large artifact transfers need a bounded timeout longer than the former 60 seconds")
+	var failure error
+	var completed int64
+	reader := &countingReadCloser{reader: io.NopCloser(strings.NewReader("short")), expected: 20,
+		onError: func(err error) { failure = err }, onDone: func(total int64) { completed = total }}
+	_, err = io.ReadAll(reader)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.True(t, errors.Is(failure, io.ErrUnexpectedEOF))
+	require.EqualValues(t, 5, completed)
+	require.NoError(t, reader.Close())
+}
+
+func TestGitArtifactStreamingOverHTTP(t *testing.T) {
+	for _, provider := range []string{config.RepositoryFormatGithub, config.RepositoryFormatGitLab} {
+		t.Run(provider, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if strings.HasSuffix(request.URL.Path, "/empty.zip") || strings.Contains(request.URL.Path, "/456/") {
+					writer.Header().Set("Content-Length", "0")
+					return
+				}
+				writer.WriteHeader(http.StatusOK)
+				writer.(http.Flusher).Flush()
+				_, _ = io.WriteString(writer, "archive bytes")
+			}))
+			t.Cleanup(upstream.Close)
+			policy := config.DefaultGitRepoPolicy()
+			policy.RegisteredRepos = []string{"owner/repo"}
+			app, _, _ := newGitRouteTestApp(t, provider, policy, upstream.URL, false)
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			finished := make(chan error, 1)
+			go func() { finished <- app.Listener(listener) }()
+			t.Cleanup(func() {
+				require.NoError(t, app.ShutdownWithTimeout(5*time.Second))
+				require.NoError(t, <-finished)
+			})
+			transport := &http.Transport{}
+			t.Cleanup(transport.CloseIdleConnections)
+			client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+			for _, action := range []string{"releases/v1", "actions/123"} {
+				for _, artifact := range []string{"file.zip", "empty.zip", "file.zip"} {
+					artifactAction := action
+					if action == "actions/123" && artifact == "empty.zip" {
+						artifactAction = "actions/456"
+					}
+					address := "http://" + listener.Addr().String() + "/git-mirror/owner/repo/" + artifactAction + "/" + artifact
+					response, err := client.Get(address)
+					require.NoError(t, err)
+					body, readErr := io.ReadAll(response.Body)
+					require.NoError(t, response.Body.Close())
+					require.NoError(t, readErr)
+					require.Equal(t, http.StatusOK, response.StatusCode)
+					if artifact == "empty.zip" {
+						require.Empty(t, body)
+					} else {
+						require.Equal(t, "archive bytes", string(body))
+					}
+				}
+			}
+		})
+	}
+}
 
 func newGitRouteTestApp(t *testing.T, format string, policy *config.GitRepoPolicy, upstreamURL string, persist bool) (*fiber.App, *core.AppState, string) {
 	t.Helper()
@@ -64,6 +167,135 @@ func newGitRouteTestApp(t *testing.T, format string, policy *config.GitRepoPolic
 	return app, state, storageDir
 }
 
+func TestGitArtifactRedirectSlug(testState *testing.T) {
+	for _, testCase := range []struct {
+		name     string
+		provider string
+		target   string
+		expected string
+	}{
+		{"github-release", config.RepositoryFormatGithub, "https://github.com/new-owner/new-repo/releases/download/v1/file.zip", "new-owner/new-repo"},
+		{"github-archive", config.RepositoryFormatGithub, "https://github.com/new-owner/new-repo/archive/refs/tags/v1.zip", "new-owner/new-repo"},
+		{"gitlab-release", config.RepositoryFormatGitLab, "https://gitlab.com/new-owner/new-repo/-/releases/v1/downloads/file.zip", "new-owner/new-repo"},
+		{"gitlab-job", config.RepositoryFormatGitLab, "https://gitlab.com/new-owner/new-repo/-/jobs/123/artifacts/download", "new-owner/new-repo"},
+		{"gitlab-archive", config.RepositoryFormatGitLab, "https://gitlab.com/new-owner/new-repo/-/archive/v1/file.zip", "new-owner/new-repo"},
+		{"gitlab-api-artifact", config.RepositoryFormatGitLab, "https://gitlab.com/api/v4/projects/123/packages/generic/fixture/v1/file.zip", ""},
+		{"gitlab-login", config.RepositoryFormatGitLab, "https://gitlab.com/users/sign_in", ""},
+		{"github-cdn", config.RepositoryFormatGithub, "https://release-assets.githubusercontent.com/new-owner/new-repo/releases/v1/file.zip", ""},
+		{"github-api", config.RepositoryFormatGithub, "https://api.github.com/repos/new-owner/new-repo/actions/artifacts/123/zip", ""},
+		{"missing-repository", config.RepositoryFormatGithub, "https://github.com/new-owner//releases/download/v1/file.zip", ""},
+		{"unsupported-provider", config.RepositoryFormatMaven, "https://github.com/new-owner/new-repo/releases/download/v1/file.zip", ""},
+	} {
+		testState.Run(testCase.name, func(testState *testing.T) {
+			target, err := url.Parse(testCase.target)
+			require.NoError(testState, err)
+			require.Equal(testState, testCase.expected, gitArtifactRedirectSlug(testCase.provider, target))
+		})
+	}
+	require.Empty(testState, gitArtifactRedirectSlug(config.RepositoryFormatGitLab, nil))
+}
+
+func TestGitRepoEngine_ArtifactRedirectIdentity(testState *testing.T) {
+	for _, provider := range []string{config.RepositoryFormatGithub, config.RepositoryFormatGitLab} {
+		for _, testCase := range []struct {
+			name           string
+			resource       bool
+			canonical      string
+			metadataStatus int
+			expected       string
+		}{
+			{"api-artifact", true, "owner/repo", http.StatusOK, "owner/repo"},
+			{"other-project-asset", false, "owner/repo", http.StatusOK, "owner/repo"},
+			{"confirmed-move", false, "new-owner/new-repo", http.StatusOK, "new-owner/new-repo"},
+			{"missing-metadata", false, "", http.StatusNotFound, "owner/repo"},
+			{"unavailable-metadata", false, "", http.StatusServiceUnavailable, "owner/repo"},
+		} {
+			testState.Run(provider+"/"+testCase.name, func(testState *testing.T) {
+				metadataPath := "/repos/owner/repo"
+				redirectURL := "https://github.com/new-owner/new-repo/releases/download/v1/file.zip"
+				if provider == config.RepositoryFormatGitLab {
+					metadataPath = "/api/v4/projects/owner/repo"
+					redirectURL = "https://gitlab.com/new-owner/new-repo/-/releases/v1/downloads/file.zip"
+				}
+				if testCase.resource {
+					redirectURL = "https://github.com/api/v4/packages/fixture/v1/file.zip"
+					if provider == config.RepositoryFormatGitLab {
+						redirectURL = "https://gitlab.com/api/v4/projects/123/packages/generic/fixture/v1/file.zip"
+					}
+				}
+				var metadataCalls atomic.Int32
+				upstream := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+					if request.URL.Path == metadataPath {
+						metadataCalls.Add(1)
+						if testCase.metadataStatus != http.StatusOK {
+							writer.WriteHeader(testCase.metadataStatus)
+							return
+						}
+						field := "full_name"
+						if provider == config.RepositoryFormatGitLab {
+							field = "path_with_namespace"
+						}
+						_, _ = fmt.Fprintf(writer, "{\"%s\":\"%s\"}", field, testCase.canonical)
+						return
+					}
+					if request.Host != "github.com" && request.Host != "gitlab.com" {
+						http.Redirect(writer, request, redirectURL, http.StatusFound)
+						return
+					}
+					_, _ = io.WriteString(writer, "archive bytes")
+				}))
+				testState.Cleanup(upstream.Close)
+				baseTransport := upstream.Client().Transport.(*http.Transport).Clone()
+				baseTransport.TLSClientConfig.ServerName = "example.com"
+				baseTransport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
+				}
+				securenet.HardenTransport(baseTransport)
+				cacheKey := gitClientCacheKey{proxyURL: upstream.URL}
+				gitClientCacheMu.Lock()
+				gitClientCache[cacheKey] = &http.Client{
+					Transport: baseTransport,
+					Timeout:   30 * time.Minute,
+					CheckRedirect: func(req *http.Request, via []*http.Request) error {
+						if err := utils.AntiMITMCheckRedirect(req, via); err != nil {
+							return err
+						}
+						if len(via) > 0 && req.URL.Host != via[0].URL.Host {
+							req.Header.Del("Authorization")
+							req.Header.Del("PRIVATE-TOKEN")
+						}
+						return nil
+					},
+				}
+				gitClientCacheMu.Unlock()
+				testState.Cleanup(func() {
+					gitClientCacheMu.Lock()
+					delete(gitClientCache, cacheKey)
+					gitClientCacheMu.Unlock()
+				})
+				policy := config.DefaultGitRepoPolicy()
+				policy.RegisteredRepos = []string{"owner/repo"}
+				app, state, _ := newGitRouteTestApp(testState, provider, policy, upstream.URL, false)
+				cfg := state.Inner.Config.Load()
+				cfg.Proxy = config.ProxyConfig{Selected: "redirect-probe", Proxies: []config.OutboundProxy{{Name: "redirect-probe", URL: upstream.URL}}}
+				response, err := app.Test(httptest.NewRequest(http.MethodGet, "/git-mirror/owner/repo/releases/v1/file.zip", nil))
+				require.NoError(testState, err)
+				defer response.Body.Close()
+				body, err := io.ReadAll(response.Body)
+				require.NoError(testState, err)
+				require.Equal(testState, http.StatusOK, response.StatusCode)
+				require.Equal(testState, "archive bytes", string(body))
+				require.Equal(testState, []string{testCase.expected}, state.Inner.Config.Load().Maven.Repositories["git-mirror"].GitRepo.RegisteredRepos)
+				if testCase.resource {
+					require.Zero(testState, metadataCalls.Load())
+				} else {
+					require.EqualValues(testState, 1, metadataCalls.Load())
+				}
+			})
+		}
+	}
+}
+
 func TestGitRepoEngine_PathRouting(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -89,7 +321,7 @@ func TestGitRepoEngine_PathRouting(t *testing.T) {
 
 	// Valid releases path
 	req = httptest.NewRequest(http.MethodGet, "http://repo.example/git-mirror/404Setup/RenoP/releases/v1.0.0.zip", nil)
-	resp, err = app.Test(req)
+	resp, err = app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
 	require.NoError(t, err)
 	require.Equal(t, fiber.StatusOK, resp.StatusCode)
 	body, _ := io.ReadAll(resp.Body)
@@ -266,6 +498,68 @@ func TestGitRepoEngine_GitLabArtifacts(t *testing.T) {
 	require.Equal(t, fiber.StatusOK, resp.StatusCode)
 	body, _ := io.ReadAll(resp.Body)
 	require.Contains(t, string(body), "gitlab response")
+}
+
+func TestGitRepoEngine_ReleaseAssetVsArchive(t *testing.T) {
+	var requestedPath string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestedPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer upstream.Close()
+
+	// GitHub testing
+	ghPolicy := config.DefaultGitRepoPolicy()
+	ghPolicy.RegisteredRepos = []string{"owner/repo"}
+	ghApp, _, _ := newGitRouteTestApp(t, config.RepositoryFormatGithub, ghPolicy, upstream.URL, false)
+
+	// 1. GitHub release asset (.zip)
+	req := httptest.NewRequest(http.MethodGet, "http://repo.example/git-mirror/owner/repo/releases/download/v1.0.0/app.zip", nil)
+	resp, err := ghApp.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, fiber.StatusOK, resp.StatusCode)
+	require.Equal(t, "/owner/repo/releases/download/v1.0.0/app.zip", requestedPath)
+
+	// 2. GitHub release asset (.tar.gz)
+	req = httptest.NewRequest(http.MethodGet, "http://repo.example/git-mirror/owner/repo/releases/download/v1.0.0/app.tar.gz", nil)
+	resp, err = ghApp.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, fiber.StatusOK, resp.StatusCode)
+	require.Equal(t, "/owner/repo/releases/download/v1.0.0/app.tar.gz", requestedPath)
+
+	// 3. GitHub release asset without download segment
+	req = httptest.NewRequest(http.MethodGet, "http://repo.example/git-mirror/owner/repo/releases/v1.0.0/app.zip", nil)
+	resp, err = ghApp.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, fiber.StatusOK, resp.StatusCode)
+	require.Equal(t, "/owner/repo/releases/download/v1.0.0/app.zip", requestedPath)
+
+	// 4. GitHub source code archive (.zip)
+	req = httptest.NewRequest(http.MethodGet, "http://repo.example/git-mirror/owner/repo/releases/v1.0.0.zip", nil)
+	resp, err = ghApp.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, fiber.StatusOK, resp.StatusCode)
+	require.Equal(t, "/owner/repo/archive/refs/tags/v1.0.0.zip", requestedPath)
+
+	// GitLab testing
+	glPolicy := config.DefaultGitRepoPolicy()
+	glPolicy.RegisteredRepos = []string{"owner/repo"}
+	glApp, _, _ := newGitRouteTestApp(t, config.RepositoryFormatGitLab, glPolicy, upstream.URL, false)
+
+	// 5. GitLab release asset (.tar.gz)
+	req = httptest.NewRequest(http.MethodGet, "http://repo.example/git-mirror/owner/repo/releases/download/v1.0.0/app.tar.gz", nil)
+	resp, err = glApp.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, fiber.StatusOK, resp.StatusCode)
+	require.Equal(t, "/owner/repo/-/releases/v1.0.0/downloads/app.tar.gz", requestedPath)
+
+	// 6. GitLab source code archive (.tar.gz)
+	req = httptest.NewRequest(http.MethodGet, "http://repo.example/git-mirror/owner/repo/releases/v1.0.0.tar.gz", nil)
+	resp, err = glApp.Test(req)
+	require.NoError(t, err)
+	require.Equal(t, fiber.StatusOK, resp.StatusCode)
+	require.Equal(t, "/owner/repo/-/archive/v1.0.0/repo-v1.0.0.tar.gz", requestedPath)
 }
 
 func TestCheckGitRepoUpstream(t *testing.T) {

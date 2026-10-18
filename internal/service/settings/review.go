@@ -11,22 +11,20 @@
 package settings
 
 import (
+	"renop/internal/pbconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
-)
 
-type publicationReviewRequest struct {
-	Policy string `json:"policy"`
-}
+	"github.com/404Setup/RenoP/pkg/pb"
+)
 
 func getRepositoryPublicationReviews(c fiber.Ctx, state *core.AppState) error {
 	if !isManager(c) {
@@ -38,7 +36,7 @@ func getRepositoryPublicationReviews(c fiber.Ctx, state *core.AppState) error {
 		result[name] = repository.PublicationReviewPolicy()
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return protohttp.Write(c, pb.FromRepositoryPublicationReviews(result))
+	return protohttp.Write(c, pbconv.FromRepositoryPublicationReviews(result))
 }
 
 func putRepositoryPublicationReview(c fiber.Ctx, state *core.AppState) error {
@@ -49,20 +47,11 @@ func putRepositoryPublicationReview(c fiber.Ctx, state *core.AppState) error {
 	if !utils.IsValidRepositoryName(repository) || len(c.Body()) > 1024 {
 		return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
 	}
-	var rawPolicy string
-	if strings.Contains(c.Get(fiber.HeaderContentType), "application/json") {
-		var request publicationReviewRequest
-		if err := c.Bind().Body(&request); err != nil {
-			return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
-		}
-		rawPolicy = request.Policy
-	} else {
-		var request pb.UpdateRepositoryPublicationReviewRequest
-		if err := protohttp.Read(c, &request); err != nil {
-			return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
-		}
-		rawPolicy = request.Policy
+	var request pb.UpdateRepositoryPublicationReviewRequest
+	if err := protohttp.Read(c, &request); err != nil {
+		return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
 	}
+	rawPolicy := request.Policy
 	policy, valid := config.NormalizePublicationReviewPolicy(rawPolicy)
 	if !valid {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid publication review policy")

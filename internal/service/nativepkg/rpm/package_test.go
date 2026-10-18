@@ -31,7 +31,7 @@ func testRPM(t *testing.T) []byte {
 
 func testRPMFields(t *testing.T, extra map[uint32]string) []byte {
 	t.Helper()
-	fields := map[uint32]string{1000: "example", 1001: "1.0", 1002: "1", 1022: "noarch", 1004: "Example & tools", 1005: "Package description", 1014: "MIT", 1047: "example", 1049: "libc.so.6", 1050: "2.31", 1113: "1.0-1"}
+	fields := map[uint32]string{1000: "example", 1001: "1.0", 1002: "1", 1022: "noarch", 1004: "Example & tools", 1005: "Package description", 1014: "MIT", 1047: "example", 1049: "libc.so.6", 1050: "2.31", 1113: "1.0-1", 1124: "cpio", 1125: "none"}
 	maps.Copy(fields, extra)
 	tags := make([]uint32, 0, len(fields))
 	for tag := range fields {
@@ -63,7 +63,7 @@ func testRPMFields(t *testing.T, extra map[uint32]string) []byte {
 	body = append(body, header...)
 	body = append(body, entries.Bytes()...)
 	body = append(body, data.Bytes()...)
-	return append(body, []byte("payload")...)
+	return append(body, testCPIO(t, false)...)
 }
 
 func TestRPMMetadataAndNativeIndexChecksums(t *testing.T) {

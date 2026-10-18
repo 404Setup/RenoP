@@ -21,10 +21,11 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/pkg/locale"
 )
 
-//go:generate pnpm --dir renop-html install --frozen-lockfile
-//go:generate pnpm --dir renop-html run build
+//go:generate pnpm --dir ../../../packages/renop-html install --frozen-lockfile
+//go:generate pnpm --dir ../../../packages/renop-html run build
 //go:embed renop-html/index.html
 //go:embed renop-html/svg
 //go:embed renop-html/dist
@@ -124,6 +125,7 @@ func GenerateIndexHTMLFromConfig(cfg *config.FrontendConfig) []byte {
 		"{{RENOP.FONT_PRESET}}", html.EscapeString(fontPreset),
 		"{{RENOP.FONT_URL}}", html.EscapeString(fontURL),
 		"{{RENOP.FONT_CSS}}", sanitizeFontCSS(cfg.FontCSS),
+		"{{RENOP.LOCALE}}", locale.Default,
 		"{{RENOP.HASH}}", GetAssetsHash(),
 	)
 	htmlStr := replacer.Replace(indexHTML)
@@ -171,7 +173,7 @@ func GenerateIndexHTML(state *core.AppState) []byte {
 
 func CreateFallbackIndex() string {
 	return `<!DOCTYPE html>
-<html lang="en" data-font-preset="{{RENOP.FONT_PRESET}}">
+<html lang="{{RENOP.LOCALE}}" data-font-preset="{{RENOP.FONT_PRESET}}">
   <head>
     <meta charset="UTF-8" />
     <title>{{RENOP.TITLE}}</title>

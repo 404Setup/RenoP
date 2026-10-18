@@ -11,6 +11,7 @@
 package auth
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -27,9 +27,11 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/token"
-	"renop/internal/testutil"
-	"renop/pkg/pb"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func TestUserProfileRoutesValidateAndRateLimitRenames(t *testing.T) {
@@ -64,6 +66,7 @@ func TestUserProfileRoutesValidateAndRateLimitRenames(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	state.Inner.DB = db
+
 	for index, username := range []string{"alice", "bobby"} {
 		passwordHash := ""
 		if username == "alice" {
@@ -93,6 +96,7 @@ func TestUserProfileRoutesValidateAndRateLimitRenames(t *testing.T) {
 	require.NoError(t, err)
 	aliceProfile, err := db.GetUserProfile("alice")
 	require.NoError(t, err)
+
 	teamCreatedAt := time.Now().UnixMilli()
 	require.NoError(t, db.CreateSuperTeam(&core.SuperTeam{
 		Prefix: "profile-team", Name: "Profile Team", Description: "Visible profile team", CreatedAt: teamCreatedAt,
@@ -100,11 +104,13 @@ func TestUserProfileRoutesValidateAndRateLimitRenames(t *testing.T) {
 	require.NoError(t, db.ForceAddSuperTeamMembers("profile-team", "admin", []string{"bobby"},
 		core.SuperTeamRoleWrite, cfg.SuperTeams.CreateLimit, cfg.SuperTeams.JoinLimit, teamCreatedAt+1))
 	require.NoError(t, db.SetSuperTeamMemberVisibility("profile-team", "bobby", false))
+
 	const githubAuthorizedAt int64 = 1_800_000_000_000
 	require.NoError(t, db.StoreGitHubIdentity(aliceProfile.UserID, 101, "alice-github", []core.GitHubPrincipal{
 		{Type: core.GitHubPrincipalUser, GitHubID: 101, Login: "alice-github", AuthorizedAt: githubAuthorizedAt},
 		{Type: core.GitHubPrincipalOrganization, GitHubID: 202, Login: "example-org", AuthorizedAt: githubAuthorizedAt},
 	}, githubAuthorizedAt))
+
 	const membershipCreatedAt int64 = 1_800_000_000_000
 	require.NoError(t, db.RecordCargoPublication(&core.CargoPackage{
 		Repository: "profile-cargo", Name: "profile-crate", NormalizedName: "profile-crate",
@@ -127,6 +133,7 @@ func TestUserProfileRoutesValidateAndRateLimitRenames(t *testing.T) {
 		Repository: "hidden-cargo", Package: "hidden-crate", Version: "1.0.0",
 		Publisher: "bobby", CreatedAt: membershipCreatedAt,
 	}, "bobby"))
+
 	_, err = db.CreateDockerImage("profile-docker", "profile/image", "bobby", false, membershipCreatedAt)
 	require.NoError(t, err)
 	require.NoError(t, db.PutDockerManifest(&core.DockerManifest{
@@ -134,8 +141,10 @@ func TestUserProfileRoutesValidateAndRateLimitRenames(t *testing.T) {
 		Digest:    "sha256:abc1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcded",
 		MediaType: "application/vnd.oci.image.manifest.v1+json", RawJSON: []byte(`{"schemaVersion":2}`),
 	}, "latest", "bobby"))
+
 	_, err = db.CreateNPMPackage("profile-npm", "@profile/library", "bobby", false, membershipCreatedAt)
 	require.NoError(t, err)
+
 	mavenDomain := &core.MavenDomain{
 		Repository: "profile-maven", Domain: "com.example", VerificationType: core.MavenVerificationDNS,
 		VerificationHost: "example.com", VerificationCode: "renop-verification=profile", CreatedAt: membershipCreatedAt,
@@ -145,126 +154,136 @@ func TestUserProfileRoutesValidateAndRateLimitRenames(t *testing.T) {
 
 	response := profileRequest(t, app, http.MethodGet, "/users/bobby/profile", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var publicProfile userProfileResponse
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&publicProfile))
+	var publicProfile pb.UserProfileDto
+	readAuthProtoResponse(t, response, &publicProfile)
 	require.Equal(t, "bobby", publicProfile.Username)
-	require.Equal(t, bobbyProfile.UserID, publicProfile.UserID)
+	require.Equal(t, bobbyProfile.UserID, publicProfile.UserId)
 	require.False(t, publicProfile.OwnProfile)
 	require.False(t, publicProfile.PrivateDetails)
 	require.False(t, publicProfile.AdministratorView)
-	require.Equal(t, 1, publicProfile.MavenDomainCount)
-	require.Equal(t, 1, publicProfile.CargoPackageCount)
-	require.Equal(t, 1, publicProfile.DockerImageCount)
-	require.Equal(t, 1, publicProfile.NPMPackageCount)
-	require.Nil(t, publicProfile.GitHub)
+	require.EqualValues(t, 1, publicProfile.MavenDomainCount)
+	require.EqualValues(t, 1, publicProfile.CargoPackageCount)
+	require.EqualValues(t, 1, publicProfile.DockerImageCount)
+	require.EqualValues(t, 1, publicProfile.NpmPackageCount)
+	require.Nil(t, publicProfile.Github)
 	require.Nil(t, publicProfile.SuperTeamLimits)
 	require.Nil(t, publicProfile.PublicationQuota)
 	require.NoError(t, response.Body.Close())
+
 	response = profileRequest(t, app, http.MethodGet, "/users/bobby/super-teams?limit=12&offset=0", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var superTeamMemberships struct {
-		Teams []*core.UserSuperTeamMembership `json:"teams"`
-		Total int                             `json:"total"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&superTeamMemberships))
+	var superTeamMemberships pb.UserSuperTeamsResponse
+	readAuthProtoResponse(t, response, &superTeamMemberships)
 	require.NoError(t, response.Body.Close())
 	require.Len(t, superTeamMemberships.Teams, 1)
-	require.Equal(t, 1, superTeamMemberships.Total)
+	require.EqualValues(t, 1, superTeamMemberships.Total)
 	require.False(t, superTeamMemberships.Teams[0].Visible)
+
 	currentUsername = "guest"
 	response = profileRequest(t, app, http.MethodGet, "/users/bobby/super-teams", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&superTeamMemberships))
+	readAuthProtoResponse(t, response, &superTeamMemberships)
 	require.NoError(t, response.Body.Close())
 	require.Empty(t, superTeamMemberships.Teams)
 	require.Zero(t, superTeamMemberships.Total)
+
 	currentUsername = "alice"
 
 	response = profileRequest(t, app, http.MethodGet, "/users/alice/profile", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var ownProfile userProfileResponse
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&ownProfile))
+	var ownProfile pb.UserProfileDto
+	readAuthProtoResponse(t, response, &ownProfile)
 	require.NoError(t, response.Body.Close())
 	require.True(t, ownProfile.OwnProfile)
 	require.True(t, ownProfile.PrivateDetails)
 	require.False(t, ownProfile.AdministratorView)
-	require.NotNil(t, ownProfile.GitHub)
-	require.True(t, ownProfile.GitHub.Configured)
-	require.True(t, ownProfile.GitHub.Linked)
-	require.True(t, ownProfile.GitHub.CanDisconnect)
-	require.Equal(t, "alice-github", ownProfile.GitHub.GitHubLogin)
-	require.Equal(t, 2, ownProfile.GitHub.PrincipalCount)
+	require.NotNil(t, ownProfile.Github)
+	require.True(t, ownProfile.Github.Configured)
+	require.True(t, ownProfile.Github.Linked)
+	require.True(t, ownProfile.Github.CanDisconnect)
+	require.Equal(t, "alice-github", ownProfile.Github.GithubLogin)
+	require.EqualValues(t, 2, ownProfile.Github.PrincipalCount)
 	require.NotNil(t, ownProfile.SuperTeamLimits)
-	require.Equal(t, cfg.SuperTeams.CreateLimit, ownProfile.SuperTeamLimits.CreateLimit)
-	require.Equal(t, cfg.SuperTeams.JoinLimit, ownProfile.SuperTeamLimits.JoinLimit)
+	require.EqualValues(t, cfg.SuperTeams.CreateLimit, ownProfile.SuperTeamLimits.CreateLimit)
+	require.EqualValues(t, cfg.SuperTeams.JoinLimit, ownProfile.SuperTeamLimits.JoinLimit)
 	require.NotNil(t, ownProfile.PublicationQuota)
-	require.Equal(t, cfg.PublicationQuota.FileLimit, ownProfile.PublicationQuota.FileLimit)
-	require.Equal(t, cfg.PublicationQuota.ByteLimit, ownProfile.PublicationQuota.ByteLimit)
-	response = profileRequest(t, app, http.MethodPut, "/auth/profile/links",
-		`{"website":"https://alice.example","visibility":{"github":true},"discord":"https://discord.gg/alice","custom_name":"Docs","custom_url":"https://docs.alice.example"}`)
+	require.EqualValues(t, cfg.PublicationQuota.FileLimit, ownProfile.PublicationQuota.FileLimit)
+	require.EqualValues(t, cfg.PublicationQuota.ByteLimit, ownProfile.PublicationQuota.ByteLimit)
+
+	response = profileLinksRequest(t, app, &pb.UserProfileLinks{Website: "https://alice.example", Visibility: &pb.ProfileLinkVisibility{Github: true},
+		Discord: "https://discord.gg/alice", CustomName: "Docs", CustomUrl: "https://docs.alice.example"})
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var links core.PublicLinks
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&links))
+	var links pb.UserProfileLinks
+	payload, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(payload, &links))
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, "https://alice.example", links.Website)
-	require.Equal(t, "https://github.com/alice-github", links.GitHub)
-	response = profileRequest(t, app, http.MethodPut, "/auth/profile/links", `{"github":"https://example.com/alice"}`)
+	require.Equal(t, "https://github.com/alice-github", links.Github)
+
+	response = profileLinksRequest(t, app, &pb.UserProfileLinks{Github: "https://example.com/alice"})
 	require.Equal(t, http.StatusBadRequest, response.StatusCode)
 	require.NoError(t, response.Body.Close())
+
 	response = profileRequest(t, app, http.MethodGet, "/users/alice/profile", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&ownProfile))
+	readAuthProtoResponse(t, response, &ownProfile)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, "Docs", ownProfile.Links.CustomName)
+
 	response = profileRequest(t, app, http.MethodGet, "/users/bobby/memberships?format=cargo", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var membershipResponse struct {
-		Memberships []*core.UserPackageMembership `json:"memberships"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&membershipResponse))
+	var membershipResponse pb.UserPackageMembershipsResponse
+	readAuthProtoResponse(t, response, &membershipResponse)
 	require.NoError(t, response.Body.Close())
 	require.Len(t, membershipResponse.Memberships, 1)
 	require.Equal(t, "profile-crate", membershipResponse.Memberships[0].Name)
-	require.Equal(t, core.CargoPermissionOwner, membershipResponse.Memberships[0].PermissionLevel)
+	require.EqualValues(t, core.CargoPermissionOwner, membershipResponse.Memberships[0].PermissionLevel)
+
 	response = profileRequest(t, app, http.MethodGet, "/users/bobby/memberships?format=maven", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&membershipResponse))
+	readAuthProtoResponse(t, response, &membershipResponse)
 	require.NoError(t, response.Body.Close())
 	require.Len(t, membershipResponse.Memberships, 1)
 	require.Equal(t, "com.example", membershipResponse.Memberships[0].Name)
-	require.Equal(t, core.MavenPermissionOwner, membershipResponse.Memberships[0].PermissionLevel)
+	require.EqualValues(t, core.MavenPermissionOwner, membershipResponse.Memberships[0].PermissionLevel)
+
 	response = profileRequest(t, app, http.MethodGet, "/users/bobby/memberships?format=npm", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&membershipResponse))
+	readAuthProtoResponse(t, response, &membershipResponse)
 	require.NoError(t, response.Body.Close())
 	require.Len(t, membershipResponse.Memberships, 1)
 	require.Equal(t, "@profile/library", membershipResponse.Memberships[0].Name)
-	require.Equal(t, core.NPMPermissionOwner, membershipResponse.Memberships[0].PermissionLevel)
+	require.EqualValues(t, core.NPMPermissionOwner, membershipResponse.Memberships[0].PermissionLevel)
+
 	currentUsername = "bobby"
 	response = profileRequest(t, app, http.MethodGet, "/users/bobby/memberships?format=cargo", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&membershipResponse))
+	readAuthProtoResponse(t, response, &membershipResponse)
 	require.NoError(t, response.Body.Close())
 	require.Len(t, membershipResponse.Memberships, 2)
+
 	currentUsername = "alice"
 	currentRoles = []string{"base", "manager"}
 	response = profileRequest(t, app, http.MethodGet, "/users/bobby/profile", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var administratorProfile userProfileResponse
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&administratorProfile))
+	var administratorProfile pb.UserProfileDto
+	readAuthProtoResponse(t, response, &administratorProfile)
 	require.NoError(t, response.Body.Close())
 	require.False(t, administratorProfile.OwnProfile)
 	require.True(t, administratorProfile.PrivateDetails)
 	require.True(t, administratorProfile.AdministratorView)
-	require.Nil(t, administratorProfile.GitHub)
+	require.Nil(t, administratorProfile.Github)
 	require.NotNil(t, administratorProfile.SuperTeamLimits)
 	require.NotNil(t, administratorProfile.PublicationQuota)
+
 	response = profileRequest(t, app, http.MethodGet, "/users/bobby/memberships?format=cargo", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&membershipResponse))
+	readAuthProtoResponse(t, response, &membershipResponse)
 	require.NoError(t, response.Body.Close())
 	require.Len(t, membershipResponse.Memberships, 3)
 	require.Equal(t, "hidden-crate", membershipResponse.Memberships[0].Name)
+
 	currentRoles = []string{"base"}
 	response = profileRequest(t, app, http.MethodGet, "/users/profiles?names=alice,bobby,missing", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
@@ -278,51 +297,56 @@ func TestUserProfileRoutesValidateAndRateLimitRenames(t *testing.T) {
 		require.False(t, profile.PrivateDetails)
 	}
 
-	response = profileRequest(t, app, http.MethodPut, "/auth/profile", `{"username":"bad-name"}`)
+	badName := "bad-name"
+	response = profileProtoPut(t, app, &pb.UpdateUserProfileRequest{Username: &badName})
 	require.Equal(t, http.StatusBadRequest, response.StatusCode)
 	require.NoError(t, response.Body.Close())
-	response = profileRequest(t, app, http.MethodPut, "/auth/profile",
-		`{"nickname":"1234567890123456789012345678901234567"}`)
+	longNick := "1234567890123456789012345678901234567"
+	response = profileProtoPut(t, app, &pb.UpdateUserProfileRequest{Nickname: &longNick})
 	require.Equal(t, http.StatusBadRequest, response.StatusCode)
 	require.NoError(t, response.Body.Close())
-	response = profileRequest(t, app, http.MethodPut, "/auth/profile", `{"username":"bobby"}`)
+	bobbyName := "bobby"
+	response = profileProtoPut(t, app, &pb.UpdateUserProfileRequest{Username: &bobbyName})
 	require.Equal(t, http.StatusConflict, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 
-	response = profileRequest(t, app, http.MethodPut, "/auth/profile",
-		`{"username":"alice_one","nickname":"Alice Example"}`)
+	aliceOne := "alice_one"
+	aliceNick := "Alice Example"
+	response = profileProtoPut(t, app, &pb.UpdateUserProfileRequest{Username: &aliceOne, Nickname: &aliceNick})
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var firstRename userProfileResponse
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&firstRename))
+	var firstRename pb.UserProfileDto
+	readAuthProtoResponse(t, response, &firstRename)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, "alice_one", firstRename.Username)
 	require.Equal(t, "Alice Example", firstRename.Nickname)
-	require.Equal(t, 1, firstRename.UsernameChangesRemaining)
-	require.NotNil(t, firstRename.GitHub)
-	require.Equal(t, "alice-github", firstRename.GitHub.GitHubLogin)
+	require.EqualValues(t, 1, firstRename.UsernameChangesRemaining)
+	require.NotNil(t, firstRename.Github)
+	require.Equal(t, "alice-github", firstRename.Github.GithubLogin)
 	require.NotNil(t, firstRename.SuperTeamLimits)
 	currentUsername = firstRename.Username
 
-	response = profileRequest(t, app, http.MethodPut, "/auth/profile", `{"username":"alice_two"}`)
+	aliceTwo := "alice_two"
+	response = profileProtoPut(t, app, &pb.UpdateUserProfileRequest{Username: &aliceTwo})
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var secondRename userProfileResponse
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&secondRename))
+	var secondRename pb.UserProfileDto
+	readAuthProtoResponse(t, response, &secondRename)
 	require.NoError(t, response.Body.Close())
-	require.Equal(t, 0, secondRename.UsernameChangesRemaining)
+	require.EqualValues(t, 0, secondRename.UsernameChangesRemaining)
 	currentUsername = secondRename.Username
 
-	response = profileRequest(t, app, http.MethodPut, "/auth/profile", `{"username":"alice_three"}`)
+	aliceThree := "alice_three"
+	response = profileProtoPut(t, app, &pb.UpdateUserProfileRequest{Username: &aliceThree})
 	require.Equal(t, http.StatusTooManyRequests, response.StatusCode)
 	require.NotEmpty(t, response.Header.Get("Retry-After"))
 	require.NoError(t, response.Body.Close())
 
 	response = profileRequest(t, app, http.MethodGet, "/users/alice_two/profile", "")
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var renamedProfile userProfileResponse
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&renamedProfile))
+	var renamedProfile pb.UserProfileDto
+	readAuthProtoResponse(t, response, &renamedProfile)
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, "alice_two", renamedProfile.Username)
-	require.Equal(t, aliceProfile.UserID, renamedProfile.UserID)
+	require.Equal(t, aliceProfile.UserID, renamedProfile.UserId)
 	response = profileRequest(t, app, http.MethodGet, "/users/alice/profile", "")
 	require.Equal(t, http.StatusNotFound, response.StatusCode)
 	require.NoError(t, response.Body.Close())
@@ -334,6 +358,28 @@ func profileRequest(t *testing.T, app *fiber.App, method, path, body string) *ht
 	if body != "" {
 		request.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
 	}
+	response, err := app.Test(request)
+	require.NoError(t, err)
+	return response
+}
+
+func profileLinksRequest(t *testing.T, app *fiber.App, links *pb.UserProfileLinks) *http.Response {
+	t.Helper()
+	payload, err := proto.Marshal(links)
+	require.NoError(t, err)
+	request := httptest.NewRequest(http.MethodPut, "/auth/profile/links", bytes.NewReader(payload))
+	request.Header.Set(fiber.HeaderContentType, protohttp.ContentType)
+	response, err := app.Test(request)
+	require.NoError(t, err)
+	return response
+}
+
+func profileProtoPut(t *testing.T, app *fiber.App, req *pb.UpdateUserProfileRequest) *http.Response {
+	t.Helper()
+	payload, err := proto.Marshal(req)
+	require.NoError(t, err)
+	request := httptest.NewRequest(http.MethodPut, "/auth/profile", bytes.NewReader(payload))
+	request.Header.Set(fiber.HeaderContentType, protohttp.ContentType)
 	response, err := app.Test(request)
 	require.NoError(t, err)
 	return response

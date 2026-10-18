@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 )
 
 func TestPruneAuthCache(t *testing.T) {

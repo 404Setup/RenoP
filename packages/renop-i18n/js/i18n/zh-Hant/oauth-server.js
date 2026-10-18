@@ -1,0 +1,66 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+export default Object.freeze({
+    "oauthServer.title": "OAuth 應用",
+    "oauthServer.name": "應用程式名稱",
+    "oauthServer.nameHint": "向授權使用者展示的應用程式名稱（最多 144 個字元）。",
+    "oauthServer.description": "說明",
+    "oauthServer.descriptionHint": "簡要介紹應用用途與使用情境，供使用者和管理員審查。",
+    "oauthServer.website": "應用首頁網址 (Website URL)",
+    "oauthServer.websiteHint": "應用程式首頁或文件網址，必須使用 HTTPS。",
+    "oauthServer.privacy": "隱私政策網址 (Privacy URL)",
+    "oauthServer.privacyHint": "隱私權政策頁面網址，向使用者說明資料處理方式，必須使用 HTTPS。",
+    "oauthServer.redirects": "授權回調網址 (Redirect URIs)",
+    "oauthServer.redirectsHint": "授權完成後允許重定向的精確回調網址，每行一個（最多 8 個）。必須是完整絕對位址，不可包含查詢參數或雜湊。",
+    "oauthServer.publicClient": "公開用戶端 (Public Client, 無密鑰)",
+    "oauthServer.publicClientHint": "適用於單頁應用 (SPA)、行動端或 CLI 工具等無法安全儲存密鑰的情境，強制採用 PKCE (S256)。建立後不可變更。",
+    "oauthServer.scope.profile": "共享你的使用者名稱和顯示名稱",
+    "oauthServer.scope.email": "共享你已驗證的電子郵件地址",
+    "oauthServer.submit": "提交審批",
+    "oauthServer.create": "註冊應用",
+    "oauthServer.edit": "編輯申請",
+    "oauthServer.settings": "OAuth 授權伺服器",
+    "oauthServer.enable": "啟用 OAuth 授權伺服器",
+    "oauthServer.settingsHint": "允許第三方應用程式透過 RenoP 帳號進行授權。",
+    "oauthServer.issuerHint": "此授權伺服器對外公開的根位址（例如 https://renop.example.com）。必須以 https:// 開頭（本機測試允許 localhost），不可包含子路徑或查詢參數。留空將自動使用目前存取位址。",
+    "oauthServer.issuer": "授權伺服器公開根位址 (Issuer URL)",
+    "oauthServer.review": "應用審批",
+    "oauthServer.empty": "暫無應用",
+    "oauthServer.grants": "已授權應用",
+    "oauthServer.noGrants": "暫無有效授權",
+    "oauthServer.pending": "等待管理員批准",
+    "oauthServer.approved": "已批准",
+    "oauthServer.disabled": "已停用",
+    "oauthServer.approve": "批准",
+    "oauthServer.reject": "拒絕",
+    "oauthServer.disable": "停用",
+    "oauthServer.delete": "刪除",
+    "oauthServer.rotate": "輪換用戶端密鑰",
+    "oauthServer.revoke": "撤銷授權",
+    "oauthServer.secret": "請立即複製用戶端密鑰。它只顯示一次，請勿將其放入瀏覽器應用。",
+    "oauthServer.consent": "此應用請求以下資訊。批准不會授予倉庫存取權限。完成後將返回顯示的精確網址。",
+    "oauthServer.allow": "允許",
+    "oauthServer.deny": "拒絕",
+    "oauthServer.failed": "無法完成 OAuth 操作。請重新載入請求後重試。",
+    "oauthServer.subtitle": "註冊並管理 OAuth 2.0 應用程式與授權。",
+    "oauthServer.clientID": "用戶端 ID",
+    "oauthServer.clientSecret": "用戶端密鑰",
+    "oauthServer.scopes": "請求的權限",
+    "oauthServer.scopesHint": "向使用者申請的授權範圍，使用者將在授權頁面確認並同意這些權限。",
+    "oauthServer.myApps": "我的應用",
+    "oauthServer.allApps": "所有應用",
+    "oauthServer.applicant": "申請人",
+    "oauthServer.pendingUpdate": "待審核更新",
+    "oauthServer.confidentialClient": "機密用戶端",
+    "oauthServer.createdAt": "建立時間",
+    "oauthServer.noPending": "尚無等待核准的應用",
+    "oauthServer.noAllApps": "伺服器上尚無已註冊應用",
+});

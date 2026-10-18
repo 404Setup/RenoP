@@ -9,6 +9,7 @@
  */
 
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {stripTypeScriptTypes} from 'node:module';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import vm from 'node:vm';
@@ -21,13 +22,34 @@ import vm from 'node:vm';
 function sharedUiDir(root) {
     let current = root;
     for (let depth = 0; depth < 8; depth += 1) {
-        const candidate = join(current, 'packages', 'renop-ui', 'js');
+        const candidate = join(current, 'packages', 'renop-ui', 'src');
         if (existsSync(candidate)) return candidate;
+        const legacy = join(current, 'packages', 'renop-ui', 'js');
+        if (existsSync(legacy)) return legacy;
         const parent = dirname(current);
         if (parent === current) break;
         current = parent;
     }
     return null;
+}
+
+function readSource(filePath) {
+    if (!existsSync(filePath) && filePath.endsWith('.js')) {
+        const tsPath = filePath.replace(/\.js$/, '.ts');
+        if (existsSync(tsPath)) filePath = tsPath;
+    }
+    let source = readFileSync(filePath, 'utf8');
+    const match = source.match(/export\s+\*\s+from\s+['"]\.\/([^'"]+)['"]/);
+    if (match) {
+        const targetPath = join(dirname(filePath), match[1]);
+        source = readFileSync(targetPath, 'utf8');
+        if (match[1].endsWith('.ts')) {
+            source = stripTypeScriptTypes(source);
+        }
+    } else if (filePath.endsWith('.ts')) {
+        source = stripTypeScriptTypes(source);
+    }
+    return source.replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
 }
 
 /** Render component trees without browser globals for existing markup contract tests. @param {string|URL} file */
@@ -40,37 +62,55 @@ export function renderHTML(file) {
     // (those that depend only on el/svg) instead of stubbing each one per test.
     const sharedUi = sharedUiDir(root);
     if (sharedUi) {
-        for (const name of ['nav-controls.js']) {
+        for (const name of ['nav-controls.ts', 'nav-controls.js']) {
             const file = join(sharedUi, name);
             if (!existsSync(file)) continue;
-            const source = readFileSync(file, 'utf8')
-                .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+            const source = readSource(file);
             vm.runInContext(source, context, {filename: `renop-ui/${name}`});
         }
     }
-    for (const name of readdirSync(join(root, 'js/views'))) {
-        const source = readFileSync(join(root, 'js/views', name), 'utf8')
-            .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
-        vm.runInContext(source, context, {filename: name});
+    const viewsDir = join(root, 'js/views');
+    const viewNames = readdirSync(viewsDir);
+    const uniqueViewBases = new Set(viewNames.map(n => n.replace(/\.(js|ts)$/, '')));
+    for (const base of uniqueViewBases) {
+        const ts = join(viewsDir, base + '.ts');
+        const js = join(viewsDir, base + '.js');
+        const file = existsSync(ts) ? ts : js;
+        if (!existsSync(file)) continue;
+        const source = readSource(file);
+        vm.runInContext(source, context, {filename: file});
     }
-    const shell = readFileSync(join(root, 'js/shell.js'), 'utf8').split('\nconst mount =')[0]
-        .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+    const shellFile = existsSync(join(root, 'js/shell.ts')) ? join(root, 'js/shell.ts') : join(root, 'js/shell.js');
+    const shellRaw = readSource(shellFile);
+    const shell = shellRaw.split(/\r?\nconst mount =/)[0];
     vm.runInContext(shell, context);
-    const config = {title: '{{RENOP.TITLE}}', organizationLogo: '{{RENOP.ORGANIZATION_LOGO}}',
+    const config = {
+        title: '{{RENOP.TITLE}}', organizationLogo: '{{RENOP.ORGANIZATION_LOGO}}',
         organizationWebsite: '{{RENOP.ORGANIZATION_WEBSITE}}', icpLicense: '{{RENOP.ICP_LICENSE}}',
-        publicSecurityFiling: '{{RENOP.PUBLIC_SECURITY_FILING}}'};
-    const escape = value => String(value).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-    const serialize = node => {
-        if (node == null || node === false) return '';
-        if (typeof node !== 'object') return escape(node);
-        const attrs = Object.entries(node.attrs).filter(([, value]) => value != null && value !== false)
-            .map(([name, value]) => ` ${name}="${value === true ? '' : escape(value)}"`).join('');
-        const open = `<${node.tag}${attrs}>`;
-        if (['br', 'hr', 'img', 'input', 'link', 'meta'].includes(node.tag)) return open;
-        return open + node.children.map(serialize).join('') + `</${node.tag}>`;
+        publicSecurityFiling: '{{RENOP.PUBLIC_SECURITY_FILING}}'
     };
-    return readFileSync(entry, 'utf8').replace(/<div\b[^>]*?\bid="app"[^>]*><\/div>/s,
-        () => context.renderShell(config).map(serialize).join(''));
+    const escape = value => String(value).replace(/[&<>"']/g, c => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    }[c] || c));
+    const renderNode = node => {
+        if (node == null || node === false) return '';
+        if (typeof node === 'string' || typeof node === 'number') return escape(node);
+        if (Array.isArray(node)) return node.map(renderNode).join('');
+        const attrs = Object.entries(node.attrs || {})
+            .map(([k, v]) => v === true ? ` ${k}` : v === false || v == null ? '' : ` ${k}="${escape(v)}"`)
+            .join('');
+        const inner = renderNode(node.children);
+        return `<${node.tag}${attrs}>${inner}</${node.tag}>`;
+    };
+    const rendered = renderNode(context.renderShell(config));
+    if (entry.endsWith('.html') && existsSync(entry)) {
+        return readFileSync(entry, 'utf8').replace(/<div\b[^>]*?\bid="app"[^>]*><\/div>/s, () => rendered);
+    }
+    return rendered;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

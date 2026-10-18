@@ -25,7 +25,7 @@
 .renop-card:hover {
     border-color: color-mix(in srgb, var(--link-color) 30%, var(--border-color));
     box-shadow: 0 8px 24px -4px color-mix(in srgb, var(--link-color) 8%, transparent),
-                0 2px 8px rgba(0, 0, 0, 0.04);
+    0 2px 8px rgba(0, 0, 0, 0.04);
     transform: translateY(-2px);
 }
 
@@ -51,16 +51,16 @@
     height: 48px;
     border-radius: 12px;
     background: linear-gradient(135deg,
-                color-mix(in srgb, var(--link-color) 10%, transparent),
-                color-mix(in srgb, var(--link-color) 6%, transparent));
+    color-mix(in srgb, var(--link-color) 10%, transparent),
+    color-mix(in srgb, var(--link-color) 6%, transparent));
     color: var(--link-color);
     transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .renop-card:hover .renop-card-icon {
     background: linear-gradient(135deg,
-                color-mix(in srgb, var(--link-color) 14%, transparent),
-                color-mix(in srgb, var(--link-color) 8%, transparent));
+    color-mix(in srgb, var(--link-color) 14%, transparent),
+    color-mix(in srgb, var(--link-color) 8%, transparent));
     transform: scale(1.05) rotate(2deg);
 }
 

@@ -24,22 +24,23 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/auth"
 	"renop/internal/service/captcha"
-	"renop/internal/utils"
-	"renop/internal/utils/ratelimit"
+	"renop/pkg/ratelimit"
 )
 
 const (
 	MaxAuthenticationFailures = 10
-	MaxRequestsPerMinute      = 100
-	MaxRequestsBurst          = 60
+	MaxRequestsPerMinute      = 300
+	MaxRequestsBurst          = 180
 	maxIPLimiterEntries       = 10_000
 )
 
 type limiterEntry struct {
 	limiter  *rate.Limiter
 	lastSeen atomic.Int64
+	denied   atomic.Int64
 }
 
 type IPLimiter struct {
@@ -78,6 +79,13 @@ func (i *IPLimiter) cleanup() int64 {
 		i.count.Add(-removed)
 	}
 	return removed
+}
+
+func (i *IPLimiter) getEntry(ip string) *limiterEntry {
+	if value, exists := i.limiters.Load(ip); exists {
+		return value
+	}
+	return nil
 }
 
 func (i *IPLimiter) GetLimiter(ip string) *rate.Limiter {
@@ -173,7 +181,7 @@ func isVerifiedAuthenticatedRequest(c fiber.Ctx, state *core.AppState) bool {
 		return err == nil && credential != nil
 
 	case strings.HasPrefix(authHeader, "Basic "):
-		decoded, err := utils.DecodeB64(strings.TrimPrefix(authHeader, "Basic "))
+		decoded, err := httpx.DecodeB64(strings.TrimPrefix(authHeader, "Basic "))
 		if err != nil {
 			return false
 		}
@@ -204,14 +212,37 @@ func isFrontendShellOrAssetPath(reqPath string) bool {
 		if separator < 0 {
 			return remainder != ""
 		}
-		if separator == 0 || strings.Contains(remainder[separator+1:], "/") {
+		if separator == 0 {
 			return false
 		}
-		section := remainder[separator+1:]
-		return section == "edit" || section == "maven" || section == "cargo" ||
-			section == "docker" || section == "npm"
+		rest := remainder[separator+1:]
+		if section, ok := strings.CutPrefix(rest, "settings/"); ok {
+			return section != "" && !strings.Contains(section, "/")
+		}
+		if strings.Contains(rest, "/") {
+			return false
+		}
+		return rest == "edit" || rest == "settings" || rest == "packages" || rest == "teams" ||
+			rest == "maven" || rest == "cargo" || rest == "docker" || rest == "npm"
 	}
-	if cleaned == "/account/login" || cleaned == "/account/recovery" || cleaned == "/account/forgot-password" || cleaned == "/account/tickets" || cleaned == "/account/reviews" || cleaned == "/account/teams" || cleaned == "/account/maven-domains" {
+	if cleaned == "/statistics" ||
+		cleaned == "/dashboard" || cleaned == "/dashboard/network" || cleaned == "/dashboard/statistics" ||
+		cleaned == "/dashboard/traffic-cards" || cleaned == "/dashboard/traffic-cards/create" ||
+		cleaned == "/dashboard/traffic-cards/status" || cleaned == "/dashboard/traffic-logs" ||
+		cleaned == "/storage" || cleaned == "/database" || cleaned == "/users" ||
+		cleaned == "/repositories" || cleaned == "/settings" {
+		return true
+	}
+	if cardID, ok := strings.CutPrefix(cleaned, "/dashboard/traffic-cards/status/"); ok {
+		return cardID != "" && !strings.Contains(cardID, "/")
+	}
+	if domain, ok := strings.CutPrefix(cleaned, "/settings/"); ok {
+		return domain != "" && !strings.Contains(domain, "/")
+	}
+	if cleaned == "/account/login" || cleaned == "/account/recovery" || cleaned == "/account/forgot-password" ||
+		cleaned == "/account/register" || cleaned == "/account/registration" || cleaned == "/account/applications" ||
+		cleaned == "/account/tickets" || cleaned == "/account/reviews" || cleaned == "/account/teams" ||
+		cleaned == "/account/maven-domains" {
 		return true
 	}
 	for _, prefix := range [...]string{"/account/teams/", "/account/maven-domains/"} {
@@ -246,7 +277,7 @@ func anomalyMiddleware(state *core.AppState, downloads *ratelimit.Gate) fiber.Ha
 			defer state.Inner.ActiveRequests.Add(^uint64(0))
 		}
 
-		ip := utils.ExtractIP(c, &cfg.Server)
+		ip := httpx.ExtractIP(c, &cfg.Server)
 		isDownload := repositoryRead(c.Method(), c.Path(), cfg)
 		if isDownload {
 			if delay := downloads.Allow(ratelimit.NetworkKey(ip)); delay > 0 {
@@ -275,6 +306,10 @@ func anomalyMiddleware(state *core.AppState, downloads *ratelimit.Gate) fiber.Ha
 		}
 
 		if state.Inner.AnomalyFailures != nil && state.Inner.AnomalyFailures.Count(ip) >= MaxAuthenticationFailures {
+			if state.Inner.AnomalyFailures.Count(ip) >= 2*MaxAuthenticationFailures {
+				_ = c.Drop()
+				return nil
+			}
 			if cfg.Captcha.EffectiveScope(config.CaptchaAntiAbuse) != "" {
 				if err := captcha.Require(c, state, config.CaptchaAntiAbuse); err != nil {
 					return err
@@ -287,8 +322,13 @@ func anomalyMiddleware(state *core.AppState, downloads *ratelimit.Gate) fiber.Ha
 
 		verifiedAuthentication := isVerifiedAuthenticatedRequest(c, state)
 		if !verifiedAuthentication && !isDownload {
-			limiter := GlobalIPLimiter.GetLimiter(ratelimit.NetworkKey(ip))
+			key := ratelimit.NetworkKey(ip)
+			limiter := GlobalIPLimiter.GetLimiter(key)
 			if !limiter.Allow() {
+				if entry := GlobalIPLimiter.getEntry(key); entry != nil && entry.denied.Add(1) >= 20 {
+					_ = c.Drop()
+					return nil
+				}
 				if cfg.Captcha.EffectiveScope(config.CaptchaAntiAbuse) != "" {
 					if err := captcha.Require(c, state, config.CaptchaAntiAbuse); err != nil {
 						return err
@@ -297,6 +337,8 @@ func anomalyMiddleware(state *core.AppState, downloads *ratelimit.Gate) fiber.Ha
 					c.Set(fiber.HeaderConnection, "close")
 					return c.SendStatus(fiber.StatusTooManyRequests)
 				}
+			} else if entry := GlobalIPLimiter.getEntry(key); entry != nil {
+				entry.denied.Store(0)
 			}
 		}
 
@@ -311,11 +353,14 @@ func anomalyMiddleware(state *core.AppState, downloads *ratelimit.Gate) fiber.Ha
 		if !verifiedAuthentication && (status == fiber.StatusUnauthorized || status == fiber.StatusForbidden) {
 			authHeader := c.Get(fiber.HeaderAuthorization, "")
 			cookie := c.Cookies("renop_session", "")
-			isAuthPath := strings.HasPrefix(c.Path(), "/api/auth/") || strings.HasPrefix(c.Path(), "/api/token/")
+			isAuthMutation := (c.Method() == fiber.MethodPost || c.Method() == fiber.MethodPut || c.Method() == fiber.MethodPatch) &&
+				(strings.HasPrefix(c.Path(), "/api/auth/") || strings.HasPrefix(c.Path(), "/api/token/"))
+			hasCredentials := authHeader != "" || cookie != ""
 			// Only count as anomaly failure when authentication credentials were provided and failed,
-			// or when attempting authentication on an auth endpoint.
-			// Unauthenticated guest requests receiving 401 challenges or forbidden repo checks must not trigger global IP ban.
-			if (authHeader != "" || cookie != "" || isAuthPath) && state.Inner.AnomalyFailures != nil {
+			// or when attempting an active auth mutation (e.g. POST to login/mfa/recovery).
+			// Unauthenticated guest requests (such as GET /api/auth/me during page loads/transitions)
+			// receiving 401 challenges must never trigger IP anomaly failure counting.
+			if (hasCredentials || isAuthMutation) && state.Inner.AnomalyFailures != nil {
 				state.Inner.AnomalyFailures.Increment(ip)
 			}
 		}

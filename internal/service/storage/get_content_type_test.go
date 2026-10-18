@@ -23,7 +23,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
 )
 
@@ -37,7 +37,7 @@ func TestBinaryArtifactContentTypeOnFastPath(t *testing.T) {
 	state.Inner.Config.Store(cfg)
 	state.Inner.FileIndex = index.NewFileIndex()
 	state.Inner.FileCache = core.NewFileByteCache(16 << 20)
-	repo := &config.Repository{Name: "releases", Visibility: "PUBLIC"}
+	repo := &config.Repository{Name: "releases", Format: config.RepositoryFormatFiles, Visibility: "PUBLIC"}
 	cfg.Maven.Repositories["releases"] = repo
 	repo.AllowRedeployment = true
 

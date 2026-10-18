@@ -15,7 +15,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"renop/internal/config"
 )
@@ -69,7 +69,6 @@ func TestMirrorHTTPProxyUsesConfiguredCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer client.CloseIdleConnections()
 
 	res, err := client.Get("http://upstream.example/artifact.jar")
 	if err != nil {

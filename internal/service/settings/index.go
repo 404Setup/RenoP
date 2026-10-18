@@ -16,10 +16,11 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/maven/javadocs"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/internal/storage/index"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func RebuildIndex(c fiber.Ctx, state *core.AppState) error {

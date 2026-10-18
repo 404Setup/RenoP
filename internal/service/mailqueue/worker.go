@@ -17,7 +17,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -32,6 +31,12 @@ import (
 	"renop/internal/mail"
 	"renop/internal/service/audit"
 	"renop/internal/service/proxy/outbound"
+	"renop/pkg/securenet"
+)
+
+var (
+	mailClientCacheMu sync.RWMutex
+	mailClientCache   = make(map[[32]byte]*mail.Client)
 )
 
 type completion struct {
@@ -91,9 +96,6 @@ func Start(state *core.AppState, configPath string) (func(), error) {
 	go func() {
 		defer close(done)
 		defer func() {
-			if w.client != nil {
-				w.client.Close()
-			}
 			_ = state.GetDB().ReleaseMailLease(w.owner)
 		}()
 		for {
@@ -129,7 +131,26 @@ func (w *worker) configureClient(cfg *config.Config) error {
 	if w.client != nil && hash == w.proxyHash {
 		return nil
 	}
-	transport := &http.Transport{DialContext: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 20 * time.Second, MaxResponseHeaderBytes: 16 << 10, MaxIdleConns: 4, MaxIdleConnsPerHost: 1, MaxConnsPerHost: 1, IdleConnTimeout: time.Minute}
+	mailClientCacheMu.RLock()
+	cached := mailClientCache[hash]
+	mailClientCacheMu.RUnlock()
+	if cached != nil {
+		w.client = cached
+		w.proxyHash = hash
+		return nil
+	}
+	transport := &http.Transport{
+		Proxy:                  securenet.WrapProxyFunc(http.ProxyFromEnvironment),
+		DialContext:            securenet.DialContext(10*time.Second, 30*time.Second),
+		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  20 * time.Second,
+		MaxResponseHeaderBytes: 16 << 10,
+		MaxIdleConns:           4,
+		MaxIdleConnsPerHost:    1,
+		MaxConnsPerHost:        1,
+		IdleConnTimeout:        time.Minute,
+	}
 	proxy, err := outboundproxy.Selected(cfg.Proxy)
 	if err != nil {
 		return err
@@ -139,10 +160,15 @@ func (w *worker) configureClient(cfg *config.Config) error {
 			return err
 		}
 	}
-	if w.client != nil {
-		w.client.Close()
+	securenet.HardenTransport(transport)
+	mailClientCacheMu.Lock()
+	if existing := mailClientCache[hash]; existing != nil {
+		w.client = existing
+	} else {
+		w.client = mail.NewClient(transport)
+		mailClientCache[hash] = w.client
 	}
-	w.client = mail.NewClient(transport)
+	mailClientCacheMu.Unlock()
 	w.proxyHash = hash
 	return nil
 }
@@ -337,9 +363,9 @@ func (w *worker) process(ctx context.Context, cfg mail.Config, control mail.Cont
 				return w.failPreparation(cfg, job, &state, "mail_oauth_state_unavailable")
 			}
 		}
-		copy := *account
-		copy.AccessToken = next.Access
-		account = &copy
+		c := *account
+		c.AccessToken = next.Access
+		account = &c
 	}
 	if job.Status == "checking" {
 		result, err := w.client.Check(requestCtx, *account, job.Message, job.Result)

@@ -13,15 +13,14 @@ package auth
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -30,6 +29,7 @@ import (
 	"renop/internal/core"
 	"renop/internal/service/proxy/outbound"
 	"renop/internal/utils"
+	"renop/pkg/securenet"
 )
 
 const (
@@ -73,38 +73,72 @@ type githubAPIIdentity struct {
 	Name         string               `json:"name"`
 }
 
+type oauthClientCacheKey struct {
+	proxyURL string
+	username string
+	password string
+}
+
+var (
+	oauthClientCacheMu sync.Mutex
+	oauthClientCache   = make(map[oauthClientCacheKey]*http.Client)
+)
+
 func oauthHTTPClient(cfg *config.Config) (*http.Client, error) {
+	var proxyCfg config.ProxyConfig
+	if cfg != nil {
+		proxyCfg = cfg.Proxy
+	}
+	proxyConfig, err := outboundproxy.Selected(proxyCfg)
+	if err != nil {
+		return nil, err
+	}
+	var key oauthClientCacheKey
+	if proxyConfig != nil {
+		key = oauthClientCacheKey{
+			proxyURL: strings.TrimSpace(proxyConfig.URL),
+			username: proxyConfig.Username,
+			password: proxyConfig.Password,
+		}
+	}
+
+	oauthClientCacheMu.Lock()
+	defer oauthClientCacheMu.Unlock()
+	if cached, ok := oauthClientCache[key]; ok {
+		return cached, nil
+	}
+
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&net.Dialer{
-			Timeout:   10 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
+		Proxy:                  securenet.WrapProxyFunc(http.ProxyFromEnvironment),
+		DialContext:            securenet.DialContext(10*time.Second, 30*time.Second),
+		TLSClientConfig:        utils.SecureTLSConfig(),
 		TLSHandshakeTimeout:    10 * time.Second,
 		ResponseHeaderTimeout:  15 * time.Second,
 		MaxResponseHeaderBytes: 128 << 10,
-		MaxIdleConns:           4,
-		MaxIdleConnsPerHost:    2,
-		MaxConnsPerHost:        4,
-		IdleConnTimeout:        30 * time.Second,
-	}
-	proxyConfig, err := outboundproxy.Selected(cfg.Proxy)
-	if err != nil {
-		return nil, err
+		MaxIdleConns:           8,
+		MaxIdleConnsPerHost:    4,
+		MaxConnsPerHost:        8,
+		IdleConnTimeout:        60 * time.Second,
 	}
 	if proxyConfig != nil {
 		if err := outboundproxy.ConfigureTransport(transport, proxyConfig); err != nil {
 			return nil, err
 		}
 	}
-	return &http.Client{
+	securenet.HardenTransport(transport)
+
+	client := &http.Client{
 		Transport: transport,
 		Timeout:   25 * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		CheckRedirect: securenet.WrapCheckRedirect(func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
-		},
-	}, nil
+		}),
+	}
+	if len(oauthClientCache) >= 16 {
+		clear(oauthClientCache)
+	}
+	oauthClientCache[key] = client
+	return client, nil
 }
 
 func decodeOAuthResponse[T any](response *http.Response, destination *T) error {

@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 	"testing"
 	"time"
 

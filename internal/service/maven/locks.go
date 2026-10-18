@@ -20,11 +20,14 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
-	"renop/internal/service/index"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/index"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func mavenLockTarget(repository, group, artifact, version string) core.ResourceLockTarget {
@@ -303,8 +306,8 @@ func setResourceLockAPI(c fiber.Ctx, state *core.AppState) error {
 		return apiError(c, core.ErrResourceLockPermission)
 	}
 	group, artifact := c.Query("group"), c.Query("artifact")
-	var request core.ResourceLockRequest
-	if utils.ReadJSONLimited(c, &request, 4096) != nil || group == "" || artifact == "" {
+	var request pb.ResourceLockRequest
+	if err := protohttp.Read(c, &request); err != nil || group == "" || artifact == "" {
 		return apiError(c, core.ErrResourceLockInvalid)
 	}
 	release := repositorygate.AcquireMigration(repo.Name)
@@ -336,7 +339,7 @@ func setResourceLockAPI(c fiber.Ctx, state *core.AppState) error {
 	}
 	logAudit(c, state, action, "Repository: "+repo.Name+", package: "+target.Name+", version: "+request.Version+", reason: "+request.Reason)
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(fiber.Map{"ok": true})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }
 
 func setDomainLock(c fiber.Ctx, state *core.AppState) error {
@@ -349,8 +352,8 @@ func setDomainLock(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return apiError(c, core.ErrResourceLockInvalid)
 	}
-	var request core.ResourceLockRequest
-	if utils.ReadJSONLimited(c, &request, 4096) != nil {
+	var request pb.ResourceLockRequest
+	if err := protohttp.Read(c, &request); err != nil {
 		return apiError(c, core.ErrResourceLockInvalid)
 	}
 	release := repositorygate.AcquireAllMigrations()
@@ -370,5 +373,5 @@ func setDomainLock(c fiber.Ctx, state *core.AppState) error {
 	}
 	logAudit(c, state, action, "Publishing domain: "+domain+", reason: "+request.Reason)
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.SendStatus(fiber.StatusNoContent)
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }

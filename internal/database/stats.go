@@ -11,6 +11,8 @@
 package database
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -27,11 +29,11 @@ var candidateTables = []struct {
 	{"account_registrations", true},
 	{"registration_ips", true},
 	{"user_email_changes", true},
-	{"mail_attempts", true},
-	{"user_messages", false},
+	{"traffic_deduction_logs", true},
+	{"user_messages", true},
 	{"tokens", false},
 	{"user_profiles", false},
-	{"account_emails", false},
+	{"user_email_addresses", false},
 	{"fido_devices", false},
 	{"gpg_public_keys", false},
 	{"gpg_signatures", false},
@@ -70,12 +72,20 @@ func (db *DB) GetDatabaseStats() (*core.DatabaseStats, error) {
 		Driver: driverName,
 		Tables: make([]core.TableStat, 0, len(candidateTables)),
 	}
+	var statisticsErrors []error
+	readCount := func(query string, destination *int64, args ...any) bool {
+		if err := db.QueryRow(query, args...).Scan(destination); err != nil {
+			statisticsErrors = append(statisticsErrors, fmt.Errorf("database statistics: %w", err))
+			return false
+		}
+		return true
+	}
 
 	// Calculate SQLite database size if sqlite
 	if strings.Contains(strings.ToLower(driverName), "sqlite") && db.SQLDB != nil {
 		var pageCount, pageSize int64
-		_ = db.SQLDB.QueryRow("PRAGMA page_count;").Scan(&pageCount)
-		_ = db.SQLDB.QueryRow("PRAGMA page_size;").Scan(&pageSize)
+		readCount("PRAGMA page_count;", &pageCount)
+		readCount("PRAGMA page_size;", &pageSize)
 		stats.TotalSizeBytes = uint64(pageCount * pageSize)
 	}
 
@@ -86,9 +96,7 @@ func (db *DB) GetDatabaseStats() (*core.DatabaseStats, error) {
 			continue
 		}
 		var count int64
-		row := db.SQLDB.QueryRow("SELECT COUNT(*) FROM " + t.name)
-		if err := row.Scan(&count); err != nil {
-			// Table may not exist in some configurations or drivers
+		if !readCount("SELECT COUNT(*) FROM "+t.name, &count) {
 			continue
 		}
 		totalRows += count
@@ -97,18 +105,27 @@ func (db *DB) GetDatabaseStats() (*core.DatabaseStats, error) {
 		if t.reclaimable {
 			switch t.name {
 			case "sessions":
-				_ = db.SQLDB.QueryRow("SELECT COUNT(*) FROM sessions WHERE last_active < ?", now-core.SessionIdleTimeoutMillis).Scan(&reclaimableCount)
+				readCount("SELECT COUNT(*) FROM sessions WHERE last_active < ?", &reclaimableCount, now-core.SessionIdleTimeoutMillis)
 			case "audit_logs":
 				cutoff := now - int64(30*24*time.Hour/time.Millisecond)
-				_ = db.SQLDB.QueryRow("SELECT COUNT(*) FROM audit_logs WHERE created_at < ?", cutoff).Scan(&reclaimableCount)
+				retirementCutoff := now - core.AccountAuditRetentionMillis
+				readCount(`SELECT COUNT(*) FROM audit_logs WHERE created_at < ? AND username NOT IN
+					(SELECT name FROM tokens WHERE deleted_at > ? AND audit_purged_at = 0)
+					AND operator NOT IN (SELECT name FROM tokens WHERE deleted_at > ? AND audit_purged_at = 0)
+					AND initiator NOT IN (SELECT name FROM tokens WHERE deleted_at > ? AND audit_purged_at = 0)`, &reclaimableCount, cutoff, retirementCutoff, retirementCutoff, retirementCutoff)
+			case "traffic_deduction_logs":
+				cutoff := now - int64(30*24*time.Hour/time.Millisecond)
+				readCount("SELECT COUNT(*) FROM "+t.name+" WHERE created_at < ?", &reclaimableCount, cutoff)
 			case "mail_jobs":
-				_ = db.SQLDB.QueryRow("SELECT COUNT(*) FROM mail_jobs WHERE status IN ('sent', 'failed', 'delivered')").Scan(&reclaimableCount)
+				readCount("SELECT COUNT(*) FROM mail_jobs WHERE status IN ('sent', 'failed', 'delivered')", &reclaimableCount)
 			case "account_registrations":
-				_ = db.SQLDB.QueryRow("SELECT COUNT(*) FROM account_registrations WHERE cooldown_until <= ? OR (expires_at > 0 AND expires_at <= ?)", now, now).Scan(&reclaimableCount)
+				readCount("SELECT COUNT(*) FROM account_registrations WHERE cooldown_until <= ? OR (expires_at > 0 AND expires_at <= ?)", &reclaimableCount, now, now)
 			case "registration_ips":
-				_ = db.SQLDB.QueryRow("SELECT COUNT(*) FROM registration_ips WHERE expires_at <= ?", now).Scan(&reclaimableCount)
+				readCount("SELECT COUNT(*) FROM registration_ips WHERE expires_at <= ?", &reclaimableCount, now)
 			case "user_email_changes":
-				_ = db.SQLDB.QueryRow("SELECT COUNT(*) FROM user_email_changes WHERE expires_at <= ?", now).Scan(&reclaimableCount)
+				readCount("SELECT COUNT(*) FROM user_email_changes WHERE expires_at <= ?", &reclaimableCount, now)
+			case "user_messages":
+				readCount("SELECT COUNT(*) FROM user_messages WHERE expires_at > 0 AND expires_at <= ?", &reclaimableCount, now)
 			default:
 				reclaimableCount = count
 			}
@@ -137,7 +154,7 @@ func (db *DB) GetDatabaseStats() (*core.DatabaseStats, error) {
 		stats.ReclaimableBytes = uint64(stats.ReclaimableRows * 256)
 	}
 
-	return stats, nil
+	return stats, errors.Join(statisticsErrors...)
 }
 
 func (db *DB) CleanupUnimportantData() (*core.DatabaseCleanupResult, error) {
@@ -146,6 +163,22 @@ func (db *DB) CleanupUnimportantData() (*core.DatabaseCleanupResult, error) {
 	}
 	now := time.Now().UnixMilli()
 	var cleanedRows int64
+	var cleanupErrors []error
+	remove := func(query string, args ...any) {
+		result, err := db.Exec(query, args...)
+		if err != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("database cleanup: %w", err))
+			return
+		}
+		if result != nil {
+			count, err := result.RowsAffected()
+			if err != nil {
+				cleanupErrors = append(cleanupErrors, err)
+			} else {
+				cleanedRows += count
+			}
+		}
+	}
 
 	driverName := ""
 	if db.Dialect != nil {
@@ -154,63 +187,53 @@ func (db *DB) CleanupUnimportantData() (*core.DatabaseCleanupResult, error) {
 	isSQLite := strings.Contains(driverName, "sqlite") && db.SQLDB != nil
 
 	var sizeBefore int64
-	if isSQLite {
+	readSQLiteSize := func() (int64, bool) {
 		var pageCount, pageSize int64
-		_ = db.SQLDB.QueryRow("PRAGMA page_count;").Scan(&pageCount)
-		_ = db.SQLDB.QueryRow("PRAGMA page_size;").Scan(&pageSize)
-		sizeBefore = pageCount * pageSize
+		if err := db.SQLDB.QueryRow("PRAGMA page_count;").Scan(&pageCount); err != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("read SQLite page count: %w", err))
+			return 0, false
+		}
+		if err := db.SQLDB.QueryRow("PRAGMA page_size;").Scan(&pageSize); err != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("read SQLite page size: %w", err))
+			return 0, false
+		}
+		return pageCount * pageSize, true
+	}
+	sizeBeforeValid := false
+	if isSQLite {
+		sizeBefore, sizeBeforeValid = readSQLiteSize()
 	}
 
 	// 1. Expired sessions
 	sessionCutoff := now - core.SessionIdleTimeoutMillis
-	if res, err := db.Exec("DELETE FROM sessions WHERE last_active < ?", sessionCutoff); err == nil && res != nil {
-		if n, _ := res.RowsAffected(); n > 0 {
-			cleanedRows += n
-		}
-	}
+	remove("DELETE FROM sessions WHERE last_active < ?", sessionCutoff)
 	if db.sessionCache != nil {
 		db.sessionCache.EvictExpired()
 	}
-	_ = db.pruneOAuthRevocations(now)
+	if err := db.pruneOAuthRevocations(now); err != nil {
+		cleanupErrors = append(cleanupErrors, err)
+	}
 
 	// 2. Expired pending registrations & temporary tables
-	if res, err := db.Exec("DELETE FROM account_registrations WHERE cooldown_until <= ? OR (expires_at > 0 AND expires_at <= ?)", now, now); err == nil && res != nil {
-		if n, _ := res.RowsAffected(); n > 0 {
-			cleanedRows += n
-		}
-	}
-	if res, err := db.Exec("DELETE FROM registration_ips WHERE expires_at <= ?", now); err == nil && res != nil {
-		if n, _ := res.RowsAffected(); n > 0 {
-			cleanedRows += n
-		}
-	}
-	if res, err := db.Exec("DELETE FROM user_email_changes WHERE expires_at <= ?", now); err == nil && res != nil {
-		if n, _ := res.RowsAffected(); n > 0 {
-			cleanedRows += n
-		}
-	}
+	remove("DELETE FROM account_registrations WHERE cooldown_until <= ? OR (expires_at > 0 AND expires_at <= ?)", now, now)
+	remove("DELETE FROM registration_ips WHERE expires_at <= ?", now)
+	remove("DELETE FROM user_email_changes WHERE expires_at <= ?", now)
 
 	// 3. Sent / failed mail jobs
-	if res, err := db.Exec("DELETE FROM mail_jobs WHERE status IN ('sent', 'failed', 'delivered')"); err == nil && res != nil {
-		if n, _ := res.RowsAffected(); n > 0 {
-			cleanedRows += n
-		}
-	}
+	remove("DELETE FROM mail_jobs WHERE status IN ('sent', 'failed', 'delivered')")
 
 	// 4. Old audit logs (keep last 30 days)
 	cutoff := now - int64(30*24*time.Hour/time.Millisecond)
-	if res, err := db.Exec("DELETE FROM audit_logs WHERE created_at < ?", cutoff); err == nil && res != nil {
-		if n, _ := res.RowsAffected(); n > 0 {
-			cleanedRows += n
-		}
-	}
+	remove("DELETE FROM traffic_deduction_logs WHERE created_at < ?", cutoff)
+	retirementCutoff := now - core.AccountAuditRetentionMillis
+	remove(`DELETE FROM audit_logs WHERE created_at < ? AND username NOT IN
+		(SELECT name FROM tokens WHERE deleted_at > ? AND audit_purged_at = 0)
+		AND operator NOT IN (SELECT name FROM tokens WHERE deleted_at > ? AND audit_purged_at = 0)
+		AND initiator NOT IN (SELECT name FROM tokens WHERE deleted_at > ? AND audit_purged_at = 0)`,
+		cutoff, retirementCutoff, retirementCutoff, retirementCutoff)
 
 	// 5. Expired user messages
-	if res, err := db.Exec("DELETE FROM user_messages WHERE expires_at > 0 AND expires_at <= ?", now); err == nil && res != nil {
-		if n, _ := res.RowsAffected(); n > 0 {
-			cleanedRows += n
-		}
-	}
+	remove("DELETE FROM user_messages WHERE expires_at > 0 AND expires_at <= ?", now)
 
 	// 6. Invalidate caches
 	db.InvalidateCaches()
@@ -218,12 +241,11 @@ func (db *DB) CleanupUnimportantData() (*core.DatabaseCleanupResult, error) {
 	// 7. VACUUM SQLite to reclaim file space
 	var reclaimedBytes uint64
 	if isSQLite {
-		_, _ = db.SQLDB.Exec("VACUUM;")
-		var pageCountAfter, pageSizeAfter int64
-		_ = db.SQLDB.QueryRow("PRAGMA page_count;").Scan(&pageCountAfter)
-		_ = db.SQLDB.QueryRow("PRAGMA page_size;").Scan(&pageSizeAfter)
-		sizeAfter := pageCountAfter * pageSizeAfter
-		if sizeBefore > sizeAfter {
+		if _, err := db.SQLDB.Exec("VACUUM;"); err != nil {
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("compact SQLite database: %w", err))
+		}
+		sizeAfter, sizeAfterValid := readSQLiteSize()
+		if sizeBeforeValid && sizeAfterValid && sizeBefore > sizeAfter {
 			reclaimedBytes = uint64(sizeBefore - sizeAfter)
 		}
 	}
@@ -235,5 +257,5 @@ func (db *DB) CleanupUnimportantData() (*core.DatabaseCleanupResult, error) {
 	return &core.DatabaseCleanupResult{
 		CleanedRows:    cleanedRows,
 		ReclaimedBytes: reclaimedBytes,
-	}, nil
+	}, errors.Join(cleanupErrors...)
 }

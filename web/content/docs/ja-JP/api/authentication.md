@@ -48,7 +48,9 @@ Passkey は最初のログイン方法にはなりません。オフライン復
 - **GitHub 利用可否**: `GET /api/auth/github/status`
 
 GitHub は管理者が OAuth を設定した場合だけ表示されます。ユーザーと Organization の読み取りを要求し、
-不変 Provider ID と Principal のスナップショットを保存しますが、OAuth Access Token は保存しません。
+不変 Provider ID と Principal のスナップショットを保存します。ログアウトと失効処理に必要な外部認可情報は、
+暗号化したセッション認可情報として保持します。公開セッション ID と現在の外部サービス設定に結び付けて認証し、
+公開プロフィールやセッション一覧には OAuth の秘密情報を返しません。
 
 未連携の GitHub ID は[アカウント登録](../security/registration.md)とパスワード設定が必要です。OAuth は
 `read:user read:org user:email` を要求し、コールバックには認可を開始したブラウザーの Cookie が必要です。
@@ -162,7 +164,8 @@ ID、メール、パスワード、安全状態の版を再確認します。後
 ## アカウントの永久閉鎖
 
 `GET /api/auth/profile/retirement` は現在のアカウントの閉鎖条件を返します。このルートと
-`DELETE /api/auth/profile/retirement` はブラウザーセッション専用です。閉鎖リクエストは JSON を使用します。
+`DELETE /api/auth/profile/retirement` はブラウザーセッション専用です。GET と `409` は `AccountRetirementPlan` を返し、DELETE
+は protobuf の `AccountRetirementRequest` を受け取ります。次はデコード済みの例であり、HTTP 本文の JSON ではありません。
 
 ```json
 {"confirmation":"alice"}
@@ -198,8 +201,10 @@ Passkey、セッション、API Token、写真、復旧コード、メッセー�
 
 ## 公開プロフィールのリンク
 
-PUT /api/auth/profile/links は、ウェブサイト、Discord、カスタムリンクと `visibility.github` / `visibility.gitlab` を含む
-JSON を受け取ります。両設定の既定値は false です。GitHub URL と `providers` は読み取り専用で、現在の連携済みアカウントから生成されます。GitLab
+`PUT /api/auth/profile/links` は最大 10 KiB のバイナリ protobuf `UserProfileLinks` を受け取り、同じメッセージ型を返します。
+以下の JSON は復号後のフィールド例で、ウェブサイト、Discord、カスタムリンクと `visibility.github` / `visibility.gitlab`
+を含みます。
+両設定の既定値は false です。GitHub URL と `providers` は読み取り専用で、現在の連携済みアカウントから生成されます。GitLab
 は設定済みサービスの認証元との一致も必要です。表示設定は本人だけに返されます。グローバルチームの GitHub URL は引き続き編集できます。
 
 ```json

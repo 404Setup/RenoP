@@ -100,13 +100,13 @@ func npmProjectPerson(value any) *core.NPMProjectPerson {
 		person.URL = safeNPMProjectURL(typed["url"])
 	case string:
 		remaining := strings.TrimSpace(typed)
-		if open, close := strings.LastIndex(remaining, "("), strings.LastIndex(remaining, ")"); open >= 0 && close > open {
-			person.URL = safeNPMProjectURL(remaining[open+1 : close])
-			remaining = strings.TrimSpace(remaining[:open] + remaining[close+1:])
+		if open, index := strings.LastIndex(remaining, "("), strings.LastIndex(remaining, ")"); open >= 0 && index > open {
+			person.URL = safeNPMProjectURL(remaining[open+1 : index])
+			remaining = strings.TrimSpace(remaining[:open] + remaining[index+1:])
 		}
-		if open, close := strings.LastIndex(remaining, "<"), strings.LastIndex(remaining, ">"); open >= 0 && close > open {
-			person.Email = boundedNPMProjectText(remaining[open+1:close], 320)
-			remaining = strings.TrimSpace(remaining[:open] + remaining[close+1:])
+		if open, lastIndex := strings.LastIndex(remaining, "<"), strings.LastIndex(remaining, ">"); open >= 0 && lastIndex > open {
+			person.Email = boundedNPMProjectText(remaining[open+1:lastIndex], 320)
+			remaining = strings.TrimSpace(remaining[:open] + remaining[lastIndex+1:])
 		}
 		person.Name = boundedNPMProjectText(remaining, 255)
 	}

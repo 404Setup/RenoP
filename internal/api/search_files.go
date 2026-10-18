@@ -18,9 +18,10 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
 	"renop/internal/service/maven"
-	"renop/pkg/pb"
+	"renop/internal/storage/index"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 // fileSearchMatch holds only the best bounded candidates, before allocating wire messages.
@@ -74,7 +75,7 @@ func searchFileTreeRepository(state *core.AppState, storagePath string, repo *co
 		relative := indexedPath[len(rootPrefix):]
 		folded := strings.ToLower(relative)
 		if relative == "" || !strings.Contains(folded, needle) ||
-			!user.CheckReadPermission(repo.Name, relative, repo.Visibility, directory) || visible != nil && !visible(relative) {
+			(!strings.EqualFold(repo.Visibility, "HIDDEN") && !user.CheckReadPermission(repo.Name, relative, repo.Visibility, directory)) || visible != nil && !visible(relative) {
 			return true
 		}
 		total++

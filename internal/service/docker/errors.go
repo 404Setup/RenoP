@@ -15,19 +15,20 @@ import (
 )
 
 const (
-	ErrCodeUnauthorized       = "UNAUTHORIZED"
-	ErrCodeDenied             = "DENIED"
-	ErrCodeNameUnknown        = "NAME_UNKNOWN"
-	ErrCodeManifestUnknown    = "MANIFEST_UNKNOWN"
-	ErrCodeManifestInvalid    = "MANIFEST_INVALID"
-	ErrCodeManifestUnverified = "MANIFEST_UNVERIFIED"
-	ErrCodeBlobUnknown        = "BLOB_UNKNOWN"
-	ErrCodeBlobUploadUnknown  = "BLOB_UPLOAD_UNKNOWN"
-	ErrCodeBlobUploadInvalid  = "BLOB_UPLOAD_INVALID"
-	ErrCodeDigestInvalid      = "DIGEST_INVALID"
-	ErrCodeSizeInvalid        = "SIZE_INVALID"
-	ErrCodeTagInvalid         = "TAG_INVALID"
-	ErrCodeUnsupported        = "UNSUPPORTED"
+	ErrCodeUnauthorized        = "UNAUTHORIZED"
+	ErrCodeDenied              = "DENIED"
+	ErrCodeNameUnknown         = "NAME_UNKNOWN"
+	ErrCodeManifestUnknown     = "MANIFEST_UNKNOWN"
+	ErrCodeManifestBlobUnknown = "MANIFEST_BLOB_UNKNOWN"
+	ErrCodeManifestInvalid     = "MANIFEST_INVALID"
+	ErrCodeManifestUnverified  = "MANIFEST_UNVERIFIED"
+	ErrCodeBlobUnknown         = "BLOB_UNKNOWN"
+	ErrCodeBlobUploadUnknown   = "BLOB_UPLOAD_UNKNOWN"
+	ErrCodeBlobUploadInvalid   = "BLOB_UPLOAD_INVALID"
+	ErrCodeDigestInvalid       = "DIGEST_INVALID"
+	ErrCodeSizeInvalid         = "SIZE_INVALID"
+	ErrCodeTagInvalid          = "TAG_INVALID"
+	ErrCodeUnsupported         = "UNSUPPORTED"
 )
 
 type ErrorDetail struct {

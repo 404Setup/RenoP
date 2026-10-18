@@ -1,0 +1,120 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+message ResourceLockTargetDto {
+  string format = 1;
+  string repository = 2;
+  string name = 3;
+  string version = 4;
+}
+
+message ReviewTaskDto {
+  string id = 1;
+  string kind = 2;
+  string resource_type = 3;
+  string repository = 4;
+  string resource_key = 5;
+  string resource_name = 6;
+  string resource_version = 7;
+  string source_team_prefix = 8;
+  string target_team_prefix = 9;
+  string review_team_prefix = 10;
+  string requested_by = 11;
+  string status = 12;
+  string decision_reason = 13;
+  string decided_by = 14;
+  int64 created_at = 15;
+  int64 updated_at = 16;
+  int64 decided_at = 17;
+  int32 file_count = 18;
+  int64 total_size = 19;
+  repeated string actions = 20;
+
+  // Support ticket lifecycle
+  string ticket_status = 21;
+  string title = 22;
+  string body = 23;
+  string assignee = 24;
+  bool admin_only = 25;
+  int32 escalations = 26;
+  string escalated_by = 27;
+  string outcome = 28;
+  string response = 29;
+  int64 changed_at = 30;
+}
+
+message ReviewTaskListResponse {
+  repeated ReviewTaskDto tasks = 1;
+  int64 total = 2;
+  int64 limit = 3;
+  int64 offset = 4;
+}
+
+message ReviewMessageDto {
+  string id = 1;
+  string task_id = 2;
+  string author_id = 3;
+  string author_name = 4;
+  string author_role = 5;
+  string kind = 6;
+  string body = 7;
+  int64 created_at = 8;
+}
+
+message ReviewMessageListResponse {
+  repeated ReviewMessageDto messages = 1;
+}
+
+message ReviewFileDto {
+  string id = 1;
+  string path = 2;
+  string name = 3;
+  int64 size = 4;
+  int64 added_at = 5;
+  bool critical = 6;
+}
+
+message ReviewFileListResponse {
+  string task_id = 1;
+  repeated ReviewFileDto files = 2;
+  int64 total = 3;
+}
+
+message CreateTicketRequest {
+  string kind = 1;
+  string title = 2;
+  string body = 3;
+  string repository = 4;
+  ResourceLockTargetDto target = 5;
+}
+
+message TicketActionRequest {
+  string action = 1;
+  bool force = 2;
+  string outcome = 3;
+  string response = 4;
+}
+
+message SuperTeamTransferReviewRequest {
+  string resource_type = 1;
+  string repository = 2;
+  string resource_key = 3;
+  string target_team_prefix = 4;
+}
+
+message ReviewDecisionRequest {
+  string decision = 1;
+  string reason_code = 2;
+  string reason = 3;
+  optional int64 adjusted_max_version_size_bytes = 4;
+  optional int64 adjusted_max_daily_traffic_bytes = 5;
+  optional bool adjusted_retain_latest_workflow_runs = 6;
+  optional bool adjusted_retain_latest_releases = 7;
+}
+
+message CreateReviewMessageRequest {
+  string body = 1;
+}

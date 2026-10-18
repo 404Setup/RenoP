@@ -22,7 +22,8 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
@@ -146,6 +147,10 @@ func TestSystemLogQueueBoundAndHTTPPrivacy(t *testing.T) {
 	app.Use(HTTPDiagnostics(state))
 	app.Get("/failure", func(c fiber.Ctx) error { return errors.New("database password=private-secret") })
 	app.Get("/returned", func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusBadGateway) })
+	app.Get("/cause", func(c fiber.Ctx) error {
+		SetHTTPFailure(c, "read upstream", errors.New("connection reset password=private-secret"))
+		return c.Status(fiber.StatusBadGateway).SendString("Upstream transfer failed")
+	})
 	response, err := app.Test(httptest.NewRequest("GET", "/failure?token=request-secret", nil))
 	require.NoError(t, err)
 	body, err := io.ReadAll(response.Body)
@@ -163,4 +168,10 @@ func TestSystemLogQueueBoundAndHTTPPrivacy(t *testing.T) {
 	require.NoError(t, response.Body.Close())
 	entry = <-state.Inner.AuditLogChan
 	require.Contains(t, entry.Details, "HTTP 502")
+	response, err = app.Test(httptest.NewRequest("GET", "/cause", nil))
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	entry = <-state.Inner.AuditLogChan
+	require.Contains(t, entry.Details, "read upstream: connection reset")
+	require.NotContains(t, entry.Details, "private-secret")
 }

@@ -74,7 +74,7 @@ API tokens also need the `admin:users` scope.
 ## Credential transports
 
 - **Browser session**: HttpOnly `renop_session` cookie, required for private account-security and Token-management UI.
-- **Basic**: Username plus password or API Token, accepted only by standard package protocols.
+- **Basic**: Username plus API token, accepted only by standard package protocols; account passwords are rejected.
 - **Bearer API Token**: Capability and exact-target policy for API and package automation.
 - **Docker Bearer**: Short-lived registry token issued only with actions allowed by the source credential and image.
 
@@ -85,6 +85,12 @@ A `403` during session restoration does not sign the browser out: an IP or autho
 otherwise valid session. A `401` requires signing in again.
 
 ## Defense in depth
+
+Cookie-authenticated mutations reject foreign or malformed browser origins with `403` and
+`X-Renop-Error-Code: REQUEST_ORIGIN_DENIED`. Same-origin requests and explicitly configured CORS origins remain valid;
+requests with explicit Authorization credentials do not depend on cookie-origin checks. Passkey authentication also
+validates browser origins against the instance configuration and ignores forwarded hosts from untrusted proxies.
+Configure the public UI origin and trusted proxy networks explicitly when deploying a separate frontend.
 
 - Passwords and recovery codes use salted one-way verification; API Token plaintext is never persisted.
 - Sessions expire after inactivity and can be revoked per device. Recovery revokes all existing sessions atomically.

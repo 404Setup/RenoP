@@ -1,0 +1,84 @@
+name: Bug Report
+description: Report a reproducible defect in RenoP server, package protocols, storage backends, or web UI.
+title: "[Bug]: "
+labels: [ "bug" ]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Provide concrete reproduction details below. For security vulnerabilities, do **not** use this form—report them privately via [GitHub Security Advisories](https://github.com/404Setup/RenoP/security/advisories/new).
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Mandatory Checks
+      description: You must confirm all three items before submitting this issue.
+      options:
+        - label: "I did not generate this issue entirely with AI, and I personally verified all details below."
+          required: true
+        - label: "I have confirmed this issue is valid and reproducible on a supported RenoP build."
+          required: true
+        - label: "I have searched existing open and closed issues and confirmed this has not already been reported."
+          required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: RenoP Version / Commit
+      description: Output of `renop --version` or the commit hash shown in the web interface.
+      placeholder: "e.g. v2.1.0 (build 2026.171) or commit 855d612"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Area
+      options:
+        - Package Protocol (Maven / Cargo / npm / Docker / Conan / Conda / APK / apt / rpm / Files)
+        - Authentication / OAuth / Passkey / MFA / API Tokens
+        - Database (SQLite / PostgreSQL / MySQL / ClickHouse)
+        - Storage Backend (Disk / S3 / Mirrors / Deduplication)
+        - Web UI / SPA
+        - CLI / Service Daemon / Caddy / Updater
+        - Build / Packaging
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, architecture, database backend, storage backend, and client version (if applicable).
+      placeholder: "e.g. Linux amd64v3, PostgreSQL 17, S3 storage, Cargo 1.86.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal, exact commands, configuration settings, or UI actions that trigger the bug.
+      placeholder: |
+        1. Configure a Cargo repository with ...
+        2. Run `cargo publish ...`
+        3. Observe HTTP 500 response ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior & Logs
+      description: What actually happened? Include relevant server log lines, client output, or status codes (redact secrets and tokens).
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What should have happened instead?
+    validations:
+      required: true

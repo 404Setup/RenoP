@@ -28,8 +28,8 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
 	"renop/internal/service/proxy"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
 )
 
@@ -118,8 +118,9 @@ func TestSnapshotOverwriteCleansCompanions(t *testing.T) {
 		mustWriteIndexed(t, state, jarPath+ext, []byte("stale-"+ext))
 	}
 
+	artifact := mavenTestArchive(t, "new-jar-bytes")
 	code := putBytes(t, app, "/snapshots/com/example/demo/1.0-SNAPSHOT/demo-1.0-SNAPSHOT.jar",
-		[]byte("new-jar-bytes"), map[string]string{"X-Generate-Checksums": "true"})
+		artifact, map[string]string{"X-Generate-Checksums": "true"})
 	if code != fiber.StatusCreated {
 		t.Fatalf("PUT status = %d, want %d", code, fiber.StatusCreated)
 	}
@@ -128,8 +129,8 @@ func TestSnapshotOverwriteCleansCompanions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != "new-jar-bytes" {
-		t.Fatalf("jar content = %q, want new-jar-bytes", got)
+	if !bytes.Equal(got, artifact) {
+		t.Fatalf("jar content = %q, want %q", got, artifact)
 	}
 
 	for _, ext := range []string{".md5", ".sha1", ".sha256", ".sha512"} {
@@ -174,7 +175,7 @@ func TestFilesUploadPreservesSnapshotNamedNeighbors(t *testing.T) {
 				}
 			case "mirror":
 				mustWriteIndexed(t, state, target, []byte("new"))
-				proxy.OnArtifactStoredWithState(state, repo, target)
+				proxy.GetHooks().OnArtifactStoredWithState(state, repo, target)
 			default:
 				if code := putBytes(t, app, "/"+repo.Name+"/1.0-SNAPSHOT/demo-1.0-2.jar", []byte("new"), nil); code != fiber.StatusCreated {
 					t.Fatalf("PUT returned %d, want %d", code, fiber.StatusCreated)
@@ -211,7 +212,7 @@ func TestUniqueSnapshotUploadPurgesOlderBuild(t *testing.T) {
 	mustWriteIndexed(t, state, meta, []byte("<metadata/>"))
 
 	newJarURL := "/snapshots/com/example/demo/1.0-SNAPSHOT/" + newBase + ".jar"
-	code := putBytes(t, app, newJarURL, []byte("new-unique-jar"), nil)
+	code := putBytes(t, app, newJarURL, mavenTestArchive(t, "new-unique-jar"), nil)
 	if code != fiber.StatusCreated {
 		t.Fatalf("PUT status = %d, want %d", code, fiber.StatusCreated)
 	}

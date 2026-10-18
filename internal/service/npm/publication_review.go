@@ -38,6 +38,7 @@ type npmPublicationReviewPayload struct {
 	Shasum       string            `json:"shasum"`
 	Integrity    string            `json:"integrity"`
 	Size         int64             `json:"size"`
+	Signed       bool              `json:"signed,omitempty"`
 	Deprecated   string            `json:"deprecated,omitempty"`
 	CreatedAt    int64             `json:"created_at"`
 	UpdatedAt    int64             `json:"updated_at"`
@@ -215,7 +216,7 @@ func QueuePublicationReview(state *core.AppState, repo *config.Repository, pkg *
 		Repository: repo.Name, PackageName: pkg.Name, Description: pkg.Description,
 		Version: version.Version, ManifestJSON: version.ManifestJSON, Publisher: version.Publisher,
 		TarballPath: version.TarballPath, Shasum: version.Shasum, Integrity: version.Integrity,
-		Size: version.Size, Deprecated: version.Deprecated, CreatedAt: version.CreatedAt,
+		Size: version.Size, Signed: version.Signed, Deprecated: version.Deprecated, CreatedAt: version.CreatedAt,
 		UpdatedAt: pkg.UpdatedAt, Tags: tags,
 	})
 	if err != nil {
@@ -247,7 +248,7 @@ func ApprovePublicationReview(state *core.AppState, task *core.ReviewTask) error
 		Repository: payload.Repository, Package: payload.PackageName, Version: payload.Version,
 		ManifestJSON: payload.ManifestJSON, Publisher: payload.Publisher, TarballPath: payload.TarballPath,
 		Shasum: payload.Shasum, Integrity: payload.Integrity, Size: payload.Size,
-		Deprecated: payload.Deprecated, CreatedAt: payload.CreatedAt,
+		Signed: payload.Signed, Deprecated: payload.Deprecated, CreatedAt: payload.CreatedAt,
 	}, payload.Tags, payload.Publisher)
 }
 
@@ -297,7 +298,7 @@ func AddPendingPublicationVersions(state *core.AppState, details *core.NPMPackag
 			Repository: payload.Repository, Package: payload.PackageName, Version: payload.Version,
 			ManifestJSON: payload.ManifestJSON, Publisher: payload.Publisher, TarballPath: payload.TarballPath,
 			Shasum: payload.Shasum, Integrity: payload.Integrity, Size: payload.Size,
-			Deprecated: payload.Deprecated, CreatedAt: payload.CreatedAt,
+			Signed: payload.Signed, Deprecated: payload.Deprecated, CreatedAt: payload.CreatedAt,
 			ReviewStatus: task.Status, ReviewID: task.ID,
 		}
 		details.Versions = append(details.Versions, version)

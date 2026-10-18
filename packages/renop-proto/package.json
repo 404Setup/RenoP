@@ -1,0 +1,50 @@
+{
+  "name": "@renop/proto",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "RenoP browser Protocol Buffers bindings",
+  "types": "./js/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./js/index.d.ts",
+      "import": "./js/index.js",
+      "default": "./js/index.js"
+    },
+    "./traffic": {
+      "types": "./js/traffic-index.d.ts",
+      "import": "./js/traffic-index.js",
+      "default": "./js/traffic-index.js"
+    },
+    "./security": {
+      "types": "./js/security-index.d.ts",
+      "import": "./js/security-index.js",
+      "default": "./js/security-index.js"
+    },
+    "./oauth-server": {
+      "types": "./js/oauth-server-index.d.ts",
+      "import": "./js/oauth-server-index.js",
+      "default": "./js/oauth-server-index.js"
+    },
+    "./updates": {
+      "types": "./js/updates-index.d.ts",
+      "import": "./js/updates-index.js",
+      "default": "./js/updates-index.js"
+    },
+    "./i18n": {
+      "types": "./js/i18n.pb.d.ts",
+      "import": "./js/i18n.pb.js",
+      "default": "./js/i18n.pb.js"
+    }
+  },
+  "files": [
+    "js"
+  ],
+  "dependencies": {
+    "protobufjs": "^8.8.1"
+  },
+  "devDependencies": {
+    "protobufjs-cli": "^2.7.1"
+  }
+}

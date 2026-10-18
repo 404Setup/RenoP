@@ -8,6 +8,8 @@
  * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
  */
 
+//go:build demo
+
 package demo
 
 import (
@@ -19,15 +21,15 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/emmansun/base64"
-	"go.yaml.in/yaml/v3"
+	"github.com/MoeForge/moego/base64"
+	"go.yaml.in/yaml/v4"
 
 	"renop/internal/config"
 	"renop/internal/configstore"
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/mail"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 )
 
 const seedVersion = "1"

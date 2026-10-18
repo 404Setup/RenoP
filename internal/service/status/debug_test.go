@@ -19,8 +19,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"renop/internal/config"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/internal/httpx/protohttp"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func TestDebugModeLatch(t *testing.T) {

@@ -17,12 +17,14 @@ import (
 	"time"
 
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
-	"renop/internal/service/repositorygate"
 	"renop/internal/service/ticket/notify"
-	"renop/internal/utils"
+	"renop/internal/storage/repositorygate"
 
+	"github.com/404Setup/RenoP/pkg/pb"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -46,7 +48,7 @@ func getTask(c fiber.Ctx, state *core.AppState) error {
 		return reviewError(c, err)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(task)
+	return protohttp.Write(c, pbconv.FromReviewTask(task))
 }
 
 func createTask(c fiber.Ctx, state *core.AppState) error {
@@ -54,10 +56,11 @@ func createTask(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return reviewError(c, err)
 	}
-	var request core.TicketRequest
-	if err := utils.ReadJSONLimited(c, &request, 48<<10); err != nil {
+	var pbReq pb.CreateTicketRequest
+	if err := protohttp.ReadLimit(c, &pbReq, 48<<10); err != nil {
 		return reviewError(c, fiber.ErrBadRequest)
 	}
+	request := pbconv.ToTicketRequest(&pbReq)
 	request.Repository = strings.ToLower(strings.TrimSpace(request.Repository))
 	if request.Kind == core.TicketKindReport {
 		request.Target.Repository = strings.ToLower(strings.TrimSpace(request.Target.Repository))
@@ -85,7 +88,7 @@ func createTask(c fiber.Ctx, state *core.AppState) error {
 	logSupportAudit(c, state, task, audit.ActionTicketCreate, fmt.Sprintf("Ticket: %s, kind: %s, repository: %s", task.ID, task.Kind, task.Repository))
 	c.Set(fiber.HeaderLocation, "/api/tickets/"+task.ID)
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Status(fiber.StatusCreated).JSON(task)
+	return protohttp.WriteStatus(c, fiber.StatusCreated, pbconv.FromReviewTask(task))
 }
 
 func transitionTask(c fiber.Ctx, state *core.AppState) error {
@@ -93,10 +96,11 @@ func transitionTask(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return reviewError(c, err)
 	}
-	var action core.TicketAction
-	if err := utils.ReadJSONLimited(c, &action, 24<<10); err != nil || action.Force && action.Action != "claim" {
+	var pbReq pb.TicketActionRequest
+	if err := protohttp.ReadLimit(c, &pbReq, 24<<10); err != nil || pbReq.Force && pbReq.Action != "claim" {
 		return reviewError(c, fiber.ErrBadRequest)
 	}
+	action := pbconv.ToTicketAction(&pbReq)
 	ticketMutationLock.Lock()
 	defer ticketMutationLock.Unlock()
 	task, err := state.GetDB().TransitionTicket(c.Params("id"), username, auth.CurrentSessionToken(c), action, time.Now().UnixMilli())
@@ -112,19 +116,14 @@ func transitionTask(c fiber.Ctx, state *core.AppState) error {
 	return getTask(c, state)
 }
 
-type ticketCloseRequest struct {
-	Reason  string `json:"reason"`
-	Comment string `json:"comment"`
-}
-
 func closeTask(c fiber.Ctx, state *core.AppState) error {
 	username, _, err := currentUser(c)
 	if err != nil {
 		return reviewError(c, err)
 	}
-	var request ticketCloseRequest
-	_ = utils.ReadJSONLimited(c, &request, 16<<10)
-	reason := strings.ToLower(strings.TrimSpace(request.Reason))
+	var pbReq pb.TicketActionRequest
+	_ = protohttp.ReadLimit(c, &pbReq, 16<<10)
+	reason := strings.ToLower(strings.TrimSpace(pbReq.Outcome))
 	if reason != core.TicketCloseReasonInvalid &&
 		reason != core.TicketCloseReasonResolved &&
 		reason != core.TicketCloseReasonPlanned {
@@ -135,7 +134,7 @@ func closeTask(c fiber.Ctx, state *core.AppState) error {
 	task, err := state.GetDB().TransitionTicket(c.Params("id"), username, auth.CurrentSessionToken(c), core.TicketAction{
 		Action:   "close",
 		Outcome:  reason,
-		Response: request.Comment,
+		Response: pbReq.Response,
 	}, time.Now().UnixMilli())
 	if err != nil {
 		return reviewError(c, err)
@@ -143,10 +142,6 @@ func closeTask(c fiber.Ctx, state *core.AppState) error {
 	ticketnotify.DeliverDecision(state, task)
 	logSupportAudit(c, state, task, audit.ActionTicketUpdate, fmt.Sprintf("Ticket: %s, closed: %s", task.ID, reason))
 	return getTask(c, state)
-}
-
-type createMessageRequest struct {
-	Body string `json:"body"`
 }
 
 func listMessages(c fiber.Ctx, state *core.AppState) error {
@@ -179,7 +174,7 @@ func listMessages(c fiber.Ctx, state *core.AppState) error {
 		c.Set("X-Renop-Next-Cursor", next)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(messages)
+	return protohttp.Write(c, pbconv.FromReviewMessageList(messages))
 }
 
 func createMessage(c fiber.Ctx, state *core.AppState) error {
@@ -187,11 +182,11 @@ func createMessage(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return reviewError(c, err)
 	}
-	var request createMessageRequest
-	if err := utils.ReadJSONLimited(c, &request, 24<<10); err != nil {
+	var pbReq pb.CreateReviewMessageRequest
+	if err := protohttp.ReadLimit(c, &pbReq, 24<<10); err != nil {
 		return reviewError(c, fiber.ErrBadRequest)
 	}
-	body := strings.TrimSpace(request.Body)
+	body := strings.TrimSpace(pbReq.Body)
 	if body == "" {
 		return reviewError(c, fiber.ErrBadRequest)
 	}
@@ -204,5 +199,5 @@ func createMessage(c fiber.Ctx, state *core.AppState) error {
 		return reviewError(c, err)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Status(fiber.StatusCreated).JSON(msg)
+	return protohttp.WriteStatus(c, fiber.StatusCreated, pbconv.FromReviewMessage(msg))
 }

@@ -1,18 +1,30 @@
 /*
- * Copyright (c) 2026 404Setup. All rights reserved.
+ * Copyright (C) 2026  404Setup.
  *
- * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
  *
- * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
  *
- * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ * You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
 export default {
+    "home.screenshotAlt": "Écran de gestion des dépôts RenoP",
+    "docs.search": "Rechercher des pages",
+    "docs.searchPlaceholder": "Titre, sujet ou chemin",
+    "docs.searchEmpty": "Aucune page correspondante. Essayez une autre recherche.",
+    "api.topic.start": "Premiers pas",
+    "api.topic.identity": "Identité et sécurité",
+    "api.topic.packages": "Protocoles de paquets",
+    "api.topic.operations": "Gestion du serveur",
+    "api.topic.collaboration": "Équipes, messages et quotas",
+    "docs.copyExample": "Copier l’exemple",
+    "docs.exampleCopied": "Copié",
+    "docs.copyExampleFailed": "Échec de la copie ; sélectionnez et copiez l’exemple manuellement.",
     "language.loadFailed": "Impossible de charger cette langue. Veuillez réessayer.",
     "nav.api": "API",
     "api.title": "Référence API",
-    "api.lead": "Référence de l’API HTTP et guides d’intégration.",
+    "api.lead": "Choisissez la famille d’API, les identifiants et l’encodage, puis consultez la référence du point de terminaison.",
 
     "nav.home": "Accueil",
     "nav.docs": "Docs",
@@ -21,6 +33,9 @@ export default {
     "nav.community": "Communauté",
     "nav.donate": "Soutenir",
     "nav.toggleTheme": "Changer le thème",
+    "nav.toggleThemeAuto": "Thème : Auto",
+    "nav.toggleThemeLight": "Thème : Clair",
+    "nav.toggleThemeDark": "Thème : Sombre",
 
     "language.selectTitle": "Choisir la langue",
     "language.modalTitle": "Choisir la langue",
@@ -29,21 +44,21 @@ export default {
 
     "footer.copyright": "RenoP est un logiciel libre publié sous la licence Mozilla Public License 2.0.",
 
-    "home.timeSinceUpdate": "RenoP n'a pas été mis à jour depuis {time}",
+    "home.timeSinceUpdate": "Dernière publication ou compilation : il y a {time}",
     "home.title": "Dépôt d’artefacts auto-hébergé",
-    "home.lead": "Hébergez des dépôts Maven, Cargo, npm, Docker/OCI et de fichiers dans un même service, avec miroirs amont facultatifs et interface d’administration intégrée.",
+    "home.lead": "Hébergez des dépôts de paquets et des fichiers avec un service Go. Configurez le stockage, les miroirs et les accès dans l’interface web intégrée.",
     "home.download": "Télécharger",
     "home.readDocs": "Docs",
-    "home.feature1.title": "Plusieurs protocoles de registre",
-    "home.feature1.desc": "Proposez des dépôts Maven, Cargo, npm, Docker/OCI et de fichiers utilisables avec leurs clients natifs.",
-    "home.feature2.title": "Miroirs et cache",
-    "home.feature2.desc": "Relayez des sources amont approuvées avec cache local et négatif, délais d’expiration et filtres par artefact.",
-    "home.feature3.title": "Exploitation et contrôle d’accès",
-    "home.feature3.desc": "Gérez utilisateurs, jetons API, équipes, validations, stockage, audit et état du service depuis l’interface web.",
+    "home.feature1.title": "Clients de paquets",
+    "home.feature1.desc": "Utilisez Maven, Cargo, npm, Docker/OCI, Conan, Conda, APK, apt et rpm/yum, ou stockez des fichiers génériques.",
+    "home.feature2.title": "Stockage et miroirs",
+    "home.feature2.desc": "Choisissez un disque local ou un stockage compatible S3. Configurez les sources, les limites du cache et les filtres par dépôt.",
+    "home.feature3.title": "Accès et administration",
+    "home.feature3.desc": "Gérez les comptes, les jetons API à portée limitée, les équipes, les revues de publication, les quotas et les journaux d’audit.",
 
 
     "docs.title": "Documentation",
-    "docs.lead": "Installation, déploiement, protocoles, sécurité et référence de l’API HTTP.",
+    "docs.lead": "Installation, déploiement, clients de paquets et sécurité. Les API disposent d’une référence séparée.",
     "docs.categories": "Catégories",
     "docs.onThisPage": "Sur cette page",
     "docs.loading": "Chargement de la documentation…",
@@ -66,7 +81,7 @@ export default {
     "download.noAsset": "Pas de paquet pour cette plateforme.",
     "download.downloadBtn": "Télécharger",
     "download.extracting": "Téléchargement…",
-    "download.extractFail": "Pas de paquet pour cette plateforme.",
+    "download.extractFail": "Échec de la préparation. Réessayez ou choisissez un autre format.",
     "download.ready": "Téléchargement démarré.",
     "download.changelogEmpty": "Pas de changelog.",
     "download.releasedAt": "Publié le",
@@ -86,7 +101,7 @@ export default {
     "download.x64V3Desc": "Recommandé pour les serveurs et postes modernes (Intel Haswell / AMD Zen 2 et plus récents avec AVX2).",
     "download.x64V4Desc": "Pour les serveurs haute performance avec prise en charge d'AVX-512 (ex. Skylake-X, Zen 4+).",
     "download.x64AdviceTitle": "Conseils de sélection",
-    "download.x64AdviceDesc": "Pour les déploiements récents, choisissez v3 pour un débit optimal. Choisissez v1 pour une compatibilité maximale entre environnements hétérogènes.",
+    "download.x64AdviceDesc": "Choisissez une compilation prise en charge par toutes les machines cibles. Si les capacités du processeur sont inconnues, choisissez v1.",
 
     "contributors.title": "Contributeurs",
     "contributors.lead": "Contributeurs GitHub du dépôt RenoP.",
@@ -97,12 +112,13 @@ export default {
     "contributors.source": "Données depuis github.com/{repo}",
     "contributors.note": "Triés par nombre de contributions. Les bots sont exclus.",
     "contributors.viewOnGithub": "Voir sur GitHub",
-    "download.brotliChoiceTitle": "Choisir le format du paquet de mise à jour",
-    "download.brotliChoiceBody": "{file} utilise le nouveau format Brotli brut. Téléchargez-le directement ou convertissez-le dans ce navigateur en ancien paquet ZIP.",
+    "download.brotliChoiceTitle": "Choisir le format de téléchargement",
+    "download.brotliChoiceBody": "{file} contient un exécutable compressé avec Brotli. Téléchargez-le tel quel ou préparez un ancien paquet ZIP dans ce navigateur. Les deux options vérifient la signature et les empreintes.",
     "download.keepBrotli": "Télécharger Brotli",
     "download.convertZip": "Convertir en ZIP",
     "download.brotliDownloading": "Téléchargement du paquet… {progress}%",
-    "download.brotliConverting": "Conversion en ZIP… {progress}%",
+    "download.brotliConverting": "Vérification et préparation du paquet… {progress}%",
     "download.brotliIntegrityFailed": "La vérification d’intégrité du paquet a échoué.",
+    "download.verificationFailed": "L’authenticité du paquet n’a pas pu être vérifiée. Aucun fichier n’a été enregistré.",
     "download.brotliConvertFailed": "Ce navigateur n’a pas pu convertir le paquet Brotli.",
 };

@@ -25,7 +25,7 @@ import (
 // converting them to 22-character compact IDs while preserving referential integrity.
 // It returns the total count of values migrated.
 func (db *DB) MigrateLegacyUUIDs(ctx context.Context) (int64, error) {
-	if db == nil || (db.SQLDB == nil && db.clickHouse == nil) {
+	if db == nil || (db.SQLDB == nil && db.ClickHouse == nil) {
 		return 0, nil
 	}
 
@@ -374,24 +374,28 @@ func (db *DB) MigrateLegacyUUIDs(ctx context.Context) (int64, error) {
 		}
 	}
 
-	if tableExists("download_statistics") {
-		rows, err := db.Query("SELECT id, user_id FROM download_statistics")
-		if err == nil {
-			type statItem struct{ id, newUser string }
-			var toUpdate []statItem
-			for rows.Next() {
-				var did, uid string
-				if err := rows.Scan(&did, &uid); err != nil {
-					continue
-				}
-				if nu, ok := id.Normalize(uid); ok && nu != uid {
-					toUpdate = append(toUpdate, statItem{id: did, newUser: nu})
-				}
+	for _, statTable := range []string{"download_statistics", "download_statistics_daily"} {
+		if !tableExists(statTable) {
+			continue
+		}
+		rows, err := db.Query("SELECT id, user_id FROM " + statTable)
+		if err != nil {
+			continue
+		}
+		type statItem struct{ id, newUser string }
+		var toUpdate []statItem
+		for rows.Next() {
+			var did, uid string
+			if err := rows.Scan(&did, &uid); err != nil {
+				continue
 			}
-			_ = rows.Close()
-			for _, it := range toUpdate {
-				execUpdate("UPDATE download_statistics SET user_id = ? WHERE id = ?", it.newUser, it.id)
+			if nu, ok := id.Normalize(uid); ok && nu != uid {
+				toUpdate = append(toUpdate, statItem{id: did, newUser: nu})
 			}
+		}
+		_ = rows.Close()
+		for _, it := range toUpdate {
+			execUpdate("UPDATE "+statTable+" SET user_id = ? WHERE id = ?", it.newUser, it.id)
 		}
 	}
 
@@ -867,7 +871,7 @@ func (db *DB) MigrateLegacyUUIDs(ctx context.Context) (int64, error) {
 }
 
 func (db *DB) execMigrationUpdate(query string, args ...any) (int64, error) {
-	if db == nil || (db.SQLDB == nil && db.clickHouse == nil) {
+	if db == nil || (db.SQLDB == nil && db.ClickHouse == nil) {
 		return 0, fmt.Errorf("database not initialized")
 	}
 	res, err := db.Exec(query, args...)
@@ -877,7 +881,7 @@ func (db *DB) execMigrationUpdate(query string, args ...any) (int64, error) {
 		}
 		return 1, nil
 	}
-	if db.clickHouse != nil {
+	if db.ClickHouse != nil {
 		if aff := db.clickHousePKMigrationFallback(query, args...); aff > 0 {
 			return aff, nil
 		}
@@ -886,7 +890,7 @@ func (db *DB) execMigrationUpdate(query string, args ...any) (int64, error) {
 }
 
 func (db *DB) clickHousePKMigrationFallback(query string, args ...any) int64 {
-	if db == nil || db.clickHouse == nil {
+	if db == nil || db.ClickHouse == nil {
 		return 0
 	}
 	trimmed := strings.TrimSpace(query)

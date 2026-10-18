@@ -1,11 +1,11 @@
 /*
- * Copyright (c) 2026 404Setup. All rights reserved.
+ * Copyright (C) 2026  404Setup.
  *
- * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
  *
- * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
  *
- * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ * You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
 import {
@@ -20,17 +20,19 @@ import {
 } from 'node:fs';
 import {dirname, join, relative, resolve, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {spawnSync} from 'node:child_process';
 import {rolldown} from 'rolldown';
 import {bundleAsync} from 'lightningcss';
 import {generateI18nCatalog} from '../scripts/i18n-catalog.mjs';
+import {validateAPIMarkdown} from './js/lib/api-markdown.ts';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(root, '..');
-const outDir = join(root, 'dist');
+const outDir = process.env.RENOP_WEB_DIST_DIR ? resolve(process.env.RENOP_WEB_DIST_DIR) : join(root, 'dist');
 const contentDocs = join(root, 'content', 'docs');
 
 const KNOWN_LOCALES = new Set([
-    'en-US', 'zh-CN', 'zh-HK', 'zh-TW', 'zh-YUE',
+    'en-US', 'zh-Hans', 'zh-Hant',
     'ko-KR', 'ja-JP', 'de-DE', 'fr-FR', 'ru-RU', 'es-ES', 'pt-PT',
 ]);
 
@@ -157,6 +159,10 @@ function generateDocsIndex() {
 
         const rest = parts.slice(1);
         const raw = readFileSync(file, 'utf8');
+        if (parts[1] === 'api') {
+            const issues = validateAPIMarkdown(raw, rel);
+            if (issues.length) throw new Error(issues.join('\n'));
+        }
         const {meta, body} = parseFrontMatter(raw);
         const fileName = rest[rest.length - 1].replace(/\.md$/i, '');
         const categorySlug = rest.length > 1 ? rest[0] : 'general';
@@ -204,7 +210,10 @@ const localeAssets = await generateI18nCatalog({
 if (process.argv.includes('--i18n-only')) process.exit(0);
 
 if (existsSync(outDir)) {
-    rmSync(outDir, {recursive: true, force: true});
+    try {
+        rmSync(outDir, {recursive: true, force: true});
+    } catch {
+    }
 }
 ensureDir(outDir);
 for (const [path, bytes] of localeAssets) {
@@ -261,13 +270,19 @@ writeFileSync(join(cssDir, 'style.css'), code);
 
 copyFileSync(join(root, 'index.html'), join(outDir, 'index.html'));
 copyFileSync(join(root, '_headers'), join(outDir, '_headers'));
+copyFileSync(join(root, '_redirects'), join(outDir, '_redirects'));
 copyDir(join(root, 'svg'), join(outDir, 'svg'));
 copyDir(join(root, 'assets'), join(outDir, 'assets'));
 const releaseAssets = join(outDir, 'assets', 'release');
 ensureDir(releaseAssets);
-for (const filename of ['LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md']) {
+for (const filename of ['LICENSE', 'README.md']) {
     copyFileSync(join(repoRoot, filename), join(releaseAssets, filename));
 }
+const licenses = spawnSync('go', ['run', './cmd/renop-actions', '-step', 'licenses', '-output', join(releaseAssets, 'licenses'), '-archive', join(releaseAssets, 'license.zip')], {
+    cwd: repoRoot, stdio: 'inherit', env: {...process.env, GOENV: 'off'}, windowsHide: true,
+});
+if (licenses.error) throw licenses.error;
+if (licenses.status !== 0) throw new Error('Dependency license generation failed');
 
 copyFileSync(join(root, 'index.html'), join(outDir, '404.html'));
 

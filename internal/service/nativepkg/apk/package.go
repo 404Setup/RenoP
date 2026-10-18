@@ -21,7 +21,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/emmansun/base64"
+	"renop/internal/storage/artifactpolicy"
+
+	"github.com/MoeForge/moego/base64"
 	"github.com/klauspost/compress/gzip"
 )
 
@@ -46,6 +48,7 @@ func ReadPackage(reader io.ReaderAt, size int64, filename string) (*Package, err
 	}
 	section := io.NewSectionReader(reader, 0, size)
 	buffered := bufio.NewReader(section)
+	var result *Package
 	for range 8 {
 		position, _ := section.Seek(0, io.SeekCurrent)
 		start := position - int64(buffered.Buffered())
@@ -54,38 +57,34 @@ func ReadPackage(reader io.ReaderAt, size int64, filename string) (*Package, err
 			return nil, ErrInvalidPackage
 		}
 		compressed.Multistream(false)
-		bounded := &io.LimitedReader{R: compressed, N: maxControlBytes + 1}
-		archive := tar.NewReader(bounded)
 		var metadata []byte
-		for range 4096 {
-			header, err := archive.Next()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				compressed.Close()
-				return nil, ErrInvalidPackage
-			}
+		inspect := func(header *tar.Header, archive *tar.Reader) error {
 			if strings.TrimPrefix(header.Name, "./") != ".PKGINFO" {
-				continue
+				return nil
 			}
-			if metadata != nil || !header.FileInfo().Mode().IsRegular() || header.Size <= 0 || header.Size > maxPackageInfoBytes {
-				compressed.Close()
-				return nil, ErrInvalidPackage
+			if result != nil || metadata != nil || !header.FileInfo().Mode().IsRegular() || header.Size <= 0 || header.Size > maxPackageInfoBytes {
+				return ErrInvalidPackage
 			}
-			metadata, err = io.ReadAll(io.LimitReader(archive, maxPackageInfoBytes+1))
-			if err != nil {
-				compressed.Close()
-				return nil, err
-			}
+			var err error
+			metadata, err = io.ReadAll(archive)
+			return err
 		}
-		_, err = io.Copy(io.Discard, bounded)
-		compressed.Close()
-		if err != nil || bounded.N <= 0 {
+		if result == nil {
+			err = artifactpolicy.InspectTarFragment(compressed, maxControlBytes, 4096, inspect)
+		} else {
+			err = artifactpolicy.InspectTarArchive(compressed, MaxPackageBytes, 100000, inspect)
+		}
+		if err := errors.Join(err, compressed.Close()); err != nil {
 			return nil, ErrInvalidPackage
 		}
 		position, _ = section.Seek(0, io.SeekCurrent)
 		end := position - int64(buffered.Buffered())
+		if result != nil {
+			if end != size {
+				return nil, ErrInvalidPackage
+			}
+			return result, nil
+		}
 		if metadata == nil {
 			continue
 		}
@@ -105,7 +104,7 @@ func ReadPackage(reader io.ReaderAt, size int64, filename string) (*Package, err
 		}
 		fields["C"] = "Q1" + base64.StdEncoding.EncodeToString(hash.Sum(nil))
 		fields["S"] = strconv.FormatInt(size, 10)
-		return &Package{Filename: filename, Fields: fields}, nil
+		result = &Package{Filename: filename, Fields: fields}
 	}
 	return nil, ErrInvalidPackage
 }

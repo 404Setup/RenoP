@@ -1,0 +1,66 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+export default Object.freeze({
+    "oauthServer.title": "Applications OAuth",
+    "oauthServer.name": "Nom de l’application",
+    "oauthServer.nameHint": "Nom affiché aux utilisateurs lors de l'autorisation (jusqu'à 144 caractères).",
+    "oauthServer.description": "Description",
+    "oauthServer.descriptionHint": "Brève description de l'application soumise à validation.",
+    "oauthServer.website": "URL du site de l’application",
+    "oauthServer.websiteHint": "Page d'accueil ou documentation de l'application (HTTPS obligatoire).",
+    "oauthServer.privacy": "URL de la politique de confidentialité",
+    "oauthServer.privacyHint": "Page de politique de confidentialité (HTTPS obligatoire).",
+    "oauthServer.redirects": "URIs de redirection",
+    "oauthServer.redirectsHint": "URLs de rappel exactes autorisées, une par ligne (max. 8). Sans paramètres ni fragments.",
+    "oauthServer.publicClient": "Client public (sans secret client)",
+    "oauthServer.publicClientHint": "Pour SPA, apps mobiles ou CLI ne pouvant stocker de secret. Impose PKCE (S256). Non modifiable après création.",
+    "oauthServer.scope.profile": "Partager votre identifiant et votre nom d’affichage",
+    "oauthServer.scope.email": "Partager votre adresse électronique vérifiée",
+    "oauthServer.submit": "Soumettre pour approbation",
+    "oauthServer.create": "Enregistrer une application",
+    "oauthServer.edit": "Modifier la demande",
+    "oauthServer.settings": "Serveur d’autorisation OAuth",
+    "oauthServer.enable": "Activer le serveur d'autorisation OAuth",
+    "oauthServer.settingsHint": "Autoriser les applications tierces à s'authentifier auprès des comptes RenoP.",
+    "oauthServer.issuerHint": "Origine de base publique de ce serveur (ex. https://renop.example.com). Doit utiliser HTTPS (HTTP permis pour localhost), sans sous-chemin ni requête. Laisser vide pour l'hôte actuel.",
+    "oauthServer.issuer": "URL racine de l'émetteur (Issuer URL)",
+    "oauthServer.review": "Examen des applications",
+    "oauthServer.empty": "Aucune application",
+    "oauthServer.grants": "Applications autorisées",
+    "oauthServer.noGrants": "Aucune autorisation active",
+    "oauthServer.pending": "En attente de l’approbation d’un administrateur",
+    "oauthServer.approved": "Approuvée",
+    "oauthServer.disabled": "Désactivée",
+    "oauthServer.approve": "Approuver",
+    "oauthServer.reject": "Refuser",
+    "oauthServer.disable": "Désactiver",
+    "oauthServer.delete": "Supprimer",
+    "oauthServer.rotate": "Renouveler le secret client",
+    "oauthServer.revoke": "Révoquer l’autorisation",
+    "oauthServer.secret": "Copiez ce secret client maintenant. Il n’est affiché qu’une seule fois. Ne l’intégrez jamais dans une application de navigateur.",
+    "oauthServer.consent": "Cette application demande les informations suivantes. L’approbation n’accorde aucun accès aux dépôts. Vous reviendrez ensuite à l’adresse exacte affichée.",
+    "oauthServer.allow": "Autoriser",
+    "oauthServer.deny": "Refuser",
+    "oauthServer.failed": "Impossible de terminer l’opération OAuth. Rechargez la demande et réessayez.",
+    "oauthServer.subtitle": "Enregistrer et gérer les applications et autorisations OAuth 2.0.",
+    "oauthServer.clientID": "Identifiant client",
+    "oauthServer.clientSecret": "Secret client",
+    "oauthServer.scopes": "Autorisations demandées",
+    "oauthServer.scopesHint": "Autorisations demandées à l'utilisateur, soumises à son consentement.",
+    "oauthServer.myApps": "Mes applications",
+    "oauthServer.allApps": "Toutes les applications",
+    "oauthServer.applicant": "Demandeur",
+    "oauthServer.pendingUpdate": "Mise à jour en attente",
+    "oauthServer.confidentialClient": "Client confidentiel",
+    "oauthServer.createdAt": "Créé le",
+    "oauthServer.noPending": "Aucune application en attente d’approbation",
+    "oauthServer.noAllApps": "Aucune application enregistrée sur ce serveur",
+});

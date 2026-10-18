@@ -12,12 +12,12 @@ package settings
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"renop/internal/pbconv"
 	"strings"
 	"time"
 	"unicode"
@@ -27,6 +27,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/cargo/docs"
 	frontendservice "renop/internal/service/frontend"
@@ -35,8 +36,10 @@ import (
 	"renop/internal/service/proxy/outbound"
 	"renop/internal/service/storage"
 	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/pkg/securenet"
+	"renop/pkg/sysmem"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func GetDomains(c fiber.Ctx) error {
@@ -44,7 +47,7 @@ func GetDomains(c fiber.Ctx) error {
 		return c.Status(fiber.StatusForbidden).SendString("Forbidden")
 	}
 	return protohttp.Write(c, &pb.SettingsDomainsResponse{
-		Domains: []string{"server", "frontend", "captcha", "proxy", "storage", "oauth_providers", "super_teams", "publication_quota", "maven_domains", "cache", "mail", "registration", "updater"},
+		Domains: []string{"server", "frontend", "captcha", "proxy", "storage", "oauth_providers", "super_teams", "publication_quota", "maven_domains", "cache", "mail", "registration", "updater", "traffic_limit", "ip_database"},
 	})
 }
 
@@ -56,23 +59,29 @@ func GetDomainSettings(c fiber.Ctx, state *core.AppState) error {
 	cfg := state.Inner.Config.Load()
 	switch c.Params("name") {
 	case "frontend":
-		message := pb.FromFrontendConfig(cfg.Frontend)
+		message := pbconv.FromFrontendConfig(cfg.Frontend)
 		message.Legal = legalSettingsMessage(cfg.Legal)
 		return protohttp.Write(c, message)
 	case "server":
-		return protohttp.Write(c, pb.FromServerConfig(cfg.Server, cfg.Database, cfg.AuditLog))
+		return protohttp.Write(c, pbconv.FromServerConfig(cfg.Server, cfg.Database, cfg.AuditLog))
 	case "proxy":
-		return protohttp.Write(c, pb.FromProxyConfig(cfg.Proxy))
+		return protohttp.Write(c, pbconv.FromProxyConfig(cfg.Proxy))
+	case "traffic_limit":
+		return getTrafficLimitSettings(c, state)
 	case "storage":
-		return protohttp.Write(c, pb.FromStorageConfig(cfg))
+		return protohttp.Write(c, pbconv.FromStorageConfig(cfg))
 	case "updater":
-		return protohttp.Write(c, pb.FromUpdaterConfig(cfg.Updater))
+		return protohttp.Write(c, pbconv.FromUpdaterConfig(cfg.Updater))
 	case "super_teams":
-		return protohttp.Write(c, pb.FromSuperTeamConfig(cfg.SuperTeams))
+		return protohttp.Write(c, pbconv.FromSuperTeamConfig(cfg.SuperTeams))
 	case "publication_quota":
-		return protohttp.Write(c, pb.FromPublicationQuotaConfig(cfg.PublicationQuota))
+		return protohttp.Write(c, pbconv.FromPublicationQuotaConfig(cfg.PublicationQuota))
+	case "captcha":
+		return getCaptchaSettings(c, state)
+	case "cache":
+		return getCacheSettings(c, state)
 	case "maven_domains":
-		return protohttp.Write(c, pb.FromMavenDomainConfig(cfg.MavenDomains))
+		return protohttp.Write(c, pbconv.FromMavenDomainConfig(cfg.MavenDomains))
 	case "index":
 		return protohttp.Write(c, &pb.IndexDomainSettings{})
 	default:
@@ -192,12 +201,12 @@ func UpdateDomainSettings(c fiber.Ctx, state *core.AppState) error {
 			return err
 		}
 		candidate := config.ProxyConfig{}
-		pb.ApplyProxyConfig(&candidate, msg)
+		pbconv.ApplyProxyConfig(&candidate, msg)
 		normalized, err := outboundproxy.NormalizeConfig(candidate)
 		if err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString(err.Error())
 		}
-		proxyMsg = pb.FromProxyConfig(normalized)
+		proxyMsg = pbconv.FromProxyConfig(normalized)
 
 	case "storage":
 		msg := &pb.StorageConfig{}
@@ -241,7 +250,7 @@ func UpdateDomainSettings(c fiber.Ctx, state *core.AppState) error {
 		if err := readConfig(msg); err != nil {
 			return err
 		}
-		candidate := pb.ToPublicationQuotaConfig(msg)
+		candidate := pbconv.ToPublicationQuotaConfig(msg)
 		if !validGlobalPublicationQuota(candidate) {
 			return c.Status(fiber.StatusBadRequest).SendString("Invalid publication quota settings")
 		}
@@ -252,11 +261,14 @@ func UpdateDomainSettings(c fiber.Ctx, state *core.AppState) error {
 		if err := readConfig(msg); err != nil {
 			return err
 		}
-		candidate := pb.ToMavenDomainConfig(msg)
+		candidate := pbconv.ToMavenDomainConfig(msg)
 		if err := candidate.Validate(); err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString("Invalid Maven domain release period")
 		}
 		mavenDomainsMsg = msg
+
+	case "traffic_limit":
+		return putTrafficLimitSettings(c, state)
 
 	case "index":
 		return c.Status(fiber.StatusNotFound).SendString("Not found")
@@ -275,7 +287,7 @@ func UpdateDomainSettings(c fiber.Ctx, state *core.AppState) error {
 
 		switch name {
 		case "frontend":
-			pb.ApplyFrontendConfig(&newConfig.Frontend, frontendMsg)
+			pbconv.ApplyFrontendConfig(&newConfig.Frontend, frontendMsg)
 			if legalUpdate != nil {
 				newConfig.Legal = legalUpdate.DeepCopy()
 			}
@@ -285,15 +297,24 @@ func UpdateDomainSettings(c fiber.Ctx, state *core.AppState) error {
 			if serverMsg.AvatarMaxSizeBytes == 0 {
 				serverMsg.AvatarMaxSizeBytes = oldConfig.Server.AvatarMaxSizeBytes
 			}
-			pb.ApplyServerConfig(&newConfig.Server, &newConfig.Database, &newConfig.AuditLog, serverMsg)
+			if serverMsg.AvatarTargetFormat == "" {
+				serverMsg.AvatarTargetFormat = oldConfig.Server.AvatarTargetFormat
+			}
+			if serverMsg.AvatarCompressionTierA == 0 {
+				serverMsg.AvatarCompressionTierA = oldConfig.Server.AvatarCompressionTierA
+			}
+			if serverMsg.AvatarCompressionTierB == 0 {
+				serverMsg.AvatarCompressionTierB = oldConfig.Server.AvatarCompressionTierB
+			}
+			pbconv.ApplyServerConfig(&newConfig.Server, &newConfig.Database, &newConfig.AuditLog, serverMsg)
 			newConfig.Server = newConfig.Server.DeepCopy()
 			newConfig.GPG = newConfig.Server.GPG.DeepCopy()
 		case "proxy":
-			pb.ApplyProxyConfig(&newConfig.Proxy, proxyMsg)
+			pbconv.ApplyProxyConfig(&newConfig.Proxy, proxyMsg)
 			newConfig.Proxy = newConfig.Proxy.DeepCopy()
 		case "storage":
 			oldPath := oldConfig.StoragePath
-			pb.ApplyStorageConfig(newConfig, storageMsg)
+			pbconv.ApplyStorageConfig(newConfig, storageMsg)
 			if oldConfig.Runtime.Demo {
 				newConfig.Runtime.DemoConfiguredStoragePath = newConfig.StoragePath
 				newConfig.StoragePath = oldConfig.StoragePath
@@ -313,14 +334,14 @@ func UpdateDomainSettings(c fiber.Ctx, state *core.AppState) error {
 				newStoragePath = newConfig.StoragePath
 			}
 		case "updater":
-			pb.ApplyUpdaterConfig(&newConfig.Updater, updaterMsg)
+			pbconv.ApplyUpdaterConfig(&newConfig.Updater, updaterMsg)
 			newConfig.Updater = newConfig.Updater.DeepCopy()
 		case "super_teams":
-			newConfig.SuperTeams = pb.ToSuperTeamConfig(superTeamsMsg)
+			newConfig.SuperTeams = pbconv.ToSuperTeamConfig(superTeamsMsg)
 		case "publication_quota":
-			newConfig.PublicationQuota = pb.ToPublicationQuotaConfig(publicationQuotaMsg)
+			newConfig.PublicationQuota = pbconv.ToPublicationQuotaConfig(publicationQuotaMsg)
 		case "maven_domains":
-			newConfig.MavenDomains = pb.ToMavenDomainConfig(mavenDomainsMsg)
+			newConfig.MavenDomains = pbconv.ToMavenDomainConfig(mavenDomainsMsg)
 		}
 
 		if err := persistConfigSnapshot(newConfig); err != nil {
@@ -434,6 +455,24 @@ func validateBackgroundWebP(r io.Reader, maxSize int64) error {
 	return nil
 }
 
+var backgroundValidationClient = &http.Client{
+	Timeout: 15 * time.Second,
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+	Transport: securenet.HardenTransport(&http.Transport{
+		TLSClientConfig:        utils.SecureTLSConfig(),
+		DisableCompression:     true,
+		DialContext:            securenet.DialContext(10*time.Second, 30*time.Second),
+		MaxIdleConns:           10,
+		MaxIdleConnsPerHost:    2,
+		IdleConnTimeout:        30 * time.Second,
+		TLSHandshakeTimeout:    10 * time.Second,
+		ResponseHeaderTimeout:  15 * time.Second,
+		MaxResponseHeaderBytes: 256 << 10,
+	}),
+}
+
 func validateBackgroundURL(bgURL string) error {
 	if !strings.HasPrefix(bgURL, "http://") && !strings.HasPrefix(bgURL, "https://") {
 		return fiber.NewError(fiber.StatusBadRequest, "URL must be http or https")
@@ -451,7 +490,7 @@ func validateBackgroundURL(bgURL string) error {
 	if host == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid URL host")
 	}
-	ips, err := net.LookupIP(host)
+	ips, err := securenet.LookupIP(context.Background(), host)
 	if err != nil || len(ips) == 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "Could not resolve host")
 	}
@@ -467,48 +506,15 @@ func validateBackgroundURL(bgURL string) error {
 	if validIP == nil {
 		return fiber.NewError(fiber.StatusBadRequest, "URL points to an internal or private IP")
 	}
-	pinnedIP := validIP.String()
 
 	const maxBackgroundSize = 5 * 1024 * 1024
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	transport := &http.Transport{
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-		},
-		DisableCompression: true,
-		DisableKeepAlives:  true,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			_, port, err := net.SplitHostPort(addr)
-			if err != nil || port == "" {
-				if parsedURL.Scheme == "https" {
-					port = "443"
-				} else {
-					port = "80"
-				}
-			}
-			return dialer.DialContext(ctx, "tcp", net.JoinHostPort(pinnedIP, port))
-		},
-		TLSHandshakeTimeout:    10 * time.Second,
-		ResponseHeaderTimeout:  15 * time.Second,
-		MaxResponseHeaderBytes: 256 << 10,
-	}
-	defer transport.CloseIdleConnections()
-
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-		Transport: transport,
-	}
-
-	req, err := http.NewRequest(http.MethodGet, bgURL, nil)
+	req, err := http.NewRequestWithContext(securenet.WithPinnedIPs(context.Background(), host, validIP), http.MethodGet, bgURL, nil)
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "Invalid URL")
 	}
-	req.Close = true
-	defer utils.ScheduleNetworkWorkingSetTrim()
-	resp, err := client.Do(req)
+	// Reuse pooled connections on backgroundValidationClient.
+	defer sysmem.ScheduleNetworkWorkingSetTrim()
+	resp, err := backgroundValidationClient.Do(req)
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "Failed to access background URL or returned non-success status")
 	}

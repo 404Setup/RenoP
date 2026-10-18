@@ -13,7 +13,7 @@ package updater
 import (
 	"errors"
 
-	"renop/internal/containerenv"
+	"renop/pkg/containerenv"
 )
 
 // ErrContainerManaged indicates that updates and restarts belong to the container runtime.

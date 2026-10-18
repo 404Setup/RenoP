@@ -97,10 +97,23 @@ func persistenceDiagnostic(format string, args ...any) {
 }
 
 func logHTTPFailure(c fiber.Ctx, state *core.AppState, details string) {
+	persistenceDiagnostic("%s", truncateDiagnostic(redactDiagnostic(details)))
 	username, operator, method, session, ip := ExtractAuthDetails(c, state)
 	Log(state, &core.AuditLogEntry{Kind: "system", Severity: "error", Trigger: "http",
 		Username: username, Operator: operator, Action: ActionSystemHTTPError, Details: details,
 		AuthMethod: method, SessionID: session, IP: ip})
+}
+
+func LogSystemFailure(state *core.AppState, operation, details string) {
+	persistenceDiagnostic("%s: %s", operation, truncateDiagnostic(redactDiagnostic(details)))
+	Log(state, &core.AuditLogEntry{Kind: "system", Severity: "error", Trigger: "system", Operator: "system",
+		Action: ActionSystemLog, Details: operation + ": " + details})
+}
+
+func SetHTTPFailure(c fiber.Ctx, operation string, err error) {
+	if err != nil {
+		c.Locals("renop.http.failure", operation+": "+err.Error())
+	}
 }
 
 // HTTPDiagnostics records server failures returned directly by route handlers.
@@ -108,7 +121,16 @@ func HTTPDiagnostics(state *core.AppState) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		err := c.Next()
 		if err == nil && c.Response().StatusCode() >= 500 {
-			logHTTPFailure(c, state, fmt.Sprintf("%s %s returned HTTP %d", c.Method(), c.Path(), c.Response().StatusCode()))
+			details := fmt.Sprintf("%s %s returned HTTP %d", c.Method(), c.Path(), c.Response().StatusCode())
+			if cause, ok := c.Locals("renop.http.failure").(string); ok {
+				details += ": " + cause
+			} else if !c.Response().IsBodyStream() {
+				body := c.Response().Body()
+				if len(body) > 0 && len(body) <= 4096 && strings.HasPrefix(string(c.Response().Header.ContentType()), "text/") {
+					details += ": " + string(body)
+				}
+			}
+			logHTTPFailure(c, state, details)
 		}
 		return err
 	}

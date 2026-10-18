@@ -77,8 +77,9 @@ URL allowlist; package-controlled HTML and unsafe links are never activated.
 
 ## Authentication and authorization
 
-npm clients may use Basic authentication with an account password or API Token, or an API Token as `_authToken`.
-Bearer API Token scopes are intersected with the account's current permissions and optional exact repository, package,
+npm clients may use Basic authentication with an API token as the password, or an API token as `_authToken`. Account
+passwords are not accepted by Basic. Bearer API Token scopes are intersected with the account's current permissions and
+optional exact repository, package,
 or team targets. Publication still requires an existing package and L1 or higher; package metadata and unpublish need
 L2, team changes need L3, and ownership or package deletion needs L4.
 

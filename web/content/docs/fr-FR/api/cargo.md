@@ -37,7 +37,8 @@ RenoP implémente les spécifications Cargo Registry et Sparse Index.
 
 - **Chemin** : `PUT /{repo}/api/v1/crates/new`
 - **Authentification** : Token dans `Authorization: <token>`.
-- **Corps** : longueur JSON sur 4 octets, métadonnées JSON, puis archive binaire `.crate`.
+- **Corps** : longueur JSON sur 4 octets en petit-boutiste, métadonnées JSON, longueur de l’archive sur 4 octets en
+  petit-boutiste, puis contenu binaire `.crate`.
 - **Conflit de nom** : la première publication renvoie `409 Conflict` si le nom normalisé existe localement ou sur un
   miroir applicable. Une vérification amont indéterminée renvoie `503 Service Unavailable`.
 

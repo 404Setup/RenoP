@@ -22,7 +22,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 )
 
 func TestEnrichMavenArtifactDetailsProjectsFilesAndIntegrity(t *testing.T) {

@@ -12,6 +12,7 @@ package core
 
 import (
 	"sync/atomic"
+	"sync/v2"
 
 	"github.com/goccy/go-json"
 )
@@ -64,6 +65,10 @@ type SessionDetails struct {
 	Permissions  []AccessTokenPermission `json:"permissions"`
 	Routes       []Route                 `json:"routes"`
 	SessionToken string                  `json:"session_token"`
+	Profile      *UserProfile            `json:"profile,omitempty"`
+	UserID       string                  `json:"user_id,omitempty"`
+	Locale       string                  `json:"locale,omitempty"`
+	UnreadCount  *int64                  `json:"unread_count,omitempty"`
 }
 
 type LoginRequest struct {
@@ -72,6 +77,9 @@ type LoginRequest struct {
 }
 
 type Session struct {
+	RenewalMu              sync.Mutex
+	Environment            string
+	BoundEnvironment       atomic.Pointer[string]
 	OAuthGrant             *SessionOAuthGrant
 	AuthenticationSnapshot string
 	FidoCredentialID       []byte
@@ -82,24 +90,45 @@ type Session struct {
 	CreatedAt              int64
 	LastActive             atomic.Int64
 	LoginMethod            string
+	OS                     string
+	OSVersion              string
+	Browser                string
+	BrowserVersion         string
+	DeviceModel            string
+	Architecture           string
+}
+
+func (session *Session) AdvanceLastActive(lastActive int64) {
+	for previous := session.LastActive.Load(); previous < lastActive; previous = session.LastActive.Load() {
+		if session.LastActive.CompareAndSwap(previous, lastActive) {
+			return
+		}
+	}
 }
 
 // SessionDBDto is the database persistence representation of a session.
 type SessionDBDto struct {
-	PublicID     string `json:"public_id"`
-	SessionToken string `json:"session_token"`
-	Username     string `json:"username"`
-	IP           string `json:"ip"`
-	UserAgent    string `json:"user_agent"`
-	CreatedAt    int64  `json:"created_at"`
-	LastActive   int64  `json:"last_active"`
-	LoginMethod  string `json:"login_method"`
+	Environment    string `json:"environment,omitempty"`
+	PublicID       string `json:"public_id"`
+	SessionToken   string `json:"session_token"`
+	Username       string `json:"username"`
+	IP             string `json:"ip"`
+	UserAgent      string `json:"user_agent"`
+	CreatedAt      int64  `json:"created_at"`
+	LastActive     int64  `json:"last_active"`
+	LoginMethod    string `json:"login_method"`
+	OS             string `json:"os,omitempty"`
+	OSVersion      string `json:"os_version,omitempty"`
+	Browser        string `json:"browser,omitempty"`
+	BrowserVersion string `json:"browser_version,omitempty"`
+	DeviceModel    string `json:"device_model,omitempty"`
+	Architecture   string `json:"architecture,omitempty"`
 }
 
 // MarshalJSON snapshots atomic activity state for external cache serialization.
 func (s *Session) MarshalJSON() ([]byte, error) {
-	return json.MarshalOf(SessionDBDto{PublicID: s.PublicID, Username: s.Username, IP: s.IP,
-		UserAgent: s.UserAgent, CreatedAt: s.CreatedAt, LastActive: s.LastActive.Load(), LoginMethod: s.LoginMethod})
+	return json.MarshalOf(SessionDBDto{Environment: s.Environment, PublicID: s.PublicID, Username: s.Username, IP: s.IP,
+		UserAgent: s.UserAgent, CreatedAt: s.CreatedAt, LastActive: s.LastActive.Load(), LoginMethod: s.LoginMethod, OS: s.OS, OSVersion: s.OSVersion, Browser: s.Browser, BrowserVersion: s.BrowserVersion, DeviceModel: s.DeviceModel, Architecture: s.Architecture})
 }
 
 // UnmarshalJSON restores a session snapshot without copying atomic values.
@@ -109,22 +138,32 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	s.PublicID, s.Username, s.IP, s.UserAgent = dto.PublicID, dto.Username, dto.IP, dto.UserAgent
+	s.Environment = dto.Environment
 	s.CreatedAt, s.LoginMethod = dto.CreatedAt, dto.LoginMethod
+	s.OS, s.OSVersion = dto.OS, dto.OSVersion
+	s.Browser, s.BrowserVersion = dto.Browser, dto.BrowserVersion
+	s.DeviceModel, s.Architecture = dto.DeviceModel, dto.Architecture
 	s.LastActive.Store(dto.LastActive)
 	return nil
 }
 
 type SessionDto struct {
-	PublicID    string   `json:"public_id"`
-	Username    string   `json:"username"`
-	IP          string   `json:"ip"`
-	UserAgent   string   `json:"user_agent"`
-	CreatedAt   int64    `json:"created_at"`
-	LastActive  int64    `json:"last_active"`
-	ExpiresAt   int64    `json:"expires_at"`
-	Current     bool     `json:"current"`
-	LoginMethod string   `json:"login_method"`
-	RecentIPs   []string `json:"recent_ips,omitempty"`
+	PublicID       string   `json:"public_id"`
+	Username       string   `json:"username"`
+	IP             string   `json:"ip"`
+	UserAgent      string   `json:"user_agent"`
+	CreatedAt      int64    `json:"created_at"`
+	LastActive     int64    `json:"last_active"`
+	ExpiresAt      int64    `json:"expires_at"`
+	Current        bool     `json:"current"`
+	LoginMethod    string   `json:"login_method"`
+	RecentIPs      []string `json:"recent_ips,omitempty"`
+	OS             string   `json:"os,omitempty"`
+	OSVersion      string   `json:"os_version,omitempty"`
+	Browser        string   `json:"browser,omitempty"`
+	BrowserVersion string   `json:"browser_version,omitempty"`
+	DeviceModel    string   `json:"device_model,omitempty"`
+	Architecture   string   `json:"architecture,omitempty"`
 }
 
 // CurrentSessionID identifies the session attached to the current request.

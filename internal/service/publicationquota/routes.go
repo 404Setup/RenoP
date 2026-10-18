@@ -19,7 +19,11 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 const (
@@ -45,7 +49,7 @@ func quotaAPIError(c fiber.Ctx, err error) error {
 		status, code = fiber.StatusServiceUnavailable, "database_unavailable"
 	}
 	c.Set("X-Renop-Error-Code", code)
-	return c.Status(status).JSON(fiber.Map{"error": code})
+	return protohttp.WriteStatus(c, status, &pb.ErrorMessage{Error: code})
 }
 
 func authenticatedQuotaUser(c fiber.Ctx) (*config.User, error) {
@@ -88,7 +92,7 @@ func getOwnQuota(c fiber.Ctx, state *core.AppState) error {
 		return quotaAPIError(c, err)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(status)
+	return protohttp.Write(c, pbconv.FromPublicationQuotaStatus(status))
 }
 
 func getOwnerQuota(c fiber.Ctx, state *core.AppState, ownerType string) error {
@@ -114,7 +118,7 @@ func getOwnerQuota(c fiber.Ctx, state *core.AppState, ownerType string) error {
 		return quotaAPIError(c, err)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(status)
+	return protohttp.Write(c, pbconv.FromPublicationQuotaStatus(status))
 }
 
 func putOwnerQuota(c fiber.Ctx, state *core.AppState, ownerType string) error {
@@ -131,8 +135,12 @@ func putOwnerQuota(c fiber.Ctx, state *core.AppState, ownerType string) error {
 	if len(c.Body()) > 4096 {
 		return c.SendStatus(fiber.StatusRequestEntityTooLarge)
 	}
-	var override core.PublicationQuotaOverride
-	if err := c.Bind().Body(&override); err != nil || !validateQuotaOverride(override) {
+	var req pb.PublicationQuotaOverrideRequest
+	if err := protohttp.Read(c, &req); err != nil {
+		return quotaAPIError(c, core.ErrPublicationQuotaInvalid)
+	}
+	override := pbconv.FromPublicationQuotaOverrideRequest(&req)
+	if !validateQuotaOverride(override) {
 		return quotaAPIError(c, core.ErrPublicationQuotaInvalid)
 	}
 	subject := quotaSubjectFromRoute(c, ownerType)

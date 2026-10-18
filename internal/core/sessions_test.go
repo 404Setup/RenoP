@@ -11,11 +11,43 @@
 package core
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDeviceAccessReusesBoundedIPHistory(t *testing.T) {
+	state := NewAppState()
+	for index := range 12 {
+		state.RecordDeviceAccess("alice", "token", "browser", fmt.Sprintf("192.0.2.%d", index), int64(index+1))
+	}
+	key := "alice\x00token\x00browser"
+	record, ok := state.Inner.DeviceAccess.Load(key)
+	require.True(t, ok)
+	publicID := record.PublicID
+	state.RecordDeviceAccess("alice", "token", "browser", "192.0.2.5", 20)
+	record.mu.Lock()
+	require.Len(t, record.IPs, 10)
+	require.Equal(t, "192.0.2.5", record.IPs[0])
+	require.Equal(t, "192.0.2.11", record.IPs[1])
+	require.NotContains(t, record.IPs, "192.0.2.1")
+	record.mu.Unlock()
+	var workers sync.WaitGroup
+	for index := range 128 {
+		workers.Go(func() {
+			state.RecordDeviceAccess("alice", "token", "browser", "192.0.2.5", int64(21+index))
+		})
+	}
+	workers.Wait()
+	record.mu.Lock()
+	defer record.mu.Unlock()
+	require.Equal(t, publicID, record.PublicID)
+	require.Equal(t, int64(148), record.LastActive)
+	require.Len(t, record.IPs, 10)
+}
 
 func storeTestSession(state *AppState, secret, publicID, username string) {
 	s := &Session{

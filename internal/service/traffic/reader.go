@@ -13,10 +13,13 @@ package traffic
 import (
 	"errors"
 	"io"
+	"log"
 	"math"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 // ErrStreamTimeout is returned when a download connection is unresponsive for over 30 seconds.
@@ -24,15 +27,19 @@ var ErrStreamTimeout = errors.New("download stream timeout: inactive for over 30
 
 // DownloadSession maintains tracking information for one in-flight download stream.
 type DownloadSession struct {
-	Manager        *TrafficManager
-	Subject        string
-	FileKey        string
-	FileSize       int64
-	RequestedSize  int64
-	DeductedAmount int64
-	Multiplier     float64
-	IsMultiThread  bool
-	IsS3Redirect   bool
+	Manager           *TrafficManager
+	Subject           string
+	FileKey           string
+	FileSize          int64
+	RequestedSize     int64
+	DeductedAmount    int64
+	Multiplier        float64
+	IsMultiThread     bool
+	IsS3Redirect      bool
+	Network           string
+	NetworkMultiplier int64
+	Log               *pb.TrafficDeductionLog
+	stamps            map[string]poolStamp
 
 	bytesRead    atomic.Int64
 	lastActivity atomic.Int64
@@ -59,7 +66,11 @@ type trackingReadCloser struct {
 func (t *trackingReadCloser) Read(p []byte) (int, error) {
 	now := time.Now().UnixMilli()
 	last := t.session.lastActivity.Load()
-	if last > 0 && now-last > 30000 {
+	timeout := t.session.Manager.state.Inner.Config.Load().TrafficLimit.StreamTimeoutSeconds
+	if timeout <= 0 {
+		timeout = 30
+	}
+	if last > 0 && now-last > timeout*1000 {
 		return 0, ErrStreamTimeout
 	}
 
@@ -103,10 +114,26 @@ func (s *DownloadSession) onStreamFinish() {
 		if unusedQuota > 0 {
 			refundBytes := int64(math.Floor(0.80 * float64(unusedQuota)))
 			if refundBytes > 0 {
-				s.Manager.Refund(s.Subject, refundBytes)
+				pools := []poolChange{{subject: s.Subject, tier: s.Manager.EffectiveTier(s.Subject)}}
+				if s.Network != "" {
+					pools = append(pools, poolChange{subject: s.Network, tier: s.Manager.sharedTier(s.NetworkMultiplier)})
+				}
+				if s.Log != nil {
+					s.Log.DeductedBytes -= refundBytes
+				}
+				if err := s.Manager.accountDownload(pools, refundBytes, true, s.Log, s.stamps); err != nil {
+					log.Printf("Failed to refund download traffic: %v", err)
+				}
 			}
 			// Mark breakpoint resumption as revoked: client must restart download from byte 0
 			s.Manager.RevokeBreakpointResume(s.Subject, s.FileKey)
 		}
 	}
+}
+
+func (s *DownloadSession) CompleteBuffered() {
+	if s == nil || s.Manager == nil || s.DeductedAmount == 0 || s.IsS3Redirect {
+		return
+	}
+	s.closeOnce.Do(func() { s.bytesRead.Store(s.RequestedSize); s.onStreamFinish() })
 }

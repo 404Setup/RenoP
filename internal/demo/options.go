@@ -8,6 +8,8 @@
  * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
  */
 
+//go:build demo
+
 // Package demo owns isolated preset data, ephemeral authentication, and the demonstration write boundary.
 package demo
 
@@ -22,6 +24,7 @@ type Options struct {
 	Enabled    bool
 	Temporary  bool
 	UpdateUUID bool
+	UnixSocket string
 }
 
 // ParseOptions parses server-mode flags without touching data or starting services.
@@ -32,6 +35,7 @@ func ParseOptions(args []string) (Options, error) {
 	flags.BoolVar(&options.Enabled, "demo", false, "serve read-only preset data")
 	flags.BoolVar(&options.Temporary, "demo-temp", false, "allow demo settings and repository definitions to be saved")
 	flags.BoolVar(&options.UpdateUUID, "update-uuid", false, "scan and update legacy UUIDs across all tables to compact IDs")
+	flags.StringVar(&options.UnixSocket, "socket", "", "listen on unix domain socket")
 	if err := flags.Parse(args); err != nil {
 		return options, err
 	}

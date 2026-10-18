@@ -18,6 +18,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"renop/internal/storage/artifactpolicy"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,8 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
 	"renop/internal/service/gpg"
@@ -34,8 +37,8 @@ import (
 	"renop/internal/service/storage"
 	"renop/internal/service/updater"
 	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 // SetupChunkedUploadRoutes registers multi-part upload endpoints under /api/upload/chunked.
@@ -64,30 +67,20 @@ func authorizeStorageUpload(state *core.AppState, user *config.User, repo *confi
 	if repo == nil || user == nil {
 		return fiber.ErrForbidden
 	}
-	if repo.Engine().ManagedNative {
-		return storage.AuthorizeNativeUpload(state, user, repo, path)
+	proto, ok := storage.LookupProtocolByRepo(repo)
+	if !ok || !proto.Engine.DirectUpload || proto.AuthorizeDirectUpload == nil {
+		return fiber.ErrMethodNotAllowed
 	}
-	switch repo.NormalizedFormat() {
-	case config.RepositoryFormatMaven:
-		if storage.MavenMutationAuthorizer == nil {
-			return core.ErrDatabaseUnavailable
-		}
-		return storage.MavenMutationAuthorizer(state, user, repo, path, core.MavenPermissionPublish)
-	default:
-		if !repo.Engine().DirectUpload {
-			return fiber.ErrMethodNotAllowed
-		}
-		if !user.CheckUpdatePermission(repo.Name) {
-			return fiber.ErrForbidden
-		}
-		return nil
-	}
+	return proto.AuthorizeDirectUpload(state, user, repo, path)
 }
 
 func storageUploadAuthorizationError(c fiber.Ctx, err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, artifactpolicy.ErrDisallowed):
+		c.Set("X-Renop-Error-Code", "artifact_disallowed")
+		return jsonErr(c, fiber.StatusBadRequest, artifactpolicy.ErrDisallowed.Error())
 	case errors.Is(err, core.ErrMavenDomainUnverified):
 		return jsonErr(c, fiber.StatusConflict, "Maven domain must be verified before publication")
 	case errors.Is(err, core.ErrDatabaseUnavailable):
@@ -181,11 +174,13 @@ func handleInit(c fiber.Ctx, state *core.AppState, mgr *Manager) error {
 		if err := authorizeStorageUpload(state, user, repo, sanitized); err != nil {
 			return storageUploadAuthorizationError(c, err)
 		}
-		if err := storage.RequireMavenUploadCaptcha(c, state, repo, sanitized); err != nil {
-			return err
+		proto, _ := storage.LookupProtocolByRepo(repo)
+		if proto.UploadChallenge != nil {
+			if err := proto.UploadChallenge(c, state, repo, sanitized); err != nil {
+				return err
+			}
 		}
-		isMaven := repo.NormalizedFormat() == config.RepositoryFormatMaven
-		if _, isSignature := gpg.ArtifactForDetachedSignature(filepath.ToSlash(localFilePath)); isMaven && isSignature && req.GetSize() > gpg.MaxDetachedSignatureSize {
+		if _, isSignature := gpg.ArtifactForDetachedSignature(filepath.ToSlash(localFilePath)); proto.Engine.GPG && isSignature && req.GetSize() > gpg.MaxDetachedSignatureSize {
 			return jsonErr(c, fiber.StatusRequestEntityTooLarge, "GPG detached signature exceeds the size limit")
 		}
 
@@ -203,7 +198,7 @@ func handleInit(c fiber.Ctx, state *core.AppState, mgr *Manager) error {
 		if !status.CanAllocateDiskSpace(state, uint64(estimated)) {
 			return jsonErr(c, fiber.StatusInsufficientStorage, "Insufficient disk space to upload file")
 		}
-		generateChecksums = isMaven && req.GetGenerateChecksums()
+		generateChecksums = proto.GeneratesCompanionChecksums && req.GetGenerateChecksums()
 		if filename == "" {
 			filename = filepath.Base(sanitized)
 		}
@@ -218,7 +213,7 @@ func handleInit(c fiber.Ctx, state *core.AppState, mgr *Manager) error {
 				"Uploaded file must be a .br or .zip package")
 		}
 		reqSpace := updater.EstimateUploadedPackageDiskSpace(filename, req.GetSize())
-		if updater.CanAllocateDiskSpace != nil && !updater.CanAllocateDiskSpace(uint64(reqSpace)) {
+		if !status.CanAllocateDiskSpace(nil, uint64(reqSpace)) {
 			return updater.WriteAPIError(c, fiber.StatusInsufficientStorage, updater.APIErrorInsufficientSpace,
 				"Insufficient disk space to upload update package")
 		}
@@ -240,8 +235,8 @@ func handleInit(c fiber.Ctx, state *core.AppState, mgr *Manager) error {
 	if err != nil {
 		return jsonErr(c, fiber.StatusInternalServerError, err.Error())
 	}
-	sess.SignatureExpected = repository != nil &&
-		repository.NormalizedFormat() == config.RepositoryFormatMaven && req.GetGpgSignatureExpected()
+	proto, _ := storage.LookupProtocolByRepo(repository)
+	sess.SignatureExpected = repository != nil && proto.Engine.GPG && req.GetGpgSignatureExpected()
 
 	return protohttp.Write(c, &pb.ChunkedUploadInitResponse{
 		UploadId:   sess.ID,
@@ -254,8 +249,8 @@ func handleInit(c fiber.Ctx, state *core.AppState, mgr *Manager) error {
 func handlePutChunk(c fiber.Ctx, mgr *Manager) error {
 	user := auth.GetUser(c)
 	if user == nil || user.Username == "" || user.Username == "guest" {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
 		}
 		return jsonErr(c, fiber.StatusUnauthorized, "Unauthorized")
 	}
@@ -264,22 +259,22 @@ func handlePutChunk(c fiber.Ctx, mgr *Manager) error {
 	indexStr := c.Params("index")
 	index, err := strconv.Atoi(indexStr)
 	if err != nil || index < 0 {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
 		}
 		return jsonErr(c, fiber.StatusBadRequest, "Invalid chunk index")
 	}
 
 	sess, ok := mgr.Get(id)
 	if !ok {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
 		}
 		return jsonErr(c, fiber.StatusNotFound, "Upload session not found")
 	}
 	if !sess.OwnedBy(user.Username) {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
 		}
 		return jsonErr(c, fiber.StatusForbidden, "Forbidden")
 	}
@@ -396,8 +391,11 @@ func completeStorage(c fiber.Ctx, state *core.AppState, sess *Session) error {
 	fileSize := sess.TotalSize
 	modTime := time.Now().UnixNano()
 
-	if repo.Engine().NativeFileLayout {
+	proto, _ := storage.LookupProtocolByRepo(repo)
+	if !proto.GeneratesCompanionChecksums {
 		sess.GenerateChecksums = false
+	}
+	if !proto.Engine.GPG {
 		sess.SignatureExpected = false
 	}
 	if sess.GenerateChecksums {
@@ -427,8 +425,10 @@ func completeStorage(c fiber.Ctx, state *core.AppState, sess *Session) error {
 	if err != nil {
 		sess.Abort()
 		log.Printf("[upload] completeStorage failed for %s: %v", localFilePath, err)
-		if repo.Engine().ManagedNative {
-			return storage.NativeErrorResponse(c, err)
+		if proto.FormatUploadError != nil {
+			if handled, resp := proto.FormatUploadError(c, err); handled {
+				return resp
+			}
 		}
 		if errors.Is(err, core.ErrRepositoryCapacity) || errors.Is(err, core.ErrPublicationFileLimit) || errors.Is(err, core.ErrPublicationByteLimit) ||
 			errors.Is(err, core.ErrPublicationCountLimit) {
@@ -503,7 +503,7 @@ func completeUpdater(c fiber.Ctx, sess *Session) error {
 	}
 
 	reqSpace := updater.EstimateUploadedPackageDiskSpace(sess.Filename, sess.TotalSize)
-	if updater.CanAllocateDiskSpace != nil && !updater.CanAllocateDiskSpace(uint64(reqSpace)) {
+	if !status.CanAllocateDiskSpace(nil, uint64(reqSpace)) {
 		sess.Abort()
 		return updater.WriteAPIError(c, fiber.StatusInsufficientStorage, updater.APIErrorInsufficientSpace,
 			"Insufficient disk space to upload update package")
@@ -526,6 +526,7 @@ func completeUpdater(c fiber.Ctx, sess *Session) error {
 	sess.MarkCompleted()
 
 	if err != nil {
+		updater.DiscardVerificationFailure(err)
 		_, _, publicError := updater.PackageAPIError(err)
 		updater.SetError(publicError)
 		log.Printf("[Updater] Failed to process chunked offline update package: %v", err)

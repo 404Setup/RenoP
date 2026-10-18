@@ -17,7 +17,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"golang.org/x/net/publicsuffix"
 

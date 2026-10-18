@@ -1,0 +1,161 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+message TrafficTierDto {
+  double limit_mb = 1;
+  double remaining_mb = 2;
+  double used_mb = 3;
+  bool enabled = 4;
+}
+
+message TrafficQuotaStatus {
+  string subject_type = 1;
+  string subject_key = 2;
+  bool unlimited = 3;
+  TrafficTierDto hourly = 4;
+  TrafficTierDto daily = 5;
+  TrafficTierDto monthly = 6;
+  double recovery_amount_mb = 7;
+  int64 recovery_interval_s = 8;
+  double multi_thread_multiplier = 9;
+}
+
+message TrafficQuotaUserOverrideRequest {
+  optional double hourly_limit_mb = 1;
+  optional double daily_limit_mb = 2;
+  optional double monthly_limit_mb = 3;
+  optional bool hourly_enabled = 4;
+  optional bool daily_enabled = 5;
+  optional bool monthly_enabled = 6;
+  optional double recovery_amount_mb = 7;
+  optional int64 recovery_interval_s = 8;
+  optional bool unlimited = 9;
+}
+
+message TrafficTierConfig {
+  double hourly_limit_mb = 1;
+  double daily_limit_mb = 2;
+  double monthly_limit_mb = 3;
+  bool hourly_enabled = 4;
+  bool daily_enabled = 5;
+  bool monthly_enabled = 6;
+  double recovery_amount_mb = 7;
+  int64 recovery_interval_s = 8;
+}
+
+message EnhancedTrafficConfig {
+  bool enabled = 1;
+  uint32 anonymous_percent = 2;
+  uint32 ipv4_slash24 = 3;
+  uint32 ipv4_slash23 = 4;
+  uint32 ipv4_slash16 = 5;
+}
+
+message TrafficLimitConfig {
+  TrafficTierConfig unauthenticated = 1;
+  TrafficTierConfig authenticated = 2;
+  double multi_thread_multiplier = 3;
+  int64 stream_timeout_seconds = 4;
+  EnhancedTrafficConfig enhanced = 5;
+}
+
+message TrafficDeductionLog {
+  string id = 1;
+  string user_id = 2;
+  string username = 3;
+  string ip = 4;
+  string file = 5;
+  string repository = 6;
+  string path = 7;
+  int64 deducted_bytes = 8;
+  int64 threads = 9;
+  bool resumed = 10;
+  int64 created_at = 11;
+}
+
+message TrafficLogList {
+  repeated TrafficDeductionLog logs = 1;
+  string next_cursor = 2;
+}
+
+message TrafficResetCard {
+  string id = 1;
+  string kind = 2;
+  bool automatic = 3;
+  int64 expires_at = 4;
+  uint32 penalties = 5;
+  int64 hourly_bytes = 6;
+  int64 daily_bytes = 7;
+  int64 monthly_bytes = 8;
+  int64 extra_validity_seconds = 9;
+  int64 file_limit = 10;
+  int64 byte_limit = 11;
+  int64 publication_limit = 12;
+  bool used = 13;
+  int64 used_at = 14;
+  string owner_username = 15;
+  bool claimed = 16;
+  bool has_key = 17;
+}
+
+message TrafficResetCardAssignRequest {
+  string username = 1;
+}
+
+message TrafficResetCardActionResponse {
+  TrafficResetCard card = 1;
+  string cdkey = 2;
+  bool revoked = 3;
+}
+
+message TrafficResetCardRequest {
+  TrafficResetCard card = 1;
+  string username = 2;
+  bool all_users = 3;
+  bool cdkey = 4;
+}
+
+message TrafficResetCardList {
+  repeated TrafficResetCard cards = 1;
+  string cdkey = 2;
+}
+
+message TrafficResetCardClaim {
+  string cdkey = 1;
+  bool confirm = 2;
+}
+
+message TrafficResetBenefit {
+  string kind = 1;
+  int64 expires_at = 2;
+  int64 hourly_bytes = 3;
+  int64 daily_bytes = 4;
+  int64 monthly_bytes = 5;
+  int64 file_limit = 6;
+  int64 byte_limit = 7;
+  int64 publication_limit = 8;
+}
+
+message TrafficSubjectState {
+  int64 used_hour = 1;
+  int64 used_day = 2;
+  int64 used_month = 3;
+  int64 hour_started_at = 4;
+  int64 day_started_at = 5;
+  int64 month_started_at = 6;
+  int64 recovered_at = 7;
+  int64 risk_started_at = 8;
+  int64 flagged_at = 9;
+  int64 clean_started_at = 10;
+  int64 observation_until = 11;
+  repeated uint32 penalty_factors = 12;
+  uint32 active_penalties = 13;
+  bool anonymous_risk = 14;
+  repeated TrafficResetBenefit benefits = 15;
+  uint64 hour_reset = 16;
+  uint64 day_reset = 17;
+  uint64 month_reset = 18;
+}

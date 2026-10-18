@@ -37,10 +37,19 @@ func initUserAvatarTable(db *sql.DB, binaryType string) error {
 	return err
 }
 
+func validAvatarContentType(ct string) bool {
+	switch ct {
+	case "image/webp", "image/png", "image/jpeg", "image/gif", "image/avif", "image/jxl":
+		return true
+	default:
+		return false
+	}
+}
+
 func validUserAvatar(avatar *core.UserAvatar) bool {
 	if avatar == nil || avatar.Size <= 0 || avatar.Size != int64(len(avatar.Data)) ||
 		avatar.Size > int64(config.MaxAvatarMaxSizeBytes) || avatar.UpdatedAt <= 0 ||
-		avatar.ContentType != "image/png" && avatar.ContentType != "image/jpeg" || len(avatar.SHA256) != 64 {
+		!validAvatarContentType(avatar.ContentType) || len(avatar.SHA256) != 64 {
 		return false
 	}
 	decoded, err := hex.DecodeString(avatar.SHA256)

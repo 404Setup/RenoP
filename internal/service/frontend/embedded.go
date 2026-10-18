@@ -24,9 +24,9 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"renop/internal/cache"
 	"renop/internal/core"
 	"renop/internal/utils"
+	"renop/pkg/cache"
 )
 
 var (

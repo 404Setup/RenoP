@@ -305,3 +305,89 @@ func TestPostgresNPMPackageIntegration(t *testing.T) {
 	require.Len(t, readerPackages, 1)
 	require.Equal(t, "1.0.0", readerPackages[0].LatestVersion)
 }
+
+func TestNPMPNPRAndMirrorArtifactPersistence(t *testing.T) {
+	db := newMavenDB(t)
+	require.NoError(t, db.SaveToken(&core.AccessToken{Name: "alice", Permissions: []string{"base"}}))
+	now := time.Now().UnixMilli()
+	_, err := db.CreateNPMPackage("npm", "pnpr-demo", "alice", false, now)
+	require.NoError(t, err)
+
+	manifest := `{"name":"pnpr-demo","version":"1.0.0"}`
+	require.NoError(t, db.RecordNPMPublication(&core.NPMPackage{
+		Repository: "npm", Name: "pnpr-demo", UpdatedAt: now + 1,
+	}, &core.NPMVersion{
+		Repository: "npm", Package: "pnpr-demo", Version: "1.0.0", ManifestJSON: manifest,
+		Publisher: "alice", TarballPath: "pnpr-demo/-/pnpr-demo-1.0.0.tgz",
+		Shasum: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Integrity: "sha512-tgz",
+		Size: 100, Signed: false, CreatedAt: now + 1,
+	}, map[string]string{"latest": "1.0.0"}, "alice"))
+
+	pending, err := db.ListPendingNPMPNPRVersions("npm", 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, "pnpr-demo", pending[0].Package)
+	assert.Equal(t, "1.0.0", pending[0].Version)
+
+	require.NoError(t, db.UpdateNPMPNPRMetadata("npm", "pnpr-demo", "1.0.0",
+		"pnpr-demo/-/pnpr-demo-1.0.0.tar.zst", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "sha512-tar",
+		512, 128, true))
+
+	pendingAfter, err := db.ListPendingNPMPNPRVersions("npm", 10)
+	require.NoError(t, err)
+	assert.Empty(t, pendingAfter)
+
+	details, err := db.GetNPMPackageDetails("npm", "pnpr-demo", "alice")
+	require.NoError(t, err)
+	require.Len(t, details.Versions, 1)
+	assert.True(t, details.Versions[0].PNPRReady)
+	assert.Equal(t, "pnpr-demo/-/pnpr-demo-1.0.0.tar.zst", details.Versions[0].PNPRPath)
+	assert.Equal(t, "sha512-tar", details.Versions[0].TarIntegrity)
+	assert.Equal(t, int64(512), details.Versions[0].TarSize)
+	assert.Equal(t, int64(128), details.Versions[0].ZstSize)
+
+	// Signed versions must never be returned by ListPendingNPMPNPRVersions.
+	require.NoError(t, db.RecordNPMPublication(&core.NPMPackage{
+		Repository: "npm", Name: "pnpr-demo", UpdatedAt: now + 2,
+	}, &core.NPMVersion{
+		Repository: "npm", Package: "pnpr-demo", Version: "1.0.1", ManifestJSON: manifest,
+		Publisher: "alice", TarballPath: "pnpr-demo/-/pnpr-demo-1.0.1.tgz",
+		Shasum: "cccccccccccccccccccccccccccccccccccccccc", Integrity: "sha512-signed",
+		Size: 200, Signed: true, CreatedAt: now + 2,
+	}, nil, "alice"))
+	pendingSignedCheck, err := db.ListPendingNPMPNPRVersions("npm", 10)
+	require.NoError(t, err)
+	assert.Empty(t, pendingSignedCheck)
+
+	// Mirror artifact refresh preserves existing pnpr columns and updates upstream origin.
+	err = db.RecordNPMMirrorPublication(&core.NPMPackage{
+		Repository: "npm", Name: "mirrored-pnpr", Mirrored: true, UpdatedAt: now + 3,
+	}, []*core.NPMVersion{{
+		Repository: "npm", Package: "mirrored-pnpr", Version: "2.0.0",
+		ManifestJSON:    `{"name":"mirrored-pnpr","version":"2.0.0"}`,
+		TarballPath:     "mirrored-pnpr/-/mirrored-pnpr-2.0.0.tgz",
+		UpstreamTarball: "https://upstream.example/mirrored-pnpr/-/mirrored-pnpr-2.0.0.tar",
+		UpstreamIsPNPR:  true,
+		CreatedAt:       now + 3,
+	}}, map[string]string{"latest": "2.0.0"})
+	require.NoError(t, err)
+	require.NoError(t, db.UpdateNPMMirrorArtifact("npm", "mirrored-pnpr", "2.0.0",
+		"dddddddddddddddddddddddddddddddddddddddd", "sha512-synth", 256,
+		"mirrored-pnpr/-/mirrored-pnpr-2.0.0.tar.zst",
+		"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "sha512-rawtar", 1024, 300, true, true))
+
+	mirroredDetails, err := db.GetNPMPackageDetails("npm", "mirrored-pnpr", "alice")
+	require.NoError(t, err)
+	require.Len(t, mirroredDetails.Versions, 1)
+	assert.True(t, mirroredDetails.Versions[0].UpstreamIsPNPR)
+	assert.True(t, mirroredDetails.Versions[0].PNPRReady)
+	assert.Equal(t, "sha512-synth", mirroredDetails.Versions[0].Integrity)
+	assert.Equal(t, "sha512-rawtar", mirroredDetails.Versions[0].TarIntegrity)
+
+	// Unpublish clears pnpr_ready.
+	_, err = db.UnpublishNPMVersion("npm", "pnpr-demo", "1.0.0", "alice", 0)
+	require.NoError(t, err)
+	afterUnpub, err := db.GetNPMPackageDetails("npm", "pnpr-demo", "alice")
+	require.NoError(t, err)
+	assert.False(t, afterUnpub.Versions[0].PNPRReady)
+}

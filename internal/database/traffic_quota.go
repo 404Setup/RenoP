@@ -20,7 +20,7 @@ import (
 
 // GetTrafficQuotaUserOverride retrieves a user's traffic quota overrides if present.
 func (db *DB) GetTrafficQuotaUserOverride(username string) (*core.TrafficQuotaUserOverride, error) {
-	if db == nil || db.SQLDB == nil {
+	if db == nil || (db.SQLDB == nil && db.ClickHouse == nil) {
 		return nil, core.ErrDatabaseUnavailable
 	}
 	username = strings.ToLower(strings.TrimSpace(username))
@@ -63,7 +63,7 @@ func (db *DB) GetTrafficQuotaUserOverride(username string) (*core.TrafficQuotaUs
 
 // SetTrafficQuotaUserOverride inserts or updates a user's traffic quota overrides.
 func (db *DB) SetTrafficQuotaUserOverride(username string, override *core.TrafficQuotaUserOverride, updatedAt int64) error {
-	if db == nil || db.SQLDB == nil {
+	if db == nil || (db.SQLDB == nil && db.ClickHouse == nil) {
 		return core.ErrDatabaseUnavailable
 	}
 	if override == nil {
@@ -116,6 +116,14 @@ func (db *DB) SetTrafficQuotaUserOverride(username string, override *core.Traffi
 			 unlimited = VALUES(unlimited),
 			 updated_at = VALUES(updated_at)
 		`
+	} else if db.Dialect.Name() == "clickhouse" {
+		query = `
+			INSERT INTO traffic_quota_user_overrides
+			(username, hourly_limit_bytes, daily_limit_bytes, monthly_limit_bytes,
+			 hourly_enabled, daily_enabled, monthly_enabled,
+			 recovery_amount_bytes, recovery_interval_s, unlimited, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`
 	}
 
 	_, err := db.Exec(query,
@@ -136,7 +144,7 @@ func (db *DB) SetTrafficQuotaUserOverride(username string, override *core.Traffi
 
 // DeleteTrafficQuotaUserOverride removes any override for a user.
 func (db *DB) DeleteTrafficQuotaUserOverride(username string) error {
-	if db == nil || db.SQLDB == nil {
+	if db == nil || (db.SQLDB == nil && db.ClickHouse == nil) {
 		return core.ErrDatabaseUnavailable
 	}
 	username = strings.ToLower(strings.TrimSpace(username))

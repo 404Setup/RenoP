@@ -29,7 +29,7 @@ import (
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/mail"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func TestMailAccountDisableDuringStatusCheckNeverResends(t *testing.T) {

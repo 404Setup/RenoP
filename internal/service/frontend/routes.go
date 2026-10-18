@@ -13,6 +13,7 @@ package frontend
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"renop/pkg/hex"
 
 	"github.com/gofiber/fiber/v3"
@@ -38,6 +39,8 @@ func ServeIndex(c fiber.Ctx, state *core.AppState) error {
 
 	c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
 	c.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https: http:; img-src * data: blob:;")
+	hash := GetAssetsHash()
+	c.Set(fiber.HeaderLink, fmt.Sprintf("</css/style.css?v=%s>; rel=preload; as=style, </js/main.js?v=%s>; rel=modulepreload, </svg/logo.svg>; rel=prefetch; as=image", hash, hash))
 	setFrontendIndexCacheHeaders(c)
 	c.Set(fiber.HeaderETag, etag)
 

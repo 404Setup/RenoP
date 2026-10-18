@@ -1,0 +1,56 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+message GpgKeyReferenceRequest {
+  string key_id = 1;
+}
+
+message GpgKeyDto {
+  string fingerprint = 1;
+  string key_id = 2;
+  string primary_identity = 3;
+  int64 key_created_at = 4;
+  int64 key_expires_at = 5;
+  int64 added_at = 6;
+  int64 refreshed_at = 7;
+}
+
+message GpgKeyList {
+  repeated GpgKeyDto keys = 1;
+}
+
+message GpgSignatureDetails {
+  string repository = 1;
+  string artifact_path = 2;
+  string fingerprint = 3;
+  string key_id = 4;
+  string primary_identity = 5;
+  string uploader = 6;
+  int64 signature_created_at = 7;
+  int64 verified_at = 8;
+  string hash_algorithm = 9;
+  string public_key_algorithm = 10;
+}
+
+message GpgReleaseDto {
+  string id = 1;
+  string repository = 2;
+  string artifact_path = 3;
+  string status = 4;
+  string failure_reason = 5;
+  bool signed = 6;
+  bool require_signature = 7;
+  int64 created_at = 8;
+  int64 updated_at = 9;
+  int64 completed_at = 10;
+}
+
+message GpgReleaseList {
+  repeated GpgReleaseDto releases = 1;
+  int32 total = 2;
+  int32 limit = 3;
+  int32 offset = 4;
+}

@@ -119,6 +119,14 @@ tags:
 # ---------------------------------------------------------------------------
 components:
   securitySchemes:
+    oauthClientBasic:
+      type: http
+      scheme: basic
+      description: OAuth confidential client ID and secret, only for the OAuth token and revocation endpoints.
+    oauthAccessToken:
+      type: http
+      scheme: bearer
+      description: Fifteen-minute OAuth access token, usable only for OAuth user information; not a RenoP API token.
     mailTicket:
       type: apiKey
       in: header
@@ -143,6 +151,15 @@ components:
         permissions. Query-string credentials and `Authorization: Session` are rejected.
 
   parameters:
+    SecurityVerification:
+      name: X-Renop-Security-Verification
+      in: header
+      required: false
+      schema: { type: string }
+      description: |
+        Single-use proof issued by POST /api/auth/profile/security/verify, required for token mutations when MFA is
+        enabled. Bound to the account, browser session, security snapshot, method, path and original request bytes;
+        expires after one minute. A recent login alone does not replace second-factor verification.
     RepoName:
       name: repo_name
       in: path
@@ -264,6 +281,14 @@ components:
         default: 0
 
   responses:
+    SecurityVerificationRequired:
+      description: Fresh second-factor verification is required before this mutation. Nothing has been changed.
+      headers:
+        X-Renop-Error-Code:
+          schema: { type: string, enum: [ SECURITY_VERIFICATION_REQUIRED ] }
+      content:
+        application/x-protobuf:
+          schema: { $ref: '#/components/schemas/ErrorBody' }
     PlainUnauthorized:
       description: Not authenticated or credentials are invalid.
       content:
@@ -317,6 +342,234 @@ components:
             $ref: "#/components/schemas/ErrorBody"
 
   schemas:
+    OAuthServerSettings:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthServerSettings
+      properties:
+        enabled: { type: boolean, default: false }
+        issuer: { type: string, maxLength: 2048 }
+    OAuthClientMetadata:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthClientMetadata
+      required: [ name, website_url, privacy_url, redirect_uris, scopes ]
+      properties:
+        name: { type: string, maxLength: 144 }
+        description: { type: string, maxLength: 2048 }
+        website_url: { type: string, format: uri }
+        privacy_url: { type: string, format: uri }
+        redirect_uris: { type: array, minItems: 1, maxItems: 8, uniqueItems: true, items: { type: string, format: uri } }
+        scopes: { type: array, minItems: 1, maxItems: 2, uniqueItems: true, items: { type: string, enum: [ profile, email ] } }
+        public_client: { type: boolean }
+    OAuthApplication:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthApplication
+      properties:
+        id: { type: string, format: uuid }
+        owner_id: { type: string, format: uuid }
+        revision: { type: integer, format: int64 }
+        approved: { $ref: '#/components/schemas/OAuthClientMetadata' }
+        pending: { $ref: '#/components/schemas/OAuthClientMetadata' }
+        disabled: { type: boolean }
+        secret_configured: { type: boolean }
+        created_at: { type: integer, format: int64 }
+    OAuthApplicationRequest:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthApplicationRequest
+      properties:
+        metadata: { $ref: '#/components/schemas/OAuthClientMetadata' }
+        revision: { type: integer, format: int64 }
+    OAuthApplicationResult:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthApplicationResult
+      properties:
+        application: { $ref: '#/components/schemas/OAuthApplication' }
+        client_secret: { type: string, description: Shown only once after confidential client registration or secret rotation. }
+    OAuthApplicationList:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthApplicationList
+      properties:
+        applications: { type: array, maxItems: 2048, items: { $ref: '#/components/schemas/OAuthApplication' } }
+    OAuthApplicationAction:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthApplicationAction
+      properties:
+        revision: { type: integer, format: int64 }
+        action: { type: string, enum: [ approve, reject, disable, delete, rotate ] }
+    OAuthAuthorizationDetails:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthAuthorizationDetails
+      properties:
+        application: { $ref: '#/components/schemas/OAuthClientMetadata' }
+        client_id: { type: string, format: uuid }
+        revision: { type: integer, format: int64 }
+        scopes: { type: array, items: { type: string } }
+        intent: { type: string, description: Single-use five-minute browser-session-bound consent capability. }
+        redirect_uri: { type: string, format: uri }
+    OAuthConsentRequest:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthConsentRequest
+      properties:
+        intent: { type: string }
+        approved: { type: boolean }
+    OAuthRedirect:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthRedirect
+      properties:
+        location: { type: string, format: uri }
+    OAuthGrant:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthGrant
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string, format: uuid }
+        application_name: { type: string }
+        scopes: { type: array, items: { type: string } }
+        created_at: { type: integer, format: int64 }
+        expires_at: { type: integer, format: int64 }
+    OAuthGrantList:
+      type: object
+      x-protobuf-message: renop.api.v1.OAuthGrantList
+      properties:
+        grants: { type: array, maxItems: 64, items: { $ref: '#/components/schemas/OAuthGrant' } }
+    TrafficTierDto:
+      type: object
+      properties:
+        limit_mb: { type: number, format: double }
+        remaining_mb: { type: number, format: double }
+        used_mb: { type: number, format: double }
+        enabled: { type: boolean }
+    TrafficQuotaStatus:
+      type: object
+      properties:
+        subject_type: { type: string }
+        subject_key: { type: string }
+        unlimited: { type: boolean }
+        hourly: { $ref: '#/components/schemas/TrafficTierDto' }
+        daily: { $ref: '#/components/schemas/TrafficTierDto' }
+        monthly: { $ref: '#/components/schemas/TrafficTierDto' }
+        recovery_amount_mb: { type: number, format: double }
+        recovery_interval_s: { type: integer, format: int64 }
+        multi_thread_multiplier: { type: number, format: double }
+    TrafficQuotaUserOverrideRequest:
+      type: object
+      properties:
+        hourly_limit_mb: { type: number, format: double }
+        daily_limit_mb: { type: number, format: double }
+        monthly_limit_mb: { type: number, format: double }
+        hourly_enabled: { type: boolean }
+        daily_enabled: { type: boolean }
+        monthly_enabled: { type: boolean }
+        recovery_amount_mb: { type: number, format: double }
+        recovery_interval_s: { type: integer, format: int64 }
+        unlimited: { type: boolean }
+    TrafficTierConfig:
+      type: object
+      properties:
+        hourly_limit_mb: { type: number, format: double }
+        daily_limit_mb: { type: number, format: double }
+        monthly_limit_mb: { type: number, format: double }
+        hourly_enabled: { type: boolean }
+        daily_enabled: { type: boolean }
+        monthly_enabled: { type: boolean }
+        recovery_amount_mb: { type: number, format: double }
+        recovery_interval_s: { type: integer, format: int64 }
+    EnhancedTrafficConfig:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        anonymous_percent: { type: integer, format: int32 }
+        ipv4_slash24: { type: integer, format: int32 }
+        ipv4_slash23: { type: integer, format: int32 }
+        ipv4_slash16: { type: integer, format: int32 }
+    TrafficLimitConfig:
+      type: object
+      properties:
+        unauthenticated: { $ref: '#/components/schemas/TrafficTierConfig' }
+        authenticated: { $ref: '#/components/schemas/TrafficTierConfig' }
+        multi_thread_multiplier: { type: number, format: double }
+        stream_timeout_seconds: { type: integer, format: int64 }
+        enhanced: { $ref: '#/components/schemas/EnhancedTrafficConfig' }
+    TrafficDeductionLog:
+      type: object
+      properties:
+        id: { type: string }
+        user_id: { type: string }
+        username: { type: string }
+        ip: { type: string }
+        file: { type: string }
+        repository: { type: string }
+        path: { type: string }
+        deducted_bytes: { type: integer, format: int64 }
+        threads: { type: integer, format: int64 }
+        resumed: { type: boolean }
+        created_at: { type: integer, format: int64 }
+    TrafficLogList:
+      type: object
+      properties:
+        logs: { type: array, items: { $ref: '#/components/schemas/TrafficDeductionLog' } }
+        next_cursor: { type: string }
+    TrafficResetCard:
+      type: object
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        automatic: { type: boolean }
+        expires_at: { type: integer, format: int64 }
+        penalties: { type: integer, format: int32 }
+        hourly_bytes: { type: integer, format: int64 }
+        daily_bytes: { type: integer, format: int64 }
+        monthly_bytes: { type: integer, format: int64 }
+        extra_validity_seconds: { type: integer, format: int64 }
+        file_limit: { type: integer, format: int64 }
+        byte_limit: { type: integer, format: int64 }
+        publication_limit: { type: integer, format: int64 }
+        used: { type: boolean }
+    TrafficResetCardList:
+      type: object
+      properties:
+        cards: { type: array, items: { $ref: '#/components/schemas/TrafficResetCard' } }
+        cdkey: { type: string }
+    TrafficResetCardRequest:
+      type: object
+      properties:
+        card: { $ref: '#/components/schemas/TrafficResetCard' }
+        username: { type: string }
+        all_users: { type: boolean }
+        cdkey: { type: boolean }
+    TrafficResetCardClaim:
+      type: object
+      properties:
+        cdkey: { type: string }
+        confirm: { type: boolean }
+    IPDatabaseConfig:
+      type: object
+      properties:
+        mode: { type: string }
+        vendor: { type: string }
+        api_endpoint: { type: string }
+        api_key: { type: string }
+        cache_ttl_seconds: { type: integer, format: int64 }
+        mmdb_loaded: { type: boolean }
+        mmdb_filename: { type: string }
+        mmdb_file_size: { type: integer, format: int64 }
+        mmdb_uploaded_at: { type: integer, format: int64 }
+        api_key_configured: { type: boolean }
+        clear_api_key: { type: boolean }
+    IPQueryResponse:
+      type: object
+      properties:
+        ip: { type: string }
+        country: { type: string }
+        country_code: { type: string }
+        region: { type: string }
+        city: { type: string }
+        isp: { type: string }
+        source: { type: string }
+        vendor: { type: string }
+        proxy: { type: boolean }
+        abuse: { type: boolean }
+        hosting: { type: boolean }
+        network: { type: string }
     NativeResource:
       type: object
       properties:
@@ -698,6 +951,7 @@ components:
 
     APIToken:
       type: object
+      x-protobuf-message: renop.api.v1.APITokenDetails
       description: |
         Non-secret metadata for one durable fine-grained credential. `package:manage` and `domain:manage` may appear
         only on credentials created before capability splitting and cannot be assigned to new tokens.
@@ -727,9 +981,12 @@ components:
           format: int64
           nullable: true
           description: Expiration time as Unix milliseconds; omitted or null means no expiration.
+        disabled: { type: boolean }
+        ip_policy: { $ref: '#/components/schemas/APITokenIPPolicy' }
 
     APITokenListResponse:
       type: object
+      x-protobuf-message: renop.api.v1.APITokenList
       required: [ tokens, limit ]
       properties:
         tokens:
@@ -742,6 +999,7 @@ components:
 
     APITokenScopesResponse:
       type: object
+      x-protobuf-message: renop.api.v1.APITokenScopes
       required: [ scopes ]
       properties:
         scopes:
@@ -767,15 +1025,20 @@ components:
         `repository/package`; team values use `package/repository/package` or `domain/domain-name`; domain values are
         canonical domain names. At most 128 target values are accepted across the object.
       additionalProperties:
-        type: array
-        minItems: 1
-        uniqueItems: true
-        items:
-          type: string
-          maxLength: 512
+        type: object
+        required: [ values ]
+        properties:
+          values:
+            type: array
+            minItems: 1
+            uniqueItems: true
+            items:
+              type: string
+              maxLength: 512
 
     CreateAPITokenRequest:
       type: object
+      x-protobuf-message: renop.api.v1.APITokenRequest
       required: [ name, scopes ]
       properties:
         name:
@@ -799,8 +1062,9 @@ components:
 
     CreateAPITokenResponse:
       type: object
-      description: The secret is returned only by the successful creation response and is never recoverable later.
-      required: [ token, secret ]
+      x-protobuf-message: renop.api.v1.APITokenResult
+      description: The secret is returned only on creation or rotation; editing returns metadata without a secret.
+      required: [ token ]
       properties:
         token:
           $ref: "#/components/schemas/APIToken"
@@ -809,6 +1073,57 @@ components:
           minLength: 51
           maxLength: 51
           pattern: '^rnp_pat_[A-Za-z0-9_-]{43}$'
+
+    APITokenState:
+      type: object
+      x-protobuf-message: renop.api.v1.APITokenState
+      required: [ disabled ]
+      properties:
+        disabled: { type: boolean, description: Explicit presence is required, including when false. }
+
+    APITokenIPPolicy:
+      type: object
+      x-protobuf-message: renop.api.v1.APITokenIPPolicy
+      properties:
+        enabled: { type: boolean }
+        common_nearby: { type: boolean }
+        rules:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: { type: string }
+              value: { type: string }
+              latitude: { type: number, format: double }
+              longitude: { type: number, format: double }
+              radius_km: { type: number, format: double }
+
+    SecurityVerificationRequest:
+      type: object
+      x-protobuf-message: renop.api.v1.SecurityVerificationRequest
+      required: [ factor, method, path ]
+      properties:
+        factor: { type: string, enum: [ totp, passkey ] }
+        totp_code: { type: string, description: Current single-use TOTP code when factor is totp. }
+        challenge_id: { type: string, description: Secondary Passkey challenge when factor is passkey. }
+        passkey_credential: { type: string, format: binary, description: UTF-8 WebAuthn assertion JSON as protobuf bytes. }
+        method: { type: string, enum: [ POST, PUT, PATCH, DELETE ] }
+        path: { type: string, maxLength: 2048, description: Exact mutation path, excluding query parameters. }
+        request_body: { type: string, format: binary, description: Original wire bytes, at most 1 MiB; empty for bodyless requests. }
+
+    SecurityVerificationResponse:
+      type: object
+      x-protobuf-message: renop.api.v1.SecurityVerificationResponse
+      properties:
+        verification_id: { type: string }
+
+    SecurityPasskeyResponse:
+      type: object
+      x-protobuf-message: renop.api.v1.SecurityPasskeyResponse
+      properties:
+        challenge_id: { type: string }
+        options: { type: string, format: binary, description: UTF-8 WebAuthn request options JSON as protobuf bytes. }
+        expires_at: { type: integer, format: int64, description: Challenge expiration in Unix milliseconds. }
 
     AccessTokenPermission:
       type: object
@@ -1485,8 +1800,6 @@ components:
             type: string
           description: Canonical public hostnames. Always included in the CORS allowlist.
           example: [ "mvnc.pkg.one", "repo.example.com" ]
-        enable_compression:
-          type: boolean
         file_cache_size_mb:
           type: integer
           format: int32
@@ -3024,6 +3337,458 @@ components:
 # Paths
 # ---------------------------------------------------------------------------
 paths:
+  /.well-known/oauth-authorization-server:
+    get:
+      tags: [ auth ]
+      summary: Discover the enabled OAuth authorization-code server
+      security: [ ]
+      responses:
+        '200':
+          description: JSON metadata with issuer, endpoints, profile/email scopes, S256 and supported client authentication methods. No OpenID Connect or refresh-token support.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '404': { description: Authorization server is disabled or not configured. }
+  /oauth/authorize:
+    get:
+      tags: [ auth ]
+      summary: Start a browser authorization-code request
+      security: [ ]
+      parameters:
+        - { name: response_type, in: query, required: true, schema: { type: string, enum: [ code ] } }
+        - { name: client_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: redirect_uri, in: query, required: true, schema: { type: string, format: uri } }
+        - { name: scope, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 1024 } }
+        - { name: code_challenge, in: query, required: true, schema: { type: string, minLength: 43, maxLength: 43 } }
+        - { name: code_challenge_method, in: query, required: true, schema: { type: string, enum: [ S256 ] } }
+      responses:
+        '302': { description: Local consent page; sign in with a browser session and inspect approved metadata before answering. }
+        '400': { description: Invalid request, duplicate parameters or non-exact redirect; no external redirect occurs. }
+        '404': { description: Authorization server disabled. }
+        '429': { description: Bounded network admission exhausted; observe Retry-After. }
+  /oauth/token:
+    post:
+      tags: [ auth ]
+      summary: Exchange a single-use OAuth code with PKCE
+      security: [ { }, { oauthClientBasic: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [ grant_type, code, redirect_uri, code_verifier ]
+              properties:
+                grant_type: { type: string, enum: [ authorization_code ] }
+                client_id: { type: string, format: uuid }
+                client_secret: { type: string }
+                code: { type: string }
+                redirect_uri: { type: string, format: uri }
+                code_verifier: { type: string, minLength: 43, maxLength: 128 }
+      responses:
+        '200':
+          description: JSON access_token, Bearer token_type, expires_in of 900 seconds and granted scope. No refresh token. Valid code replay revokes its previously issued token.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token: { type: string }
+                  token_type: { type: string, enum: [ Bearer ] }
+                  expires_in: { type: integer, enum: [ 900 ] }
+                  scope: { type: string }
+        '400': { description: Invalid grant, PKCE, redirect or form; only authorization_code is supported. }
+        '401': { description: Client authentication failed; public clients must not send a secret and confidential clients use exactly one authentication method. }
+        '429': { description: Token or network admission limit reached. }
+  /oauth/userinfo:
+    get:
+      tags: [ auth ]
+      summary: Read explicitly consented OAuth identity attributes
+      security: [ { oauthAccessToken: [ ] } ]
+      responses:
+        '200':
+          description: Client-specific pairwise subject; profile shares only username/name and email shares only the verified primary email. No roles, repository permissions, provider grants or credentials.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sub: { type: string }
+                  preferred_username: { type: string }
+                  name: { type: string }
+                  email: { type: string, format: email }
+                  email_verified: { type: boolean }
+        '401': { description: Missing, expired, revoked or no longer authorized OAuth access token. }
+        '404': { description: Authorization server disabled. }
+  /oauth/revoke:
+    post:
+      tags: [ auth ]
+      summary: Revoke an OAuth access token without revealing token ownership
+      security: [ { }, { oauthClientBasic: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [ token ]
+              properties:
+                token: { type: string }
+                client_id: { type: string, format: uuid }
+                client_secret: { type: string }
+                token_type_hint: { type: string }
+      responses:
+        '200': { description: Revoked, unknown, already revoked or different-client token; ownership is not disclosed. }
+        '400': { description: Invalid or duplicated form fields. }
+        '401': { description: Invalid client authentication. }
+  /api/oauth/status:
+    get:
+      tags: [ auth ]
+      summary: Read OAuth availability for the signed-in browser
+      security: [ { sessionCookie: [ ] } ]
+      responses:
+        '200':
+          description: Enabled flag and public issuer, never internal generation or subject key.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/OAuthServerSettings' }
+  /api/settings/oauth-server:
+    get:
+      tags: [ settings ]
+      summary: Read administrator OAuth-server settings
+      security: [ { sessionCookie: [ ] } ]
+      responses:
+        '200':
+          description: Default-disabled persisted OAuth-server settings.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/OAuthServerSettings' }
+    put:
+      tags: [ settings ]
+      summary: Persist OAuth-server enablement and public issuer before publishing the configuration
+      description: Requires a live administrator browser session and the existing single-use security proof when MFA is enabled. Disabling or changing issuer invalidates old grants permanently, including after re-enablement.
+      security: [ { sessionCookie: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/OAuthServerSettings' }
+      responses:
+        '200':
+          description: Saved settings, without private subject key or generation.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/OAuthServerSettings' }
+        '428': { description: Fresh security-verification proof required. }
+  /api/oauth/applications:
+    get:
+      tags: [ auth ]
+      summary: List own applications or the administrator review queue
+      security: [ { sessionCookie: [ ] } ]
+      parameters:
+        - { name: review, in: query, schema: { type: string, enum: [ '1' ] }, description: Requires live administrator authority. }
+      responses:
+        '200':
+          description: Bounded non-secret metadata, approved and pending revisions kept distinct.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/OAuthApplicationList' }
+    post:
+      tags: [ auth ]
+      summary: Register an application for administrator approval
+      description: Binary request bound to a browser session, at most 16 KiB. Requires security verification when MFA is enabled. Confidential client secrets are returned once, stored only as digests and never exposed by lists.
+      security: [ { sessionCookie: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/OAuthApplicationRequest' }
+      responses:
+        '201':
+          description: Pending application and optional one-time confidential client secret.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/OAuthApplicationResult' }
+        '429': { description: Application limit reached. }
+  /api/oauth/applications/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [ auth ]
+      summary: Submit an owner metadata change without activating unapproved redirects or scopes
+      security: [ { sessionCookie: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/OAuthApplicationRequest' }
+      responses:
+        '200':
+          description: Pending proposal; client type is immutable and existing grants are invalidated.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/OAuthApplicationResult' }
+        '409': { description: Application revision changed. }
+  /api/oauth/applications/{id}/actions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [ auth ]
+      summary: Approve, reject, disable, delete or rotate an application
+      description: Approval and rejection recheck live administrator authority. Owners may disable/delete their own applications or rotate confidential secrets. Every action binds the revision and invalidates prior grants. Security verification is required when MFA is enabled.
+      security: [ { sessionCookie: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/OAuthApplicationAction' }
+      responses:
+        '200':
+          description: Updated metadata and one-time secret only for rotation.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/OAuthApplicationResult' }
+        '409': { description: Application revision or state changed. }
+  /api/oauth/authorization:
+    get:
+      tags: [ auth ]
+      summary: Prepare single-use consent for a validated authorization query
+      description: Uses the same required query fields as /oauth/authorize. Returns only approved application metadata and a five-minute capability bound to the exact browser session, current account-security snapshot, redirect and scopes.
+      security: [ { sessionCookie: [ ] } ]
+      responses:
+        '200':
+          description: Approved details and single-use consent capability.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/OAuthAuthorizationDetails' }
+        '429': { description: Consent admission limit reached. }
+  /api/oauth/consent:
+    post:
+      tags: [ auth ]
+      summary: Answer one browser-bound consent exactly once
+      security: [ { sessionCookie: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/OAuthConsentRequest' }
+      responses:
+        '200':
+          description: Exact approved callback with state, issuer and either a two-minute code or access_denied.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/OAuthRedirect' }
+        '403': { description: Session, account-security snapshot or approved application changed. }
+        '404': { description: Consent capability is unknown or already consumed. }
+  /api/oauth/grants:
+    get:
+      tags: [ auth ]
+      summary: List own current OAuth authorizations without access tokens
+      security: [ { sessionCookie: [ ] } ]
+      responses:
+        '200':
+          description: Bounded grant IDs, application names, scopes and expiration times.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/OAuthGrantList' }
+  /api/oauth/grants/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [ auth ]
+      summary: Revoke an authorization belonging to the current account
+      security: [ { sessionCookie: [ ] } ]
+      responses:
+        '204': { description: Authorization revoked immediately. }
+        '404': { description: Authorization absent or belongs to another account. }
+  /api/traffic-quota:
+    get:
+      tags: [ settings ]
+      summary: Read the current account or anonymous IP traffic pool
+      operationId: getTrafficQuota
+      security: [ { }, { sessionCookie: [ ] }, { bearerAuth: [ ] } ]
+      responses:
+        '200':
+          description: Effective pool limits and consumed usage, with Cache-Control no-store.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/TrafficQuotaStatus' }
+  /api/traffic-quota/logs:
+    get:
+      tags: [ settings ]
+      summary: List administrator download deductions retained for fourteen days
+      operationId: getTrafficDeductionLogs
+      security: [ { sessionCookie: [ ] } ]
+      parameters:
+        - { name: cursor, in: query, schema: { type: string, maxLength: 64 } }
+      responses:
+        '200':
+          description: At most 100 records and an opaque next_cursor. Manager authority required.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/TrafficLogList' }
+        '403': { $ref: '#/components/responses/PlainForbidden' }
+  /api/traffic-quota/cards:
+    get:
+      tags: [ settings ]
+      summary: List available bank reset cards for the current account
+      operationId: getTrafficResetCards
+      security: [ { sessionCookie: [ ] } ]
+      responses:
+        '200':
+          description: Available cards. Global and account unlimited traffic reject card operations.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/TrafficResetCardList' }
+        '409': { description: Card operations unavailable; traffic_card_unavailable error code. }
+    post:
+      tags: [ settings ]
+      summary: Create a CDKEY or deliver reset cards as administrator
+      operationId: createTrafficResetCards
+      description: Manager authority required. Exactly one delivery target is selected. Hard cards activate atomically on receipt. Expiration zero is permanent. Requests are bounded to 4096 bytes.
+      security: [ { sessionCookie: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/TrafficResetCardRequest' }
+      responses:
+        '200':
+          description: Created cards and a plaintext CDKEY only when generated. Stored codes are hashed.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/TrafficResetCardList' }
+        '403': { $ref: '#/components/responses/PlainForbidden' }
+        '409': { description: Ineligible unlimited quota or incompatible benefit. }
+  /api/traffic-quota/cards/claim:
+    post:
+      tags: [ settings ]
+      summary: Preview or confirm a CDKEY claim for the current account
+      operationId: claimTrafficResetCard
+      description: confirm false only previews; confirm true claims once. Concurrent claims cannot duplicate a card. A hard card activates on claim. Requests are bounded to 4096 bytes.
+      security: [ { sessionCookie: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/TrafficResetCardClaim' }
+      responses:
+        '200':
+          description: Previewed or claimed card, with used true for an activated hard card.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/TrafficResetCardList' }
+        '409': { description: Unavailable, expired, consumed or incompatible card; traffic_card_unavailable. }
+  /api/traffic-quota/cards/{card}/use:
+    post:
+      tags: [ settings ]
+      summary: Consume one bank card belonging to the current account
+      operationId: useTrafficResetCard
+      security: [ { sessionCookie: [ ] } ]
+      parameters:
+        - { name: card, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Current effective traffic pool after atomic card consumption.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/TrafficQuotaStatus' }
+        '409': { description: Unavailable, expired, consumed or incompatible card; traffic_card_unavailable. }
+  /api/settings/traffic-limit:
+    get:
+      tags: [ settings ]
+      summary: Read administrator traffic settings
+      operationId: getTrafficLimitSettings
+      security: [ { sessionCookie: [ ] }, { bearerAuth: [ ] } ]
+      responses:
+        '200':
+          description: Finite pools, stream timeout and optional enhanced limiting.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/TrafficLimitConfig' }
+    put:
+      tags: [ settings ]
+      summary: Replace administrator traffic settings
+      operationId: putTrafficLimitSettings
+      description: Enhanced limiting requires enabled IP information and finite global quotas; otherwise it is disabled automatically. Pool capacity changes preserve consumed traffic.
+      security: [ { sessionCookie: [ ] }, { bearerAuth: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/TrafficLimitConfig' }
+      responses:
+        '200':
+          description: Saved and normalized configuration.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/TrafficLimitConfig' }
+  /api/settings/ip-database:
+    get:
+      tags: [ settings ]
+      summary: Read administrator IP information settings without secrets
+      operationId: getIPDatabaseSettings
+      security: [ { sessionCookie: [ ] }, { bearerAuth: [ ] } ]
+      responses:
+        '200':
+          description: Settings and MMDB metadata; api_key is never returned.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/IPDatabaseConfig' }
+    put:
+      tags: [ settings ]
+      summary: Update administrator IP information settings
+      operationId: putIPDatabaseSettings
+      description: Empty API keys retain the stored key; clear_api_key removes it. Disabling IP information disables enhanced traffic limiting.
+      security: [ { sessionCookie: [ ] }, { bearerAuth: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/IPDatabaseConfig' }
+      responses:
+        '200':
+          description: Saved configuration without the secret key.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/IPDatabaseConfig' }
+  /api/settings/ip-database/mmdb:
+    post:
+      tags: [ settings ]
+      summary: Upload a validated MMDB database as administrator
+      operationId: uploadIPDatabaseMMDB
+      security: [ { sessionCookie: [ ] }, { bearerAuth: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [ file ]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '200':
+          description: IP settings and metadata after upload.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/IPDatabaseConfig' }
+  /api/ip-query/{ip}:
+    get:
+      tags: [ settings ]
+      summary: Resolve IP information and provider risk tags
+      operationId: getIPInformation
+      security: [ { }, { sessionCookie: [ ] }, { bearerAuth: [ ] } ]
+      parameters:
+        - { name: ip, in: path, required: true, schema: { type: string } }
+        - { name: Accept-Language, in: header, schema: { type: string } }
+      responses:
+        '200':
+          description: Localized location, proxy, abuse, hosting and declared network information.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/IPQueryResponse' }
   /api/demo:
     get:
       tags: [ settings ]
@@ -4023,6 +4788,8 @@ paths:
       operationId: postAuthProfileToken
       security:
         - sessionCookie: [ ]
+      parameters:
+        - $ref: '#/components/parameters/SecurityVerification'
       responses:
         "200":
           description: "New publishing API token. Returned once with Cache-Control: no-store."
@@ -4032,6 +4799,58 @@ paths:
                 $ref: "#/components/schemas/GenerateTokenResponse"
         "401":
           $ref: "#/components/responses/PlainUnauthorized"
+        "428":
+          $ref: '#/components/responses/SecurityVerificationRequired'
+
+  /api/auth/profile/security/passkey/begin:
+    post:
+      tags: [ auth ]
+      summary: Begin a secondary Passkey assertion for a security mutation
+      operationId: postAuthSecurityPasskeyBegin
+      security:
+        - sessionCookie: [ ]
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/StatusOk' }
+      responses:
+        "200":
+          description: Browser-bound secondary Passkey challenge. The assertion requires user verification.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/SecurityPasskeyResponse' }
+        "400": { description: MFA or a secondary Passkey is not configured. }
+        "401": { $ref: '#/components/responses/PlainUnauthorized' }
+        "415": { description: Binary protobuf Content-Type is required. }
+
+  /api/auth/profile/security/verify:
+    post:
+      tags: [ auth ]
+      summary: Verify a second factor for one security mutation
+      description: |
+        Validates a current TOTP code or a browser-bound secondary Passkey assertion. The returned proof is single-use,
+        expires after one minute and binds the immutable account identity, browser session, security snapshot and exact
+        method/path/body. TOTP replay is rejected durably. No token secret or account mutation occurs in this request.
+      operationId: postAuthSecurityVerify
+      security:
+        - sessionCookie: [ ]
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/SecurityVerificationRequest' }
+      responses:
+        "200":
+          description: Single-use mutation proof. Keep it in memory and send it only in the verification header.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/SecurityVerificationResponse' }
+        "400": { description: Invalid, stale or replayed proof, or unsupported mutation. }
+        "401": { $ref: '#/components/responses/PlainUnauthorized' }
+        "413": { description: Verification envelope exceeds 2 MiB or bound body exceeds 1 MiB. }
+        "415": { description: Binary protobuf Content-Type is required. }
+        "429": { description: Too many failed verification attempts. }
 
   /api/auth/profile/api-tokens:
     get:
@@ -4050,7 +4869,7 @@ paths:
                 type: string
                 example: no-store
           content:
-            application/json:
+            application/x-protobuf:
               schema:
                 $ref: "#/components/schemas/APITokenListResponse"
         "401":
@@ -4064,10 +4883,12 @@ paths:
       operationId: postAuthProfileApiToken
       security:
         - sessionCookie: [ ]
+      parameters:
+        - $ref: '#/components/parameters/SecurityVerification'
       requestBody:
         required: true
         content:
-          application/json:
+          application/x-protobuf:
             schema:
               $ref: "#/components/schemas/CreateAPITokenRequest"
       responses:
@@ -4079,7 +4900,7 @@ paths:
                 type: string
                 example: no-store
           content:
-            application/json:
+            application/x-protobuf:
               schema:
                 $ref: "#/components/schemas/CreateAPITokenResponse"
         "400":
@@ -4088,6 +4909,8 @@ paths:
           $ref: "#/components/responses/PlainUnauthorized"
         "409":
           $ref: "#/components/responses/PlainConflict"
+        "415": { description: Binary protobuf Content-Type is required. }
+        "428": { $ref: '#/components/responses/SecurityVerificationRequired' }
 
   /api/auth/profile/api-tokens/scopes:
     get:
@@ -4100,13 +4923,39 @@ paths:
         "200":
           description: Scope catalog filtered by current account permissions.
           content:
-            application/json:
+            application/x-protobuf:
               schema:
                 $ref: "#/components/schemas/APITokenScopesResponse"
         "401":
           $ref: "#/components/responses/PlainUnauthorized"
 
   /api/auth/profile/api-tokens/{token_id}:
+    put:
+      tags: [ auth ]
+      summary: Replace API-token name, scopes, targets and expiration
+      operationId: putAuthProfileApiToken
+      security:
+        - sessionCookie: [ ]
+      parameters:
+        - $ref: '#/components/parameters/APITokenId'
+        - $ref: '#/components/parameters/SecurityVerification'
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/CreateAPITokenRequest' }
+      responses:
+        "200":
+          description: Updated metadata; the secret field is empty.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/CreateAPITokenResponse' }
+        "400": { $ref: '#/components/responses/PlainBadRequest' }
+        "401": { $ref: '#/components/responses/PlainUnauthorized' }
+        "404": { $ref: '#/components/responses/PlainNotFound' }
+        "409": { $ref: '#/components/responses/PlainConflict' }
+        "415": { description: Binary protobuf Content-Type is required. }
+        "428": { $ref: '#/components/responses/SecurityVerificationRequired' }
     delete:
       tags: [ auth ]
       summary: Revoke an API token
@@ -4116,6 +4965,7 @@ paths:
         - sessionCookie: [ ]
       parameters:
         - $ref: "#/components/parameters/APITokenId"
+        - $ref: '#/components/parameters/SecurityVerification'
       responses:
         "204":
           description: Token revoked.
@@ -4123,6 +4973,98 @@ paths:
           $ref: "#/components/responses/PlainUnauthorized"
         "404":
           $ref: "#/components/responses/PlainNotFound"
+        "428": { $ref: '#/components/responses/SecurityVerificationRequired' }
+
+  /api/auth/profile/api-tokens/{token_id}/rotate:
+    post:
+      tags: [ auth ]
+      summary: Rotate an API-token secret
+      description: Immediately invalidates the old secret, including cached authentication results.
+      operationId: postAuthProfileApiTokenRotate
+      security:
+        - sessionCookie: [ ]
+      parameters:
+        - $ref: '#/components/parameters/APITokenId'
+        - $ref: '#/components/parameters/SecurityVerification'
+      responses:
+        "200":
+          description: Metadata and the new secret, returned once with Cache-Control no-store.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/CreateAPITokenResponse' }
+        "401": { $ref: '#/components/responses/PlainUnauthorized' }
+        "404": { $ref: '#/components/responses/PlainNotFound' }
+        "428": { $ref: '#/components/responses/SecurityVerificationRequired' }
+
+  /api/auth/profile/api-tokens/{token_id}/state:
+    put:
+      tags: [ auth ]
+      summary: Enable or disable an API token
+      operationId: putAuthProfileApiTokenState
+      security:
+        - sessionCookie: [ ]
+      parameters:
+        - $ref: '#/components/parameters/APITokenId'
+        - $ref: '#/components/parameters/SecurityVerification'
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/APITokenState' }
+      responses:
+        "200":
+          description: Updated state. Disabled credentials are rejected immediately.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/APITokenState' }
+        "400": { $ref: '#/components/responses/PlainBadRequest' }
+        "401": { $ref: '#/components/responses/PlainUnauthorized' }
+        "404": { $ref: '#/components/responses/PlainNotFound' }
+        "415": { description: Binary protobuf Content-Type is required. }
+        "428": { $ref: '#/components/responses/SecurityVerificationRequired' }
+
+  /api/auth/profile/api-tokens/{token_id}/ip-policy:
+    get:
+      tags: [ auth ]
+      summary: Read an API-token IP policy
+      operationId: getAuthProfileApiTokenIPPolicy
+      security:
+        - sessionCookie: [ ]
+      parameters:
+        - $ref: '#/components/parameters/APITokenId'
+      responses:
+        "200":
+          description: Token-specific network restrictions.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/APITokenIPPolicy' }
+        "401": { $ref: '#/components/responses/PlainUnauthorized' }
+        "404": { $ref: '#/components/responses/PlainNotFound' }
+    put:
+      tags: [ auth ]
+      summary: Replace an API-token IP policy
+      operationId: putAuthProfileApiTokenIPPolicy
+      security:
+        - sessionCookie: [ ]
+      parameters:
+        - $ref: '#/components/parameters/APITokenId'
+        - $ref: '#/components/parameters/SecurityVerification'
+      requestBody:
+        required: true
+        content:
+          application/x-protobuf:
+            schema: { $ref: '#/components/schemas/APITokenIPPolicy' }
+      responses:
+        "200":
+          description: Validated network restrictions, applied immediately.
+          content:
+            application/x-protobuf:
+              schema: { $ref: '#/components/schemas/APITokenIPPolicy' }
+        "400": { $ref: '#/components/responses/PlainBadRequest' }
+        "401": { $ref: '#/components/responses/PlainUnauthorized' }
+        "404": { $ref: '#/components/responses/PlainNotFound' }
+        "415": { description: Binary protobuf Content-Type is required. }
+        "428": { $ref: '#/components/responses/SecurityVerificationRequired' }
 
   /api/auth/profile/fido:
     get:

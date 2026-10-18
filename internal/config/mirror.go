@@ -19,10 +19,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"github.com/goccy/go-json"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 type Mirror struct {
@@ -57,9 +57,10 @@ func (m *Mirror) ValidateArtifactURL(format string) error {
 	if len(template) > 4096 {
 		return errors.New("artifact URL template is too long")
 	}
-	if strings.EqualFold(strings.TrimSpace(format), RepositoryFormatCargo) &&
-		(!strings.Contains(template, "{crate}") || !strings.Contains(template, "{version}")) {
-		return errors.New("cargo artifact URL must contain {crate} and {version}")
+	if engine, ok := LookupRepositoryEngine(format); ok && engine.ValidateArtifactTemplate != nil {
+		if err := engine.ValidateArtifactTemplate(template); err != nil {
+			return err
+		}
 	}
 	_, after, ok := strings.Cut(template, "://")
 	if ok {

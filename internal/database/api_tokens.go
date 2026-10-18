@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"renop/internal/security"
 	"renop/pkg/hex"
 	"slices"
 	"strings"
@@ -42,6 +43,9 @@ func validAPITokenHash(value string) bool {
 func normalizeStoredAPIToken(token *core.APIToken) error {
 	if token == nil || id.Validate(token.ID) != nil || token.CreatedAt <= 0 {
 		return errors.New("API token metadata is invalid")
+	}
+	if err := token.IPPolicy.Validate(); err != nil {
+		return err
 	}
 	token.Name = strings.TrimSpace(SanitizeInputString(token.Name, core.MaxAPITokenNameLength))
 	if token.Name == "" || strings.HasPrefix(strings.ToLower(token.Name),
@@ -88,8 +92,9 @@ func normalizeStoredAPIToken(token *core.APIToken) error {
 }
 
 type storedAPITokenAuthorization struct {
-	Scopes  []string            `json:"scopes"`
-	Targets map[string][]string `json:"targets,omitempty"`
+	IPPolicy *security.IPPolicy  `json:"ip_policy,omitempty"`
+	Scopes   []string            `json:"scopes"`
+	Targets  map[string][]string `json:"targets,omitempty"`
 }
 
 func decodeStoredAPITokenAuthorization(value string, token *core.APIToken) error {
@@ -105,14 +110,15 @@ func decodeStoredAPITokenAuthorization(value string, token *core.APIToken) error
 	}
 	token.Scopes = authorization.Scopes
 	token.Targets = authorization.Targets
+	token.IPPolicy = authorization.IPPolicy
 	return nil
 }
 
 func encodeStoredAPITokenAuthorization(token *core.APIToken) ([]byte, error) {
-	if len(token.Targets) == 0 {
+	if len(token.Targets) == 0 && token.IPPolicy == nil {
 		return json.MarshalOf(token.Scopes)
 	}
-	return json.MarshalOf(storedAPITokenAuthorization{Scopes: token.Scopes, Targets: token.Targets})
+	return json.MarshalOf(storedAPITokenAuthorization{Scopes: token.Scopes, Targets: token.Targets, IPPolicy: token.IPPolicy})
 }
 
 func scanAPIToken(scanner interface{ Scan(...any) error }) (*core.APIToken, error) {
@@ -156,6 +162,34 @@ func (db *DB) ListAPITokens(username string) ([]*core.APIToken, error) {
 		return nil, fmt.Errorf("iterate API tokens for %s: %w", username, err)
 	}
 	return tokens, nil
+}
+
+func (db *DB) GetAPITokenByID(username, tokenID string) (*core.APIToken, error) {
+	if id.Validate(tokenID) != nil {
+		return nil, core.ErrAPITokenNotFound
+	}
+	var payload, secretHash string
+	var token core.APIToken
+	var expiresAt sql.NullInt64
+	var disabled int
+	err := db.QueryRow(`SELECT api.id, api.name, api.scopes_json, api.secret_hash, api.created_at, api.expires_at, api.disabled
+		FROM user_api_tokens api JOIN user_profiles profile ON profile.user_id = api.user_id
+		WHERE api.id = ? AND profile.username = ?`, tokenID, username).Scan(&token.ID, &token.Name, &payload, &secretHash, &token.CreatedAt, &expiresAt, &disabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, core.ErrAPITokenNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := decodeStoredAPITokenAuthorization(payload, &token); err != nil {
+		return nil, err
+	}
+	if expiresAt.Valid {
+		token.ExpiresAt = &expiresAt.Int64
+	}
+	token.Disabled = disabled != 0
+	token.CredentialBinding = core.HashAPITokenSecret("registry-binding:" + secretHash)
+	return &token, nil
 }
 
 // SetAPITokenDisabled changes one owned token's authentication state without rotating its secret.
@@ -296,7 +330,15 @@ func (db *DB) UpdateAPIToken(username, tokenID, name string, scopes []string, ta
 	if err != nil {
 		return nil, err
 	}
-	row := db.QueryRow(`SELECT id, name, scopes_json, created_at, expires_at, disabled
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := lockAccountByUsernameTx(tx, username); err != nil {
+		return nil, err
+	}
+	row := tx.QueryRow(`SELECT id, name, scopes_json, created_at, expires_at, disabled
 		FROM user_api_tokens WHERE id = ? AND user_id = ?`, tokenID, userID)
 	token, err := scanAPIToken(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -306,7 +348,7 @@ func (db *DB) UpdateAPIToken(username, tokenID, name string, scopes []string, ta
 		return nil, err
 	}
 	var duplicateCount int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM user_api_tokens
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM user_api_tokens
 		WHERE user_id = ? AND id != ? AND LOWER(name) = LOWER(?)`, userID, tokenID, name).Scan(&duplicateCount); err != nil {
 		return nil, fmt.Errorf("check duplicate API token name: %w", err)
 	}
@@ -323,7 +365,7 @@ func (db *DB) UpdateAPIToken(username, tokenID, name string, scopes []string, ta
 	if err != nil {
 		return nil, fmt.Errorf("encode API token authorization: %w", err)
 	}
-	result, err := db.Exec(`UPDATE user_api_tokens SET name = ?, scopes_json = ?
+	result, err := tx.Exec(`UPDATE user_api_tokens SET name = ?, scopes_json = ?
 		WHERE id = ? AND user_id = ?`, token.Name, string(scopesJSON), tokenID, userID)
 	if err != nil {
 		if uniqueConstraintError(err) {
@@ -337,6 +379,9 @@ func (db *DB) UpdateAPIToken(username, tokenID, name string, scopes []string, ta
 	}
 	if affected != 1 {
 		return nil, core.ErrAPITokenNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 	if db.apiTokenCache != nil {
 		db.apiTokenCache.Clear()
@@ -391,7 +436,9 @@ func (db *DB) GetAPITokenByHash(secretHash, username string) (*core.APITokenCred
 	}
 	username = strings.ToLower(strings.TrimSpace(username))
 	cacheKey := secretHash + ":" + username
+	var generation uint64
 	if db.apiTokenCache != nil {
+		generation = db.apiTokenCache.Generation()
 		if cached, ok := db.apiTokenCache.Get(cacheKey); ok {
 			return cached, nil
 		}
@@ -422,6 +469,9 @@ func (db *DB) GetAPITokenByHash(secretHash, username string) (*core.APITokenCred
 		&createdAt, &description, &accountExpiresAt, &permissionsJSON, &banReason, &banReasonCode, &bannedAt, &bannedUntil,
 		&deletedAt, &emailReleasedAt, &auditPurgedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
+			if db.apiTokenCache != nil {
+				db.apiTokenCache.SetIfGeneration(cacheKey, nil, 30*time.Second, generation)
+			}
 			return nil, nil
 		}
 		return nil, fmt.Errorf("resolve API token credential: %w", err)
@@ -440,8 +490,9 @@ func (db *DB) GetAPITokenByHash(secretHash, username string) (*core.APITokenCred
 		return nil, err
 	}
 	credential := &core.APITokenCredential{Token: token, Account: account}
+	token.CredentialBinding = core.HashAPITokenSecret("registry-binding:" + secretHash)
 	if db.apiTokenCache != nil {
-		db.apiTokenCache.Set(cacheKey, credential, 10*time.Minute)
+		db.apiTokenCache.SetIfGeneration(cacheKey, credential, 10*time.Minute, generation)
 	}
 	return credential, nil
 }

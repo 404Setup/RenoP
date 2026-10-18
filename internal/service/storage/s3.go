@@ -18,7 +18,6 @@ import (
 	"io"
 	"log"
 	"mime"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -32,16 +31,16 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
-	"renop/internal/artifactstore"
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/repositorycapacity"
-	"renop/internal/service/cargo/docs"
-	"renop/internal/service/gpg"
-	"renop/internal/service/index"
+	cargodocs "renop/internal/service/cargo/docs"
 	"renop/internal/service/maven/javadocs"
 	"renop/internal/service/proxy"
+	"renop/internal/storage/artifactstore"
+	"renop/internal/storage/index"
+	"renop/internal/storage/repositorycapacity"
 	"renop/internal/utils"
+	"renop/pkg/securenet"
 )
 
 var (
@@ -78,57 +77,52 @@ func (r *cancelReadCloser) Close() error {
 	return r.err
 }
 
-func init() {
-	index.S3IndexBuilder = BuildS3IndexSync
-	proxy.IsS3Enabled = func(repo *config.Repository) bool {
-		return repo != nil && repo.S3 != nil && repo.S3.Enabled
+// WireHooks connects proxy, S3, and docs hooks explicitly without relying on package init ordering.
+func WireHooks(fileIndex *index.FileIndex) {
+	if fileIndex != nil {
+		fileIndex.SetS3Builder(BuildS3IndexSync)
 	}
-	proxy.UploadToS3 = func(repo *config.Repository, localPath string, s3Key string) error {
-		if repo == nil || repo.S3 == nil {
-			return nil
-		}
-		return UploadToS3Direct(repo.S3, localPath, s3Key)
-	}
-	proxy.UploadStreamToS3 = func(repo *config.Repository, s3Key string, reader io.Reader, size int64, contentType string) error {
-		if repo == nil || repo.S3 == nil {
-			return nil
-		}
-		return UploadStreamToS3(s3Key, reader, size, contentType)
-	}
-	proxy.OnArtifactStored = func(localPath string) {
-		if strings.HasSuffix(localPath, "-javadoc.jar") {
-			javadocs.CleanupJavadoc(localPath)
-		}
-	}
-	proxy.OnArtifactStoredWithState = func(state *core.AppState, repo *config.Repository, localPath string) {
-		if state == nil || repo == nil || repo.NormalizedFormat() != config.RepositoryFormatMaven {
-			return
-		}
-		if gpg.IsProtectedArtifact(filepath.ToSlash(localPath)) {
-			gpgReleaseStorageMutation.Lock()
-			err := RemoveArtifactGPGSignature(state, localPath)
-			gpgReleaseStorageMutation.Unlock()
-			if err != nil {
-				log.Printf("failed to invalidate stale GPG signature for mirrored artifact %s: %v", localPath, err)
+	hooks := proxy.Hooks{
+		IsS3Enabled: func(repo *config.Repository) bool {
+			return repo != nil && repo.S3 != nil && repo.S3.Enabled
+		},
+		UploadToS3: func(repo *config.Repository, localPath string, s3Key string) error {
+			if repo == nil || repo.S3 == nil {
+				return nil
 			}
-		}
-		if isMavenMetadataPath(localPath) {
-			state.InvalidateFileCache(localPath)
-			if err := cleanupSnapshotArtifactsFromMetadata(state, localPath); err != nil {
-				log.Printf("failed to reconcile Maven SNAPSHOT metadata %s: %v", localPath, err)
+			return UploadToS3Direct(repo.S3, localPath, s3Key)
+		},
+		UploadStreamToS3: func(repo *config.Repository, s3Key string, reader io.Reader, size int64, contentType string) error {
+			if repo == nil || repo.S3 == nil {
+				return nil
 			}
-			return
-		}
-		if isSnapshotArtifactPath(localPath) && !isArtifactCompanionPath(localPath) {
-			if err := cleanupSupersededUniqueSnapshots(state, localPath); err != nil {
-				log.Printf("failed to clean superseded Maven SNAPSHOT artifact %s: %v", localPath, err)
+			return UploadStreamToS3(s3Key, reader, size, contentType)
+		},
+		OnArtifactStored: func(localPath string) {
+			for _, p := range ListProtocols() {
+				if p.OnArtifactStored != nil {
+					p.OnArtifactStored(localPath)
+				}
 			}
-		}
+		},
+		OnArtifactStoredWithState: func(state *core.AppState, repo *config.Repository, localPath string) {
+			if p, ok := LookupProtocolByRepo(repo); ok && p.OnArtifactStoredWithState != nil {
+				p.OnArtifactStoredWithState(state, repo, localPath)
+			}
+		},
+		ReserveMirrorCapacity:  reserveMirrorCapacity,
+		OnMirrorArtifactStored: recordMirroredArtifact,
+		AuthorizeMirrorWrite:   authorizeMirrorWrite,
 	}
-	javadocs.IsS3Enabled = IsS3Enabled
-	javadocs.DownloadFromS3 = DownloadFromS3
-	cargodocs.IsS3Enabled = IsS3Enabled
-	cargodocs.DownloadFromS3 = DownloadFromS3
+	proxy.ConfigureHooks(hooks)
+	javadocs.ConfigureS3Hooks(javadocs.S3Hooks{
+		IsS3Enabled:    IsS3Enabled,
+		DownloadFromS3: DownloadFromS3,
+	})
+	cargodocs.ConfigureS3Hooks(cargodocs.S3Hooks{
+		IsS3Enabled:    IsS3Enabled,
+		DownloadFromS3: DownloadFromS3,
+	})
 }
 
 func InitS3(cfg *config.Config) {
@@ -184,16 +178,10 @@ func GetS3Client(repoS3 *config.S3Config) (*minio.Client, error) {
 	transport.MaxIdleConnsPerHost = 4
 	transport.MaxIdleConns = 16
 	transport.IdleConnTimeout = 15 * time.Second
-	transport.DisableCompression = true
 	transport.ResponseHeaderTimeout = 30 * time.Second
 	transport.ExpectContinueTimeout = time.Second
-	transport.ForceAttemptHTTP2 = false
-	if transport.DialContext == nil {
-		transport.DialContext = (&net.Dialer{
-			Timeout:   30 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext
-	}
+	transport.DialContext = securenet.DialContext(30*time.Second, 30*time.Second)
+	securenet.HardenTransport(transport)
 
 	creds := credentials.NewStaticV4(repoS3.AccessKeyID, repoS3.SecretAccessKey, "")
 	opts := &minio.Options{

@@ -57,22 +57,21 @@ server:
   ssl_enabled: false
   ssl_cert_path: ""
   ssl_key_path: ""
-  domains: [ "localhost" ]
-  cors_origins: [ ]
-  enable_compression: false
+  domains: ["localhost"]
+  cors_origins: []
   file_cache_size_mb: 16
   max_active_requests: 512
-  trusted_proxies: [ ]
+  trusted_proxies: []
   cdn_ip_header: "X-Forwarded-For"
   debug_mode: false
   gpg:
-    key_servers: [ "https://keys.openpgp.org", "https://keyserver.ubuntu.com" ]
+    key_servers: ["https://keys.openpgp.org", "https://keyserver.ubuntu.com"]
 ```
 
 `domains` は公開ホスト名と既定の CORS ホストです。`cors_origins` には完全一致の Origin、ホスト、ワイルドカードを指定でき、
 `*` は
 すべてを許可します。転送元 IP ヘッダーは接続元が `trusted_proxies` に一致する場合のみ信頼します。ホスト、ポート、
-TLS、圧縮、デバッグ、一部キャッシュの変更には再起動が必要です。
+TLS、デバッグ、一部キャッシュの変更には再起動が必要です。
 
 GitHub OAuth は `server.github_oauth` に保存し、クライアント ID と書き込み専用シークレットは管理画面で設定します。
 

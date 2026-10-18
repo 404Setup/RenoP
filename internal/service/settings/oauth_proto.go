@@ -12,7 +12,8 @@ package settings
 
 import (
 	"renop/internal/config"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func oauthProviderMessage(value oauthProviderSettings) *pb.OAuthProviderSettings {
@@ -34,6 +35,9 @@ func oauthProviderMessage(value oauthProviderSettings) *pb.OAuthProviderSettings
 		Issuer:                     value.Issuer,
 		JwksUrl:                    value.JWKSURL,
 		Scopes:                     value.Scopes,
+		Perms:                      value.Perms,
+		LogoutUrl:                  value.LogoutURL,
+		ReuseAuthorization:         value.ReuseAuthorization,
 		TokenAuth:                  value.TokenAuth,
 		DisablePkce:                value.DisablePKCE,
 		RevocationUrl:              value.RevocationURL,
@@ -66,6 +70,9 @@ func oauthProviderRequest(value *pb.OAuthProviderSettings) oauthProviderSettings
 		Issuer:                     value.GetIssuer(),
 		JWKSURL:                    value.GetJwksUrl(),
 		Scopes:                     value.GetScopes(),
+		Perms:                      value.GetPerms(),
+		LogoutURL:                  value.GetLogoutUrl(),
+		ReuseAuthorization:         value.GetReuseAuthorization(),
 		TokenAuth:                  value.GetTokenAuth(),
 		DisablePKCE:                value.GetDisablePkce(),
 		RevocationURL:              value.GetRevocationUrl(),

@@ -62,7 +62,6 @@ server:
   ssl_key_path: ""
   domains: ["localhost"]
   cors_origins: []
-  enable_compression: false
   file_cache_size_mb: 16
   max_active_requests: 512
   trusted_proxies: []
@@ -74,7 +73,7 @@ server:
 
 `domains` définit les hôtes publics et les hôtes CORS par défaut. `cors_origins` ajoute des origins exactes, hôtes ou
 wildcards ; `*` autorise tout. Un en-tête IP transféré n’est fiable que si le pair direct appartient à
-`trusted_proxies`. Hôte, port, TLS, compression, debug et certains caches exigent un redémarrage.
+`trusted_proxies`. Hôte, port, TLS, debug et certains caches exigent un redémarrage.
 
 GitHub OAuth réside sous `server.github_oauth`; configurez Client ID et secret en écriture seule dans l’interface.
 

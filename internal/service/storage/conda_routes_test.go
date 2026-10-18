@@ -27,7 +27,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 	"renop/pkg/hex"
 
 	"github.com/goccy/go-json"

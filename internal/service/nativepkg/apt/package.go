@@ -14,6 +14,7 @@ package apt
 import (
 	"archive/tar"
 	"bytes"
+	"compress/bzip2"
 	"crypto/md5"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -24,7 +25,9 @@ import (
 	"strings"
 
 	"github.com/klauspost/compress/gzip"
+	"github.com/ulikunitz/xz/lzma"
 
+	"renop/internal/storage/artifactpolicy"
 	"renop/pkg/hex"
 
 	"github.com/klauspost/compress/zstd"
@@ -54,7 +57,10 @@ func ReadPackage(reader io.ReaderAt, size int64, filename string) (*Package, err
 	position := int64(8)
 	var control []byte
 	dataFound := false
-	for member := 0; member < 64 && position+60 <= size; member++ {
+	for member := 0; member < 64 && position < size; member++ {
+		if position+60 > size {
+			return nil, ErrInvalidPackage
+		}
 		var header [60]byte
 		if _, err := reader.ReadAt(header[:], position); err != nil {
 			return nil, err
@@ -70,6 +76,7 @@ func ReadPackage(reader io.ReaderAt, size int64, filename string) (*Package, err
 		position += 60
 		section := io.NewSectionReader(reader, position, length)
 		switch {
+		case dataFound:
 		case member == 0:
 			if name != "debian-binary" || length < 4 || length > 64 {
 				return nil, ErrInvalidPackage
@@ -91,16 +98,26 @@ func ReadPackage(reader io.ReaderAt, size int64, filename string) (*Package, err
 			if control == nil {
 				return nil, ErrInvalidPackage
 			}
+			if err := readPackageTar(section, length, strings.TrimPrefix(name, "data.tar"), MaxPackageBytes, 100000, nil); err != nil {
+				return nil, err
+			}
 			dataFound = true
 		default:
 			return nil, ErrInvalidPackage
 		}
-		if dataFound {
-			break
+		position += length
+		if length%2 != 0 {
+			var padding [1]byte
+			if position >= size {
+				return nil, ErrInvalidPackage
+			}
+			if _, err := reader.ReadAt(padding[:], position); err != nil || padding[0] != '\n' {
+				return nil, ErrInvalidPackage
+			}
+			position++
 		}
-		position += length + length%2
 	}
-	if control == nil || !dataFound {
+	if control == nil || !dataFound || position != size {
 		return nil, ErrInvalidPackage
 	}
 	fields, err := parseControl(control)
@@ -120,47 +137,69 @@ func ReadPackage(reader io.ReaderAt, size int64, filename string) (*Package, err
 }
 
 func readControl(reader io.ReaderAt, size int64, extension string) ([]byte, error) {
+	var control []byte
+	err := readPackageTar(reader, size, extension, maxControlBytes, 4096, func(header *tar.Header, archive *tar.Reader) error {
+		if strings.TrimPrefix(header.Name, "./") != "control" {
+			return nil
+		}
+		if control != nil || !header.FileInfo().Mode().IsRegular() || header.Size <= 0 || header.Size > maxControlFileBytes {
+			return ErrInvalidPackage
+		}
+		var err error
+		control, err = io.ReadAll(archive)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if control == nil {
+		return nil, ErrInvalidPackage
+	}
+	return control, nil
+}
+
+func readPackageTar(reader io.ReaderAt, size int64, extension string, byteLimit int64, entryLimit int, inspect func(*tar.Header, *tar.Reader) error) error {
 	var input io.Reader = io.NewSectionReader(reader, 0, size)
 	switch extension {
 	case "":
 	case ".gz":
 		decoder, err := gzip.NewReader(input)
 		if err != nil {
-			return nil, ErrInvalidPackage
+			return ErrInvalidPackage
 		}
 		defer decoder.Close()
 		input = decoder
 	case ".xz":
-		decoder, err := boundedXZ(reader, size)
+		decoder, err := boundedXZWithLimit(reader, size, byteLimit)
 		if err != nil {
-			return nil, ErrInvalidPackage
+			return ErrInvalidPackage
 		}
 		input = decoder
 	case ".zst":
 		decoder, err := zstd.NewReader(input, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxControlBytes))
 		if err != nil {
-			return nil, ErrInvalidPackage
+			return ErrInvalidPackage
 		}
 		defer decoder.Close()
 		input = decoder
-	default:
-		return nil, ErrInvalidPackage
-	}
-	archive := tar.NewReader(io.LimitReader(input, maxControlBytes+1))
-	for range 4096 {
-		header, err := archive.Next()
+	case ".bz2":
+		if byteLimit == maxControlBytes {
+			return ErrInvalidPackage
+		}
+		input = bzip2.NewReader(input)
+	case ".lzma":
+		if byteLimit == maxControlBytes {
+			return ErrInvalidPackage
+		}
+		decoder, err := (lzma.ReaderConfig{DictCap: maxControlBytes}).NewReader(input)
 		if err != nil {
-			return nil, ErrInvalidPackage
+			return ErrInvalidPackage
 		}
-		if strings.TrimPrefix(header.Name, "./") != "control" {
-			continue
-		}
-		if !header.FileInfo().Mode().IsRegular() || header.Size <= 0 || header.Size > maxControlFileBytes {
-			return nil, ErrInvalidPackage
-		}
-		return io.ReadAll(io.LimitReader(archive, maxControlFileBytes+1))
+		input = decoder
+	default:
+		return ErrInvalidPackage
 	}
-	return nil, ErrInvalidPackage
+	return artifactpolicy.InspectTarArchive(input, byteLimit, entryLimit, inspect)
 }
 
 func parseControl(data []byte) (map[string]string, error) {

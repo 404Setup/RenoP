@@ -13,6 +13,7 @@ package docker
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -165,6 +166,74 @@ func TestParseManifestErrors(t *testing.T) {
 
 	if _, err := ParseManifest(bytes.Repeat([]byte{'x'}, MaxManifestSize+1), ""); !errors.Is(err, ErrManifestTooLarge) {
 		t.Fatalf("expected manifest size error, got %v", err)
+	}
+}
+
+func TestParseManifestRejectsInvalidRequiredFields(t *testing.T) {
+	for _, content := range []string{
+		`{}`,
+		`null`,
+		`{"schemaVersion":1,"config":{},"layers":[]}`,
+		`{"schemaVersion":2}`,
+		`{"schemaVersion":2,"mediaType":null,"manifests":[]}`,
+		`{"schemaVersion":2,"mediaType":"","manifests":[]}`,
+		`{"schemaVersion":2,"config":{},"layers":[]}`,
+		`{"schemaVersion":2,"mediaType":"text/plain","manifests":[]}`,
+		`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":null}`,
+		`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{}]}`,
+		`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","size":-1,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}`,
+	} {
+		t.Run(content, func(t *testing.T) {
+			if _, err := ParseManifest([]byte(content), ""); err == nil {
+				t.Fatal("accepted an invalid manifest shape or descriptor")
+			}
+		})
+	}
+}
+
+func TestManifestDescriptorContractsAndArtifactCompatibility(t *testing.T) {
+	const validDescriptor = `{"mediaType":"application/vnd.example.opaque+json","size":2,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
+	valid := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"config":%s,"layers":[],"subject":%s}`, MediaTypeOCIManifest1, validDescriptor, validDescriptor)
+	parsed, err := ParseManifest([]byte(valid), MediaTypeOCIManifest1+"; charset=utf-8")
+	if err != nil || !bytes.Equal(parsed.RawJSON, []byte(valid)) {
+		t.Fatalf("unknown descriptor media types or optional subject rejected: %v", err)
+	}
+	for _, descriptor := range []string{
+		strings.Replace(validDescriptor, `"size":2`, `"size":-1`, 1),
+		strings.Replace(validDescriptor, `"size":2,`, ``, 1),
+		strings.Replace(validDescriptor, `"size":2`, `"size":"2"`, 1),
+		strings.Replace(validDescriptor, `application/vnd.example.opaque+json`, ``, 1),
+		strings.Replace(validDescriptor, `application/vnd.example.opaque+json`, `opaque`, 1),
+		strings.Replace(validDescriptor, `sha256:`, `SHA256:`, 1),
+		strings.Replace(validDescriptor, `aaaa`, `zzzz`, 1),
+		strings.Replace(validDescriptor, strings.Repeat("a", 64), "abc", 1),
+	} {
+		manifest := fmt.Sprintf(`{"schemaVersion":2,"config":%s,"layers":[]}`, descriptor)
+		if _, err := ParseManifest([]byte(manifest), "application/json"); err == nil {
+			t.Errorf("invalid config descriptor accepted: %s", descriptor)
+		}
+		manifest = fmt.Sprintf(`{"schemaVersion":2,"config":%s,"layers":[%s]}`, validDescriptor, descriptor)
+		if _, err := ParseManifest([]byte(manifest), ""); err == nil {
+			t.Errorf("invalid layer descriptor accepted: %s", descriptor)
+		}
+	}
+	if _, err := ParseManifest([]byte(valid), MediaTypeDockerManifest2); err == nil {
+		t.Fatal("conflicting content type accepted")
+	}
+	if _, err := ParseManifest([]byte(`{"schemaVersion":2,"manifests":[]}`), MediaTypeOCIIndex1); err != nil {
+		t.Fatalf("valid empty index rejected: %v", err)
+	}
+	emptyConfig := strings.Replace(validDescriptor, "application/vnd.example.opaque+json", "application/vnd.oci.empty.v1+json", 1)
+	artifact := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"config":%s,"layers":[],"artifactType":"application/vnd.example.artifact"}`, MediaTypeOCIManifest1, emptyConfig)
+	if _, err := ParseManifest([]byte(artifact), ""); err != nil {
+		t.Fatalf("unknown artifact type rejected: %v", err)
+	}
+	withoutType := strings.Replace(artifact, `,"artifactType":"application/vnd.example.artifact"`, "", 1)
+	if _, err := ParseManifest([]byte(withoutType), ""); err == nil {
+		t.Fatal("empty-config artifact without its type accepted")
+	}
+	if _, err := ParseManifest([]byte(strings.Replace(valid, `"subject":`+validDescriptor, `"subject":null`, 1)), ""); err == nil {
+		t.Fatal("invalid optional subject accepted")
 	}
 }
 

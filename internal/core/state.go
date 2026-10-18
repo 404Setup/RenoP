@@ -14,6 +14,7 @@ package core
 import (
 	"crypto/rand"
 	"errors"
+	"renop/internal/security"
 	"sync/atomic"
 	atomic2 "sync/atomic/v2"
 	"sync/v2"
@@ -22,21 +23,23 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/llxisdsh/pb"
 
-	"renop/internal/cache"
 	"renop/internal/config"
-	"renop/internal/repositorycapacity"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
+	"renop/internal/storage/repositorycapacity"
+	"renop/pkg/cache"
 )
 
 type AuthCacheEntry struct {
-	User           *config.User
-	CredentialKind string
-	AuthScheme     string
-	APITokenID     string
-	Scopes         []string
-	Targets        map[string][]string
-	ExpiredAt      int64
-	Invalid        bool
+	CredentialBinding string
+	IPPolicy          *security.IPPolicy
+	User              *config.User
+	CredentialKind    string
+	AuthScheme        string
+	APITokenID        string
+	Scopes            []string
+	Targets           map[string][]string
+	ExpiredAt         int64
+	Invalid           bool
 }
 
 var ErrDatabaseUnavailable = errors.New("database unavailable")
@@ -91,6 +94,8 @@ type AppStateInner struct {
 	AnomalyFailures        *AnomalyFailureStore
 	ProxyClientSemaphore   chan struct{}
 	TrafficManager         any
+	TrafficManagerMutex    sync.Mutex
+	IPQueryService         any
 }
 
 type AppState struct {

@@ -29,7 +29,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 )
 
 func compressedNavigationFixtures(t *testing.T) map[string][]byte {
@@ -116,12 +116,11 @@ func TestCompressedFilesBypassHTMLFallbackAndStreamAsAttachments(t *testing.T) {
 	}
 
 	fallbackCalls := 0
-	previousFallback := HTMLFallback
-	HTMLFallback = func(c fiber.Ctx, _ *core.AppState) error {
+	previousFallback := SetHTMLFallback(func(c fiber.Ctx, _ *core.AppState) error {
 		fallbackCalls++
 		return c.Status(http.StatusOK).SendString("<html>spa</html>")
-	}
-	t.Cleanup(func() { HTMLFallback = previousFallback })
+	})
+	t.Cleanup(func() { SetHTMLFallback(previousFallback) })
 	app := fiber.New(fiber.Config{UnescapePath: false})
 	SetupRoutes(app, state)
 
@@ -228,20 +227,21 @@ func TestKnownArtifactsNeverUseHTMLFallbackAcrossRepositoryFormats(t *testing.T)
 		})
 	}
 
-	previousFallback := HTMLFallback
-	previousMavenAuthorizer := MavenReadAuthorizer
+	previousMavenHooks := GetMavenHooks()
 	fallbackCalls := 0
-	HTMLFallback = func(c fiber.Ctx, _ *core.AppState) error {
+	previousFallback := SetHTMLFallback(func(c fiber.Ctx, _ *core.AppState) error {
 		fallbackCalls++
 		return c.Status(http.StatusOK).SendString("<html>spa</html>")
-	}
-	MavenReadAuthorizer = func(_ *core.AppState, _ *config.User, _ *config.Repository,
+	})
+	updatedMavenHooks := previousMavenHooks
+	updatedMavenHooks.ReadAuthorizer = func(_ *core.AppState, _ *config.User, _ *config.Repository,
 		_ string, _ bool) (bool, error) {
 		return true, nil
 	}
+	ConfigureMavenHooks(updatedMavenHooks)
 	t.Cleanup(func() {
-		HTMLFallback = previousFallback
-		MavenReadAuthorizer = previousMavenAuthorizer
+		SetHTMLFallback(previousFallback)
+		ConfigureMavenHooks(previousMavenHooks)
 	})
 	app := fiber.New(fiber.Config{UnescapePath: false})
 	SetupRoutes(app, state)
@@ -274,12 +274,25 @@ func TestKnownArtifactsNeverUseHTMLFallbackAcrossRepositoryFormats(t *testing.T)
 	}
 	privateBody, readErr := io.ReadAll(privateResponse.Body)
 	_ = privateResponse.Body.Close()
-	if readErr != nil || privateResponse.StatusCode != http.StatusNotFound ||
-		strings.Contains(string(privateBody), "<html") {
+	if readErr != nil || privateResponse.StatusCode != http.StatusOK ||
+		!strings.Contains(string(privateBody), "<html>spa</html>") {
 		t.Fatalf("private artifact response = %d %q: %v", privateResponse.StatusCode, privateBody, readErr)
 	}
-	if fallbackCalls != 0 {
+	if fallbackCalls != 1 {
 		t.Fatalf("known artifact requests invoked the SPA fallback %d time(s)", fallbackCalls)
+	}
+
+	privateAPIRequest := httptest.NewRequest(http.MethodGet,
+		"http://repo.example/private-files/packages/artifact.bin", nil)
+	privateAPIResponse, err := app.Test(privateAPIRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateAPIBody, readErr := io.ReadAll(privateAPIResponse.Body)
+	_ = privateAPIResponse.Body.Close()
+	if readErr != nil || privateAPIResponse.StatusCode != http.StatusNotFound ||
+		strings.Contains(string(privateAPIBody), "<html") {
+		t.Fatalf("private non-HTML artifact response = %d %q: %v", privateAPIResponse.StatusCode, privateAPIBody, readErr)
 	}
 
 	npmRoute := httptest.NewRequest(http.MethodGet, "http://repo.example/npm/packages/demo", nil)
@@ -293,7 +306,7 @@ func TestKnownArtifactsNeverUseHTMLFallbackAcrossRepositoryFormats(t *testing.T)
 	if readErr != nil || npmResponse.StatusCode != http.StatusOK || !strings.Contains(string(npmBody), "<html>") {
 		t.Fatalf("npm browser route response = %d %q: %v", npmResponse.StatusCode, npmBody, readErr)
 	}
-	if fallbackCalls != 1 {
+	if fallbackCalls != 2 {
 		t.Fatalf("npm browser route invoked the SPA fallback %d time(s)", fallbackCalls)
 	}
 }

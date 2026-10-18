@@ -18,15 +18,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/auth"
-	"renop/internal/utils"
 )
 
 const dockerTokenHeader = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
@@ -38,26 +38,34 @@ type AccessEntry struct {
 }
 
 type TokenClaims struct {
-	Issuer    string        `json:"iss"`
-	Subject   string        `json:"sub"`
-	Audience  string        `json:"aud"`
-	ExpiresAt int64         `json:"exp"`
-	NotBefore int64         `json:"nbf"`
-	IssuedAt  int64         `json:"iat"`
-	Access    []AccessEntry `json:"access"`
+	TokenBinding string        `json:"renop_token_binding,omitempty"`
+	APITokenID   string        `json:"renop_token_id,omitempty"`
+	Issuer       string        `json:"iss"`
+	Subject      string        `json:"sub"`
+	Audience     string        `json:"aud"`
+	ExpiresAt    int64         `json:"exp"`
+	NotBefore    int64         `json:"nbf"`
+	IssuedAt     int64         `json:"iat"`
+	Access       []AccessEntry `json:"access"`
 }
 
 // GenerateDockerToken creates a signed JWT for Docker CLI authorization.
 func GenerateDockerToken(signingSecret []byte, subject, audience string, access []AccessEntry, ttl time.Duration) (string, error) {
+	return generateDockerToken(signingSecret, subject, audience, access, ttl, "", "")
+}
+
+func generateDockerToken(signingSecret []byte, subject, audience string, access []AccessEntry, ttl time.Duration, tokenID, binding string) (string, error) {
 	now := time.Now().Unix()
 	claims := TokenClaims{
-		Issuer:    "renop",
-		Subject:   subject,
-		Audience:  audience,
-		ExpiresAt: now + int64(ttl.Seconds()),
-		NotBefore: now - 5,
-		IssuedAt:  now,
-		Access:    access,
+		TokenBinding: binding,
+		APITokenID:   tokenID,
+		Issuer:       "renop",
+		Subject:      subject,
+		Audience:     audience,
+		ExpiresAt:    now + int64(ttl.Seconds()),
+		NotBefore:    now - 5,
+		IssuedAt:     now,
+		Access:       access,
 	}
 
 	claimsJSON, err := json.MarshalOf(claims)
@@ -76,8 +84,11 @@ func GenerateDockerToken(signingSecret []byte, subject, audience string, access 
 
 // ValidateDockerToken verifies the HMAC signature and expiration of a Docker bearer token.
 func ValidateDockerToken(signingSecret []byte, tokenStr string) (*TokenClaims, error) {
+	if len(tokenStr) > 16384 {
+		return nil, errors.New("token exceeds size limit")
+	}
 	headerEncoded, remainder, ok := strings.Cut(tokenStr, ".")
-	if !ok {
+	if !ok || headerEncoded != dockerTokenHeader {
 		return nil, errors.New("invalid token format")
 	}
 	claimsEncoded, signatureEncoded, ok := strings.Cut(remainder, ".")
@@ -108,7 +119,7 @@ func ValidateDockerToken(signingSecret []byte, tokenStr string) (*TokenClaims, e
 	}
 
 	now := time.Now().Unix()
-	if claims.ExpiresAt < now {
+	if claims.ExpiresAt <= now || claims.Issuer != "renop" {
 		return nil, errors.New("token expired")
 	}
 	if claims.NotBefore > now+60 {
@@ -125,12 +136,16 @@ func HandleTokenAuth(c fiber.Ctx, state *core.AppState) error {
 	if c.Method() != fiber.MethodGet {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
-	service := c.Query("service")
-	account := c.Query("account")
-	if account == "" {
-		account = c.Query("client_id")
+	if c.Request().URI().QueryArgs().Has("password") {
+		return RespondError(c, fiber.StatusBadRequest, ErrCodeDenied, "credentials must use the Authorization header", nil)
 	}
-
+	service := c.Query("service")
+	if service == "" {
+		service = c.Host()
+	}
+	if service != c.Host() {
+		return RespondError(c, fiber.StatusBadRequest, ErrCodeDenied, "invalid registry service", nil)
+	}
 	cfg := state.Inner.Config.Load()
 	if service == "" {
 		service = cfg.Server.Host
@@ -142,7 +157,7 @@ func HandleTokenAuth(c fiber.Ctx, state *core.AppState) error {
 		authHeader := c.Get(fiber.HeaderAuthorization)
 		if after, ok := strings.CutPrefix(authHeader, "Basic "); ok {
 			basicAuth := after
-			if decoded, err := utils.DecodeB64(basicAuth); err == nil {
+			if decoded, err := httpx.DecodeB64(basicAuth); err == nil {
 				parts := strings.SplitN(string(decoded), ":", 2)
 				if len(parts) == 2 {
 					u := strings.ToLower(parts[0])
@@ -160,36 +175,29 @@ func HandleTokenAuth(c fiber.Ctx, state *core.AppState) error {
 			}
 		}
 
-		if (user == nil || user.Username == "guest") && account != "" {
-			password := c.Query("password")
-			if password != "" {
-				u := strings.ToLower(account)
-				if tokenObj := state.GetTokenByName(u); tokenObj != nil {
-					if credential := verifyTokenSecretDirect(state, tokenObj, password); credential != nil {
-						user = &config.User{
-							Username: u,
-							Roles:    tokenObj.Permissions,
-						}
-						directCredential = credential
-					}
-				}
-			}
-		}
 	}
 
 	if user == nil {
 		user = auth.GuestUser
 	}
-
-	var rawScopes []string
-	for k, v := range c.Request().URI().QueryArgs().All() {
-		if string(k) == "scope" {
-			rawScopes = append(rawScopes, strings.Fields(string(v))...)
+	if directCredential != nil {
+		if err := auth.CheckCredentialIP(c, state, directCredential); err != nil {
+			return err
 		}
 	}
-	if len(rawScopes) == 0 {
-		if s := c.Query("scope"); s != "" {
-			rawScopes = strings.Fields(s)
+
+	var rawScopes []string
+	scopeBytes := 0
+	for k, v := range c.Request().URI().QueryArgs().All() {
+		if string(k) == "scope" {
+			scopeBytes += len(v)
+			if scopeBytes > 4096 {
+				return RespondError(c, fiber.StatusBadRequest, ErrCodeDenied, "registry scopes exceed size limit", nil)
+			}
+			rawScopes = append(rawScopes, strings.Fields(string(v))...)
+			if len(rawScopes) > 64 {
+				return RespondError(c, fiber.StatusBadRequest, ErrCodeDenied, "too many registry scopes", nil)
+			}
 		}
 	}
 
@@ -257,7 +265,21 @@ func HandleTokenAuth(c fiber.Ctx, state *core.AppState) error {
 	}
 
 	signingKey := state.GetDockerSecret()
-	tokenStr, err := GenerateDockerToken(signingKey, user.Username, service, accessList, 2*time.Hour)
+	tokenID := auth.CurrentAPITokenID(c)
+	if directCredential != nil {
+		tokenID = directCredential.TokenID
+	}
+	binding := auth.CurrentAPITokenBinding(c)
+	if directCredential != nil {
+		binding = directCredential.Binding
+	}
+	if tokenID != "" {
+		current, err := state.GetDB().GetAPITokenByID(user.Username, tokenID)
+		if err != nil || current.Disabled || binding == "" || current.CredentialBinding != binding {
+			return fiber.ErrForbidden
+		}
+	}
+	tokenStr, err := generateDockerToken(signingKey, user.Username, service, accessList, 2*time.Hour, tokenID, binding)
 	if err != nil {
 		return RespondError(c, fiber.StatusInternalServerError, ErrCodeDenied, "failed to issue token", nil)
 	}

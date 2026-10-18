@@ -32,11 +32,11 @@ func (enc *Encoding) encodeBlocks(dst, src []byte) int {
 	n := 0
 	for len(src) >= 16 && len(dst) >= 16 {
 		x := archsimd.LoadUint8x16(src)
-		a := x.PermuteOrZero(first).ReshapeToUint16s().MulHigh(factor).And(mask).ReshapeToUint8s().PermuteOrZero(pack)
-		b := x.PermuteOrZero(second).ReshapeToUint16s().MulHigh(factor).And(mask).ReshapeToUint8s().PermuteOrZero(pack)
+		a := x.LookupModOrZero(first).ReshapeToUint16s().MulHigh(factor).And(mask).ReshapeToUint8s().LookupModOrZero(pack)
+		b := x.LookupModOrZero(second).ReshapeToUint16s().MulHigh(factor).And(mask).ReshapeToUint8s().LookupModOrZero(pack)
 		indices := a.ReshapeToUint64s().InterleaveLo(b.ReshapeToUint64s()).ReshapeToUint8s()
-		low := lo.PermuteOrZero(indices.BitsToInt8())
-		high := hi.PermuteOrZero(indices.BitsToInt8())
+		low := lo.LookupModOrZero(indices.BitsToInt8())
+		high := hi.LookupModOrZero(indices.BitsToInt8())
 		low.IfElse(indices.Less(limit), high).Store(dst)
 		src, dst = src[10:], dst[16:]
 		n += 10
@@ -71,7 +71,7 @@ func (enc *Encoding) decodeBlocks(dst, src []byte) int {
 		}
 		values := x.Sub(loff).IfElse(letters, x.Sub(doff))
 		words := values.DotProductPairsSaturated(pairs).DotProductPairs(quads).ToBits().ReshapeToUint64s()
-		packed := words.ShiftAllLeft(20).And(mask).Or(words.ShiftAllRight(32)).ReshapeToUint8s().PermuteOrZero(pack)
+		packed := words.ShiftAllLeft(20).And(mask).Or(words.ShiftAllRight(32)).ReshapeToUint8s().LookupModOrZero(pack)
 		packed.StorePart(dst[:10])
 		src, dst = src[16:], dst[10:]
 		n += 16

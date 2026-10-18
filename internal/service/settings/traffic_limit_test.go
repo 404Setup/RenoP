@@ -12,6 +12,7 @@ package settings
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -21,11 +22,14 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
+
+	renopPb "github.com/404Setup/RenoP/pkg/pb"
 )
 
 func setupTrafficSettingsTestApp(t *testing.T) (*fiber.App, *core.AppState) {
@@ -81,20 +85,21 @@ func TestTrafficLimitSettingsRoutes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, respAdmin.StatusCode)
 
-	var currentCfg config.TrafficLimitConfig
-	err = json.NewDecoder(respAdmin.Body).Decode(&currentCfg)
+	var currentCfg renopPb.TrafficLimitConfig
+	err = proto.Unmarshal(mustReadBody(t, respAdmin), &currentCfg)
 	require.NoError(t, err)
-	assert.Equal(t, 1024.0, currentCfg.Unauthenticated.HourlyLimitMB)
-	assert.Equal(t, 5120.0, currentCfg.Authenticated.HourlyLimitMB)
+	assert.Equal(t, 1024.0, currentCfg.Unauthenticated.HourlyLimitMb)
+	assert.Equal(t, 5120.0, currentCfg.Authenticated.HourlyLimitMb)
 	assert.Equal(t, 1.25, currentCfg.MultiThreadMultiplier)
 
 	// 3. Admin PUT /api/settings/traffic-limit -> 200 OK
-	currentCfg.Unauthenticated.HourlyLimitMB = 2048.0
+	currentCfg.Unauthenticated.HourlyLimitMb = 2048.0
 	currentCfg.MultiThreadMultiplier = 1.5
-	body, _ := json.MarshalOf(currentCfg)
+	body, err := proto.Marshal(&currentCfg)
+	require.NoError(t, err)
 
 	putReq := httptest.NewRequest(http.MethodPut, "/api/settings/traffic-limit", bytes.NewReader(body))
-	putReq.Header.Set("Content-Type", "application/json")
+	putReq.Header.Set("Content-Type", "application/x-protobuf")
 	putReq.Header.Set("X-Test-User", "admin")
 	putResp, err := app.Test(putReq)
 	require.NoError(t, err)
@@ -104,4 +109,11 @@ func TestTrafficLimitSettingsRoutes(t *testing.T) {
 	updatedCfg := state.Inner.Config.Load().TrafficLimit
 	assert.Equal(t, 2048.0, updatedCfg.Unauthenticated.HourlyLimitMB)
 	assert.Equal(t, 1.5, updatedCfg.MultiThreadMultiplier)
+}
+
+func mustReadBody(t *testing.T, response *http.Response) []byte {
+	t.Helper()
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	return body
 }

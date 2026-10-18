@@ -20,6 +20,7 @@ import (
 )
 
 func SetupSettingsRoutes(router fiber.Router, state *core.AppState) {
+	setupOAuthServerSettings(router, state)
 	router.Get("/captcha", func(c fiber.Ctx) error { return getCaptchaSettings(c, state) })
 	router.Put("/captcha", func(c fiber.Ctx) error { return putCaptchaSettings(c, state) })
 	router.Get("/legal", func(c fiber.Ctx) error { return getLegalSettings(c, state) })

@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+message DemoInfo {
+  bool enabled = 1;
+  bool temporary = 2;
+  string username = 3;
+  string password = 4;
+}
+
+// StatusOk is a simple success body for mutating profile/session endpoints.
+message StatusOk {
+  string status = 1;
+}
+
+// Generic JSON/API error body used by some endpoints (documented shape).
+message ErrorMessage {
+  string error = 1;
+}
+
+message TableStat {
+  string name = 1;
+  int64 row_count = 2;
+  int64 size_bytes = 3;
+  bool reclaimable = 4;
+}

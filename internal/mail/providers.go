@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"github.com/goccy/go-json"
 )

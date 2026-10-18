@@ -1,3 +1,5 @@
+//go:build demo
+
 /*
  * Copyright (c) 2026 404Setup. All rights reserved.
  *
@@ -16,7 +18,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 	"golang.org/x/crypto/bcrypt"
 
 	"renop/internal/config"

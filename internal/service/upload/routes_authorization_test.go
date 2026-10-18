@@ -21,23 +21,30 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/service/storage"
+	"renop/internal/storage/artifactpolicy"
 )
 
 func TestAuthorizeStorageUploadUsesFormatPolicy(t *testing.T) {
 	state := core.NewAppState()
 	user := &config.User{Username: "alice", Roles: []string{"base"}}
 	mavenRepo := &config.Repository{Name: "releases", Format: config.RepositoryFormatMaven}
-	previous := storage.MavenMutationAuthorizer
-	t.Cleanup(func() { storage.MavenMutationAuthorizer = previous })
+	previousHooks := storage.GetMavenHooks()
+	t.Cleanup(func() { storage.ConfigureMavenHooks(previousHooks) })
 	var receivedPath string
-	storage.MavenMutationAuthorizer = func(_ *core.AppState, _ *config.User, _ *config.Repository, path string, required int) error {
+	updatedHooks := previousHooks
+	updatedHooks.MutationAuthorizer = func(_ *core.AppState, _ *config.User, _ *config.Repository, path string, required int) error {
 		receivedPath = path
 		assert.Equal(t, core.MavenPermissionPublish, required)
 		return core.ErrMavenDomainUnverified
 	}
+	storage.ConfigureMavenHooks(updatedHooks)
 	err := authorizeStorageUpload(state, user, mavenRepo, "com/example/demo/1.0/demo-1.0.jar")
 	require.ErrorIs(t, err, core.ErrMavenDomainUnverified)
 	assert.Equal(t, "com/example/demo/1.0/demo-1.0.jar", receivedPath)
+	receivedPath = ""
+	err = authorizeStorageUpload(state, user, mavenRepo, "com/example/demo/1.0/demo-1.0.exe")
+	require.ErrorIs(t, err, artifactpolicy.ErrDisallowed)
+	assert.Empty(t, receivedPath)
 
 	fileUser := &config.User{Username: "files-user", Roles: []string{"canupdate:files"}}
 	fileRepo := &config.Repository{Name: "files", Format: config.RepositoryFormatFiles}

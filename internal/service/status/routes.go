@@ -13,6 +13,7 @@ package status
 
 import (
 	"fmt"
+	"renop/internal/pbconv"
 	"runtime"
 	"time"
 
@@ -20,18 +21,21 @@ import (
 	"github.com/klauspost/cpuid/v2"
 
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/auth"
 	"renop/internal/service/updater"
-	"renop/internal/utils/protohttp"
-	"renop/internal/version"
-	"renop/pkg/pb"
+	"renop/pkg/version"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 var archString = getArchitectureString()
 
 func SetupRoutes(api fiber.Router, state *core.AppState) {
+	api.Get("/status", func(c fiber.Ctx) error { return GetInstanceStatus(c, state) })
 	api.Get("/status/instance", func(c fiber.Ctx) error { return GetInstanceStatus(c, state) })
 	api.Get("/status/snapshots", func(c fiber.Ctx) error { return GetStatusSnapshots(c, state) })
+	api.Get("/status/network", auth.RequireManager, func(c fiber.Ctx) error { return GetNetworkTraffic(c, state) })
 	api.Get("/status/health", GetHealth)
 
 	api.Get("/status/storage", func(c fiber.Ctx) error { return handleGetStorage(c, state) })
@@ -61,10 +65,13 @@ func GetInstanceStatus(c fiber.Ctx, state *core.AppState) error {
 	if !isMgr || compact {
 		_, diskUsed, diskTotal := UpdateDiskStats(state)
 		res := &pb.InstanceStatus{
-			Version:     version.Version,
-			Development: version.IsDevelopment(),
-			DiskUsed:    diskUsed,
-			DiskTotal:   diskTotal,
+			Version:         version.Version,
+			Development:     version.IsDevelopment(),
+			SoftwareVersion: version.SoftwareVersion,
+			ReleaseVersion:  version.ReleaseVersion,
+			BuildVersion:    version.BuildVersion,
+			DiskUsed:        diskUsed,
+			DiskTotal:       diskTotal,
 		}
 		return protohttp.Write(c, res)
 	}
@@ -82,6 +89,7 @@ func GetInstanceStatus(c fiber.Ctx, state *core.AppState) error {
 		logicalCores = memPtr.LogicalCores
 		physicalCores = memPtr.PhysicalCores
 	} else {
+		initHardwareInfo()
 		logicalCores = cachedLogicalCores
 		physicalCores = cachedPhysicalCores
 		totalMemory = cachedTotalMemory
@@ -127,6 +135,9 @@ func GetInstanceStatus(c fiber.Ctx, state *core.AppState) error {
 	res := &pb.InstanceStatus{
 		Version:           version.Version,
 		Development:       version.IsDevelopment(),
+		SoftwareVersion:   version.SoftwareVersion,
+		ReleaseVersion:    version.ReleaseVersion,
+		BuildVersion:      version.BuildVersion,
 		Uptime:            uptime,
 		UsedMemory:        usedMemory,
 		VssMemory:         vssMemory,
@@ -147,16 +158,24 @@ func GetInstanceStatus(c fiber.Ctx, state *core.AppState) error {
 		DatabaseUsedBytes: dbUsed,
 		CacheUsedBytes:    cacheUsed,
 	}
+	res.NetworkInboundBytes, res.NetworkOutboundBytes, res.NetworkInboundRateBps, res.NetworkOutboundRateBps, res.ActiveConnections = defaultNetworkCollector.summary(state)
 
 	return protohttp.Write(c, res)
 }
 
 func GetStatusSnapshots(c fiber.Ctx, state *core.AppState) error {
+	user := auth.GetUser(c)
+	if user == nil || user == auth.GuestUser {
+		return c.SendStatus(fiber.StatusUnauthorized)
+	}
+	if !user.IsManager() {
+		return c.SendStatus(fiber.StatusForbidden)
+	}
 	ptr := state.Inner.StatusSnapshots.Load()
 	if ptr == nil {
 		return protohttp.Write(c, &pb.StatusSnapshotList{Snapshots: []*pb.StatusSnapshot{}})
 	}
-	return protohttp.Write(c, pb.FromStatusSnapshots(*ptr))
+	return protohttp.Write(c, pbconv.FromStatusSnapshots(*ptr))
 }
 
 func GetHealth(c fiber.Ctx) error {
@@ -172,7 +191,7 @@ func handleGetStorage(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
 	}
-	return protohttp.Write(c, pb.FromStorageStats(stats))
+	return protohttp.Write(c, pbconv.FromStorageStats(stats))
 }
 
 func handleCleanupStorage(c fiber.Ctx, state *core.AppState) error {
@@ -184,7 +203,7 @@ func handleCleanupStorage(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
 	}
-	return protohttp.Write(c, pb.FromStorageCleanupResult(res))
+	return protohttp.Write(c, pbconv.FromStorageCleanupResult(res))
 }
 
 func handleGetDatabase(c fiber.Ctx, state *core.AppState) error {
@@ -200,7 +219,7 @@ func handleGetDatabase(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
 	}
-	return protohttp.Write(c, pb.FromDatabaseStats(stats))
+	return protohttp.Write(c, pbconv.FromDatabaseStats(stats))
 }
 
 func handleCleanupDatabase(c fiber.Ctx, state *core.AppState) error {
@@ -216,7 +235,7 @@ func handleCleanupDatabase(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
 	}
-	return protohttp.Write(c, pb.FromDatabaseCleanupResult(res))
+	return protohttp.Write(c, pbconv.FromDatabaseCleanupResult(res))
 }
 
 func handleGetCache(c fiber.Ctx, state *core.AppState) error {
@@ -225,7 +244,7 @@ func handleGetCache(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusForbidden).SendString("Forbidden")
 	}
 	stats := state.GetCacheStats()
-	return protohttp.Write(c, pb.FromCacheStats(stats))
+	return protohttp.Write(c, pbconv.FromCacheStats(stats))
 }
 
 func handleCleanupCache(c fiber.Ctx, state *core.AppState) error {
@@ -234,5 +253,5 @@ func handleCleanupCache(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusForbidden).SendString("Forbidden")
 	}
 	res := state.PurgeAllCaches()
-	return protohttp.Write(c, pb.FromCacheCleanupResult(res))
+	return protohttp.Write(c, pbconv.FromCacheCleanupResult(res))
 }

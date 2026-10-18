@@ -20,8 +20,8 @@ import (
 
 	"renop/pkg/hex"
 
+	"github.com/MoeForge/moego/base64"
 	"github.com/ProtonMail/go-crypto/openpgp"
-	"github.com/emmansun/base64"
 )
 
 var ErrSignature = errors.New("RPM package requires a valid trusted signature")

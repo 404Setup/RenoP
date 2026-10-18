@@ -69,14 +69,21 @@ func (state *AppState) RevokeSession(sessionToken string) (bool, error) {
 func sessionToDto(secretToken string, session *Session, currentSessionToken string) SessionDto {
 	lastActive := session.LastActive.Load()
 	return SessionDto{
-		PublicID:   session.PublicID,
-		Username:   session.Username,
-		IP:         session.IP,
-		UserAgent:  session.UserAgent,
-		CreatedAt:  session.CreatedAt,
-		LastActive: lastActive,
-		ExpiresAt:  lastActive + SessionIdleTimeoutMillis,
-		Current:    secretToken != "" && secretToken == currentSessionToken,
+		PublicID:       session.PublicID,
+		Username:       session.Username,
+		IP:             session.IP,
+		UserAgent:      session.UserAgent,
+		CreatedAt:      session.CreatedAt,
+		LastActive:     lastActive,
+		ExpiresAt:      lastActive + SessionIdleTimeoutMillis,
+		Current:        secretToken != "" && secretToken == currentSessionToken,
+		LoginMethod:    session.LoginMethod,
+		OS:             session.OS,
+		OSVersion:      session.OSVersion,
+		Browser:        session.Browser,
+		BrowserVersion: session.BrowserVersion,
+		DeviceModel:    session.DeviceModel,
+		Architecture:   session.Architecture,
 	}
 }
 
@@ -103,31 +110,36 @@ func (state *AppState) RecordDeviceAccess(username, loginMethod, userAgent, ip s
 	}
 	ip = strings.TrimSpace(ip)
 	key := username + "\x00" + loginMethod + "\x00" + userAgent
-	initialIPs := make([]string, 0, 10)
-	if ip != "" {
-		initialIPs = append(initialIPs, ip)
+	val, loaded := state.Inner.DeviceAccess.Load(key)
+	if !loaded {
+		initialIPs := make([]string, 0, 10)
+		if ip != "" {
+			initialIPs = append(initialIPs, ip)
+		}
+		val, loaded = state.Inner.DeviceAccess.LoadOrStore(key, &DeviceAccessRecord{
+			PublicID: id.New(), Username: username, UserAgent: userAgent, LoginMethod: loginMethod,
+			CreatedAt: now, LastActive: now, IPs: initialIPs,
+		})
 	}
-	val, loaded := state.Inner.DeviceAccess.LoadOrStore(key, &DeviceAccessRecord{
-		PublicID:    id.New(),
-		Username:    username,
-		UserAgent:   userAgent,
-		LoginMethod: loginMethod,
-		CreatedAt:   now,
-		LastActive:  now,
-		IPs:         initialIPs,
-	})
 	if loaded {
 		val.mu.Lock()
-		val.LastActive = now
+		val.LastActive = max(val.LastActive, now)
 		if ip != "" {
-			newIPs := make([]string, 0, 10)
-			newIPs = append(newIPs, ip)
-			for _, existing := range val.IPs {
-				if existing != ip && len(newIPs) < 10 {
-					newIPs = append(newIPs, existing)
+			position := len(val.IPs)
+			for index, existing := range val.IPs {
+				if existing == ip {
+					position = index
+					break
 				}
 			}
-			val.IPs = newIPs
+			if position == len(val.IPs) {
+				if len(val.IPs) < 10 {
+					val.IPs = append(val.IPs, "")
+				}
+				position = len(val.IPs) - 1
+			}
+			copy(val.IPs[1:position+1], val.IPs[:position])
+			val.IPs[0] = ip
 		}
 		val.mu.Unlock()
 	}
@@ -169,6 +181,20 @@ func (state *AppState) ListUserSessions(username, currentSessionToken string) []
 		})
 	}
 	for i := range sessions {
+		if sessions[i].OS == "" {
+			state.Inner.Sessions.Range(func(key string, sess *Session) bool {
+				if sess != nil && (sess.PublicID == sessions[i].PublicID || (currentSessionToken != "" && key == currentSessionToken)) {
+					sessions[i].OS = sess.OS
+					sessions[i].OSVersion = sess.OSVersion
+					sessions[i].Browser = sess.Browser
+					sessions[i].BrowserVersion = sess.BrowserVersion
+					sessions[i].DeviceModel = sess.DeviceModel
+					sessions[i].Architecture = sess.Architecture
+					return false
+				}
+				return true
+			})
+		}
 		if len(sessions[i].RecentIPs) == 0 && sessions[i].IP != "" {
 			sessions[i].RecentIPs = []string{sessions[i].IP}
 		}

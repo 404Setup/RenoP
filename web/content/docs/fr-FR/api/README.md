@@ -1,17 +1,18 @@
 ---
-title: Index de l’API
+title: Vue d’ensemble de l’API
 order: 1
 category: Référence API
-description: Vue d’ensemble de l’API HTTP, REST et RPC de RenoP
+description: Routes, identifiants, protobuf binaire et traitement des réponses
 ---
 
 # API HTTP de RenoP
 
-RenoP fournit une API HTTP complète pour l’administration, les intégrations clientes et la supervision. Par défaut,
-le serveur écoute sur `http://localhost:3000`.
+RenoP expose des API de gestion, des protocoles de paquets et une API d’autorisation OAuth. L’adresse locale par défaut
+est `http://localhost:3000`.
 
-La [référence API](/api) documente les points de terminaison d’administration, d’intégration cliente et de surveillance.
-La spécification brute [OpenAPI](/assets/openapi.yaml) est également disponible au téléchargement.
+Consultez l’[intégration client](./client-integration.md) pour choisir les identifiants et l’encodage.
+La [référence API](/api) répertorie les points de terminaison ; la [spécification OpenAPI](/assets/openapi.yaml) est
+téléchargeable.
 
 ## Structure des routes
 
@@ -27,6 +28,14 @@ La spécification brute [OpenAPI](/assets/openapi.yaml) est également disponibl
 
 ## Formats et Protobuf
 
+### Convention documentaire
+
+Chaque interface indique méthode/chemin, authentification, permissions, messages bornés, statuts et effets persistants.
+Les exemples utilisent `http Request`, `http Response`, `protobuf`, `json Decoded protobuf` ou `bash`.
+Le JSON décodé ne change pas le format protobuf transmis. Ne publiez jamais de vrais secrets ou cookies de session.
+Les exceptions des protocoles de paquets indiquent leur format.
+Voir [sécurité des connexions et jetons](./login-security.md).
+
 Les API de gestion avec schéma utilisent protobuf binaire. Envoyez `Content-Type: application/x-protobuf` ; les requêtes
 acceptent aussi `application/protobuf` et `application/octet-stream`. Sans Content-Type, protobuf reste le défaut.
 Un corps JSON est rejeté avec une erreur `400` ou `415` selon l’endpoint. Les réponses utilisent toujours
@@ -37,13 +46,18 @@ Les requêtes restent limitées à 1 MiB, avec les limites plus basses propres a
 aux messages protobuf montrent les champs décodés, pas un format de transport JSON. Les endpoints exclusivement JSON,
 protocoles natifs, parties binaires, texte de santé et erreurs conservent leurs formats déclarés.
 
+Le contrôle vérifie le corps avant sa mise en mémoire par le gestionnaire, même sans `Content-Length` ; un dépassement
+renvoie `413`. Les documents juridiques conservent leurs budgets plus élevés. Les avatars, mises à jour, MMDB et parties
+binaires appliquent leurs propres limites. Les blobs Docker sont écrits en flux dans des fichiers temporaires ; un
+échec de lecture ou d’écriture supprime le transfert incomplet sans annoncer un succès.
+
 ## Transports d’authentification
 
 - **Cookie navigateur** : `renop_session=<session_id>`. Ce secret HttpOnly n’est accepté ni dans les en-têtes ni dans
   les URL.
 - **Jeton API Bearer** : `Authorization: Bearer <token>`. Les capacités du jeton sont toujours croisées avec les
   autorisations actuelles du compte.
-- **Basic Auth pour les protocoles de paquets** : `Authorization: Basic <base64(user:password_or_token)>`.
+- **Basic Auth pour les protocoles de paquets** : `Authorization: Basic <base64(user:api_token)>`.
 
 Basic Auth ne peut pas appeler les API de gestion. Les identifiants dans les paramètres d’URL et
 `Authorization: Session` sont refusés.
@@ -65,19 +79,39 @@ Basic Auth ne peut pas appeler les API de gestion. Les identifiants dans les par
 
 ## Index de référence
 
+### Premiers pas
+
+- [Intégration de l’API HTTP](./client-integration.md)
+
+### Identité et sécurité
+
 - [API d’authentification](./authentication.md)
-- [Jetons API et utilisateurs](./tokens.md)
-- [API Maven](./maven.md)
-- [API Cargo](./cargo.md)
-- [API Docker / OCI](./docker.md)
-- [API du registre npm](./npm.md)
-- [API des équipes globales](./global-teams.md)
-- [API des quotas de publication](./publication-quotas.md)
-- [API de validation](./reviews.md)
-- [API du centre de messages](./messages.md)
+- [Jetons d'API et utilisateurs](./tokens.md)
+- [Sécurité des connexions et jetons](./login-security.md)
+- [Serveur d’autorisation OAuth](./oauth-server.md)
+
+### Protocoles de paquets
+
 - [API de stockage et téléversement](./storage.md)
+- [API du registre Maven](./maven.md)
+- [API du registre Cargo](./cargo.md)
+- [API du registre npm](./npm.md)
+- [API Docker / OCI Registry v2](./docker.md)
+- [API de cryptographie GPG](./gpg.md)
+
+### Gestion du serveur
+
 - [API des paramètres](./settings.md)
 - [API d’état et de télémétrie](./status.md)
-- [API de cryptographie GPG](./gpg.md)
-- [Limitation de débit](./rate-limit.md)
-- [API de mise à jour](./updater.md)
+- [API de mise à jour intégrée](./updater.md)
+- [Journaux globaux et activité](./logs.md)
+- [API des statistiques de téléchargement](./statistics.md)
+- [Limitation de débit et défense](./rate-limit.md)
+
+### Équipes, messages et quotas
+
+- [Équipes globales](./global-teams.md)
+- [API des tickets](./tickets.md)
+- [API du centre de messages](./messages.md)
+- [Quotas de trafic et cartes de réinitialisation](./traffic.md)
+- [Quotas de publication](./publication-quotas.md)

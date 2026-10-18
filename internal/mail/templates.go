@@ -18,11 +18,11 @@ import (
 	"slices"
 	"strings"
 
-	"renop/internal/locale"
+	"renop/pkg/locale"
 )
 
 // Scenes are the stable account-routing and template identifiers.
-var Scenes = []string{"registration_verify", "registration_success", "password_reset", "password_changed", "email_verify", "email_changed", "account_banned", "account_unbanned", "collaboration_invitation", "super_team_invitation", "unusual_login", "security_changed", "account_retired", "test"}
+var Scenes = []string{"registration_verify", "registration_success", "password_reset", "password_changed", "email_verify", "email_changed", "account_banned", "account_unbanned", "collaboration_invitation", "super_team_invitation", "unusual_login", "security_changed", "account_retired", "email_login", "test"}
 
 // TemplateData contains text-only substitutions and a same-instance action URL.
 type TemplateData struct {
@@ -54,6 +54,7 @@ var englishTemplates = []templateCopy{
 	{"Sign-in from a new network", "Your account was used to sign in from a network that differs from your previous sign-in. If this was not you, revoke the session and change your password."},
 	{"Account security updated", "Your account security settings have changed. Review your login methods if you did not make this change."},
 	{"Account retired", "Your account has been retired. Existing sessions and third-party sign-in bindings have been revoked."},
+	{"Sign in with email", "Use the verification code below to sign in to your RenoP account. The code expires in 10 minutes. If you did not request this, you can ignore this email."},
 	{"RenoP test email", "Your mail account successfully submitted this test email through the RenoP sending queue."},
 }
 
@@ -71,6 +72,7 @@ var chineseTemplates = []templateCopy{
 	{"来自新网络的登录", "您的账号从与上次不同的网络登录。如果这不是您本人操作，请撤销该会话并更改密码。"},
 	{"账号安全设置已更新", "您的账号安全设置已更改。如果这不是您本人操作，请检查登录方式。"},
 	{"账号已注销", "您的账号已注销，现有会话与第三方登录绑定均已撤销。"},
+	{"邮箱验证码登录", "请使用下方验证码登录您的 RenoP 账号。验证码在 10 分钟内有效。如果您没有申请登录，请忽略此邮件。"},
 	{"RenoP 测试邮件", "邮件账号已通过 RenoP 发件队列成功提交此测试邮件。"},
 }
 
@@ -132,14 +134,14 @@ func (c Config) Render(scene string, data TemplateData) (Message, error) {
 	}
 	code := locale.Resolve(data.Locale)
 	catalog := templateCatalogs[code]
-	copy := catalog.Messages[index]
+	messages := catalog.Messages[index]
 	openLabel, footer := catalog.OpenLabel, catalog.Footer
-	view := emailTemplateView{data, copy.Title, copy.Body, c.SiteName, c.TemplateStyle, code, openLabel, footer}
+	view := emailTemplateView{data, messages.Title, messages.Body, c.SiteName, c.TemplateStyle, code, openLabel, footer}
 	var html bytes.Buffer
 	if err := emailTemplate.Execute(&html, view); err != nil {
 		return Message{}, err
 	}
-	parts := []string{copy.Title, copy.Body}
+	parts := []string{messages.Title, messages.Body}
 	if data.Username != "" {
 		parts = append(parts, data.Username)
 	}
@@ -153,5 +155,5 @@ func (c Config) Render(scene string, data TemplateData) (Message, error) {
 		parts = append(parts, data.URL)
 	}
 	parts = append(parts, footer)
-	return Message{Subject: copy.Title, HTML: html.String(), Text: strings.Join(parts, "\n\n")}, nil
+	return Message{Subject: messages.Title, HTML: html.String(), Text: strings.Join(parts, "\n\n")}, nil
 }

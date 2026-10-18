@@ -1,0 +1,275 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+.traffic-quota-panel {
+    display: grid;
+    gap: 1rem;
+    padding: 1.1rem;
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    background: var(--card-bg);
+    min-width: 0;
+}
+
+.traffic-quota-header,
+.traffic-quota-header-actions,
+.traffic-quota-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .8rem;
+}
+
+.traffic-quota-header h3,
+.traffic-quota-header p {
+    margin: 0;
+}
+
+.traffic-quota-header h3 {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    font-size: 1rem;
+}
+
+.traffic-quota-header p,
+.traffic-quota-toggle-row small,
+.traffic-quota-meta {
+    color: var(--muted);
+}
+
+.traffic-quota-header p {
+    margin-top: .25rem;
+    font-size: .82rem;
+}
+
+.traffic-quota-badge {
+    padding: .3rem .65rem;
+    border-radius: 999px;
+    background: var(--item-hover-bg);
+    color: var(--muted);
+    font-size: .76rem;
+    white-space: nowrap;
+}
+
+.traffic-quota-badge.is-unlimited {
+    color: var(--success-color);
+}
+
+.traffic-quota-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .75rem;
+}
+
+.traffic-quota-metric {
+    display: grid;
+    gap: .35rem;
+    min-width: 0;
+}
+
+.traffic-quota-metric-label {
+    color: var(--muted);
+    font-size: .78rem;
+}
+
+.traffic-quota-metric strong {
+    overflow-wrap: anywhere;
+    font-size: .88rem;
+}
+
+.traffic-quota-track {
+    height: 4px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--item-hover-bg);
+}
+
+.traffic-quota-track > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: #0ea5e9;
+}
+
+.traffic-quota-unlimited {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    color: var(--success-color);
+    font-size: .9rem;
+}
+
+.traffic-quota-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .5rem;
+    padding-top: .5rem;
+    border-top: 1px solid var(--border-color);
+    font-size: .78rem;
+    color: var(--muted);
+}
+
+.traffic-quota-form,
+.traffic-quota-form-fields {
+    display: grid;
+    gap: .9rem;
+}
+
+.traffic-log-entry {
+    display: grid;
+    grid-template-columns: minmax(7rem, .35fr) minmax(0, 1fr);
+    gap: .35rem 1rem;
+    padding: .9rem;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+}
+
+.traffic-log-entry dt {
+    color: var(--muted);
+}
+
+.traffic-log-entry dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.traffic-quota-form-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.traffic-quota-form-fields > label,
+.traffic-quota-toggle-row > span {
+    display: grid;
+    gap: .35rem;
+    font-size: .82rem;
+}
+
+.traffic-quota-toggle-row {
+    padding: .85rem 1rem;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--card-bg);
+}
+
+
+.traffic-card-result-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1.25rem;
+    background: var(--item-hover-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    margin: 1rem 0;
+}
+
+.traffic-card-code-display {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    background: var(--card-bg);
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+
+.traffic-card-code-display code {
+    font-family: var(--font-mono, monospace);
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--primary-color, #0ea5e9);
+    user-select: all;
+    letter-spacing: 0.05em;
+    overflow-wrap: anywhere;
+}
+
+.traffic-admin-cards-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    max-height: 60vh;
+    overflow-y: auto;
+    padding-right: 0.25rem;
+}
+
+.traffic-admin-card-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    padding: 0.9rem 1.1rem;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--card-bg);
+}
+
+.traffic-admin-card-info {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.traffic-admin-card-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.traffic-admin-card-meta {
+    font-size: 0.78rem;
+    color: var(--muted);
+    display: flex;
+    gap: 0.8rem;
+    flex-wrap: wrap;
+}
+
+.traffic-admin-filters {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+}
+
+.traffic-admin-filter-btn {
+    padding: 0.3rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 0.78rem;
+    font-weight: 500;
+    border: 1px solid var(--border-color);
+    background: var(--card-bg);
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.traffic-admin-filter-btn:hover {
+    color: var(--text-color);
+    border-color: var(--primary-color, #0ea5e9);
+}
+
+.traffic-admin-filter-btn.is-active {
+    background: var(--primary-color, #0ea5e9);
+    color: #fff;
+    border-color: var(--primary-color, #0ea5e9);
+}
+
+@media (max-width: 640px) {
+    .traffic-quota-grid,
+    .traffic-quota-form-fields {
+        grid-template-columns: 1fr;
+    }
+}

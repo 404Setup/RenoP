@@ -12,11 +12,12 @@ package settings
 
 import (
 	"errors"
-	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
-	"renop/internal/utils"
 
+	"github.com/404Setup/RenoP/pkg/pb"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -25,27 +26,30 @@ func getRegistrationSettings(c fiber.Ctx, state *core.AppState) error {
 		return c.SendStatus(fiber.StatusForbidden)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(state.Inner.Config.Load().Registration)
+	return protohttp.Write(c, pbconv.RegistrationConfigMessage(state.Inner.Config.Load().Registration))
 }
 
 func putRegistrationSettings(c fiber.Ctx, state *core.AppState) error {
 	if !isManager(c) {
 		return c.SendStatus(fiber.StatusForbidden)
 	}
-	var request config.RegistrationConfig
-	if err := utils.ReadJSONLimited(c, &request, 4096); err != nil {
+	var msg pb.RegistrationConfig
+	if err := protohttp.Read(c, &msg); err != nil {
 		if errors.Is(err, fiber.ErrRequestEntityTooLarge) {
 			return err
 		}
 		return cacheSettingsError(c, 400, "registration_settings_invalid")
 	}
+	request := pbconv.RegistrationConfigFromMessage(&msg)
 	if request.Validate() != nil {
 		return cacheSettingsError(c, 400, "registration_settings_invalid")
 	}
 	state.Inner.ConfigWriteLock.Lock()
 	defer state.Inner.ConfigWriteLock.Unlock()
 	next := state.Inner.Config.Load().DeepCopy()
-	if request.DefaultPermissions == nil {
+	if msg.ClearDefaultPermissions {
+		request.DefaultPermissions = []string{}
+	} else if len(request.DefaultPermissions) == 0 {
 		request.DefaultPermissions = next.Registration.Permissions()
 	}
 	next.Registration = request
@@ -57,5 +61,5 @@ func putRegistrationSettings(c fiber.Ctx, state *core.AppState) error {
 	audit.Log(state, &core.AuditLogEntry{Username: username, Operator: operator, AuthMethod: method,
 		SessionID: sessionID, IP: ip, Action: audit.ActionSettingsUpdate, Details: "Updated registration settings"})
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(request)
+	return protohttp.Write(c, pbconv.RegistrationConfigMessage(request))
 }

@@ -90,7 +90,8 @@ spec:
 
 ## Construction locale
 
-Utilisez le Go personnalisé du dépôt, Node.js 24, pnpm et protoc. Préparez les sources une fois puis compilez chaque
+Utilisez le Go personnalisé du dépôt, Node.js 26+, la version épinglée de pnpm et protoc. Préparez les sources une fois
+puis compilez chaque
 architecture. Le Dockerfile utilise `container-bin/<arch>/renop` ; il ne télécharge pas un autre exécutable et ne
 recompile pas avec une autre chaîne Go.
 

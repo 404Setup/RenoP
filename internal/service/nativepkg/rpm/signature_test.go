@@ -40,7 +40,7 @@ func TestRPMSignatureAuthenticatesHeaderAndPayload(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	digest := sha256.Sum256([]byte("payload"))
+	digest := sha256.Sum256(testCPIO(t, false))
 	unsigned := testRPMFields(t, map[uint32]string{5092: hex.EncodeToString(digest[:])})
 	for _, full := range []bool{false, true} {
 		metadata, err := readHeader(bytes.NewReader(unsigned), int64(len(unsigned)), 112)

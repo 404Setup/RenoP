@@ -24,9 +24,19 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func rpmEngine() repositoryEngine {
-	engine := managedNativeEngine()
-	engine.handle = func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, relative string, concrete bool) (bool, error) {
+func rpmProtocol() Protocol {
+	p := managedNativeBaseProtocol(config.RepositoryFormatRPM, config.RepositoryFormatYUM)
+	p.NativeParser = &NativePackageParser{
+		Accepts: func(name string) bool { return strings.HasSuffix(name, ".rpm") },
+		Parse: func(reader io.ReaderAt, size int64, relative string) ([]byte, error) {
+			pkg, err := rpm.ReadPackage(reader, size, relative)
+			if err != nil {
+				return nil, err
+			}
+			return json.MarshalOf(pkg)
+		},
+	}
+	p.Handle = func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, relative string, concrete bool) (bool, error) {
 		if !isRepositoryRead(c) || concrete || !strings.HasPrefix(relative, "repodata/") {
 			return false, nil
 		}
@@ -90,5 +100,5 @@ func rpmEngine() repositoryEngine {
 			},
 		})
 	}
-	return engine
+	return p
 }

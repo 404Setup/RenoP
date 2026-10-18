@@ -20,12 +20,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/404Setup/RenoP/pkg/pb"
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 )
 
 func TestNPMLocksProtectPackumentsTagsAndTarballs(t *testing.T) {
@@ -101,16 +104,20 @@ func TestNPMLocksProtectPackumentsTagsAndTarballs(t *testing.T) {
 	status, _, headers := request("GET", "/npm/demo", "guest", "", nil)
 	require.Equal(t, 200, status)
 	etag := headers.Get("ETag")
-	endpoint, body := "/api/npm/repositories/npm/locks?package=demo", `{"version":"2.0.0","mode":"read","reason":"trojan"}`
+	endpoint := "/api/npm/repositories/npm/locks?package=demo"
+	lockPayload, err := proto.Marshal(&pb.ResourceLockRequest{Version: "2.0.0", Mode: "read", Reason: "trojan"})
+	require.NoError(t, err)
+	protoBody := string(lockPayload)
+	protoHeaders := map[string]string{"Content-Type": protohttp.ContentType}
 	for _, user := range []string{"alice", "outside"} {
-		status, _, _ = request("PUT", endpoint, user, body, nil)
+		status, _, _ = request("PUT", endpoint, user, protoBody, protoHeaders)
 		require.Equal(t, 403, status)
 	}
-	for _, extra := range []map[string]string{{"X-No-Cookie": "1"}, {"X-Test-Credential": "api_token"}} {
-		status, _, _ = request("PUT", endpoint, "staff", body, extra)
+	for _, extra := range []map[string]string{{"X-No-Cookie": "1", "Content-Type": protohttp.ContentType}, {"X-Test-Credential": "api_token", "Content-Type": protohttp.ContentType}} {
+		status, _, _ = request("PUT", endpoint, "staff", protoBody, extra)
 		require.Equal(t, 403, status)
 	}
-	status, _, _ = request("PUT", endpoint, "staff", body, nil)
+	status, _, _ = request("PUT", endpoint, "staff", protoBody, protoHeaders)
 	require.Equal(t, 200, status)
 	for _, user := range []string{"guest", "writer", "reader", "alice", "staff", "admin"} {
 		status, data, headers := request("GET", "/npm/demo", user, "", map[string]string{"If-None-Match": etag})
@@ -144,7 +151,9 @@ func TestNPMLocksProtectPackumentsTagsAndTarballs(t *testing.T) {
 	status, data, _ = request("GET", "/npm/demo/-/demo-1.0.0.tgz", "guest", "", nil)
 	require.Equal(t, 200, status)
 	require.Equal(t, "tarball-1.0.0", string(data))
-	status, _, _ = request("PUT", endpoint, "staff", `{"mode":"read","reason":"abuse"}`, nil)
+	pkgLockPayload, err := proto.Marshal(&pb.ResourceLockRequest{Mode: "read", Reason: "abuse"})
+	require.NoError(t, err)
+	status, _, _ = request("PUT", endpoint, "staff", string(pkgLockPayload), protoHeaders)
 	require.Equal(t, 200, status)
 	for _, user := range []string{"guest", "writer", "reader", "alice", "staff", "admin"} {
 		status, _, _ = request("GET", "/npm/demo", user, "", nil)
@@ -159,7 +168,9 @@ func TestNPMLocksProtectPackumentsTagsAndTarballs(t *testing.T) {
 	status, _, headers = request("PUT", "/api/npm/repositories/npm/packages?package=demo", "alice", `{"description":"changed"}`, nil)
 	require.Equal(t, 423, status)
 	require.Equal(t, "resource_locked", headers.Get(npmAPIErrorCodeHeader))
-	status, _, _ = request("DELETE", endpoint, "staff", `{}`, nil)
+	deletePayload, err := proto.Marshal(&pb.ResourceLockRequest{})
+	require.NoError(t, err)
+	status, _, _ = request("DELETE", endpoint, "staff", string(deletePayload), protoHeaders)
 	require.Equal(t, 200, status)
 	status, _, _ = request("GET", "/npm/demo", "guest", "", nil)
 	require.Equal(t, 200, status)

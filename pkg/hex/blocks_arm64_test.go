@@ -1,5 +1,3 @@
-//go:build arm64 && !purego
-
 /*
  * Copyright (c) 2026 404Setup. All rights reserved.
  *
@@ -9,6 +7,8 @@
  *
  * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
  */
+
+//go:build arm64 && !purego
 
 package hex
 

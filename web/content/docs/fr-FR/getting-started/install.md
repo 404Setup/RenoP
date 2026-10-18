@@ -31,6 +31,10 @@ ancien.
 
 ## Vérifier et exécuter
 
+Pour la première installation, privilégiez le centre de téléchargement : il vérifie les signatures et un état
+des clés récent avant l’enregistrement. Les commandes ci-dessous vérifient uniquement l’intégrité ; n’exécutez
+pas un téléchargement direct non vérifié. Utilisez un téléchargement vérifié ou compilez des sources de confiance.
+
 Chaque cible de `info.json` contient son SHA-256. Vérifiez le `.br` avant décompression :
 
 ```bash
@@ -66,7 +70,7 @@ Windows SCM, systemd, OpenRC, LaunchDaemons et rc.d sont pris en charge. Voir
 Prérequis :
 
 - **Go** : fork [404Setup/go](https://github.com/404Setup/go/releases), Go 1.28 ou plus récent ;
-- **Frontend** : Node.js 24+ et pnpm ;
+- **Frontend** : Node.js 26+ et la version de pnpm fixée dans `package.json` ;
 - **Scripts** : PowerShell 7 (`pwsh`) ;
 - **Protobuf** : `protoc` et `protoc-gen-go`.
 
@@ -77,23 +81,26 @@ Prérequis :
 $env:GOROOT = "D:\tools\go"
 $env:PATH = "$env:GOROOT\bin;$env:PATH"
 
-# 2. Install dependencies and compile frontend
+# 2. Install workspace dependencies
 pnpm install --frozen-lockfile
-pnpm run build:frontend
 
-# 3. Compile binary
+# 3. Generate shared inputs and compile
 pwsh ./build.ps1 c nb    # Current OS only, unzipped binary output
 pwsh ./build.ps1 c       # Current OS packaged as a raw Brotli stream
 pwsh ./build.ps1 s       # Mainstream platforms (Linux/Windows amd64/amd64v4/arm64)
 pwsh ./build.ps1         # Full cross-compilation matrix
 ```
 
-Le script installe automatiquement l’outil Go de compression Brotli. Les compilations sont bornées à quatre tâches ;
-les compressions démarrent dès qu’une cible est prête et utilisent jusqu’à huit workers parallèles indépendants.
+Le script génère les liaisons protobuf et les ressources frontend avant de compiler ; les commandes ci-dessus ne
+nécessitent pas de compilation frontend séparée. Compilation et compression utilisent des groupes de tâches bornés
+et indépendants.
 
-Les deux entrées HTML ne gardent que les métadonnées et le point de montage. `js/shell.js` crée navigation, pages et
-dialogues avec les composants `js/views/` et les outils DOM partagés. Le frontend `js/bootstrap.js` monte les éléments
-avant de charger les modules qui recherchent les contrôles lors de leur initialisation. Les paramètres visuels passent
-par des attributs HTML data échappés, puis deviennent du texte ou des propriétés DOM. Modifiez le composant JS et lancez
-`pnpm run build:frontend` ou `pnpm run build:web` ; les vues participent à la validation i18n. Les onglets
-administratifs mémorisés ne s’appliquent qu’à `/`, préservant les liens directs.
+Les mises à jour en ligne acceptent uniquement les sources officielles et exigent une signature officielle intacte
+et reconnue. Une installation hors ligne avertit si la signature manque, est invalide, inconnue ou révoquée, puis
+demande une confirmation explicite. SHA-256 seul vérifie l’intégrité, pas l’identité de l’éditeur. Le centre de
+téléchargement vérifie les signatures Ed25519 des fichiers `.br` et ZIP avec les clés intégrées à la compilation,
+le système et l’architecture choisis, ainsi que les empreintes du paquet et de l’exécutable, avant l’enregistrement.
+Les signatures absentes ou invalides, y compris celles des anciens ZIP non signés, interdisent le téléchargement.
+Un état des clés récent, signé par une autorité indépendante, est également obligatoire ; rejouer un ancien état
+ne peut pas supprimer une révocation observée. Conservez le fichier de signature avec le paquet hors ligne ; le
+serveur le revérifie avant installation. Le navigateur doit proposer Web Crypto Ed25519, Web Locks et le stockage local.

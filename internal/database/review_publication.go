@@ -18,7 +18,7 @@ import (
 	"renop/pkg/hex"
 	"strings"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"renop/internal/config"
 	"renop/internal/core"

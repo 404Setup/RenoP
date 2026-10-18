@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 )
 
 func TestHandleNegativeCache(t *testing.T) {

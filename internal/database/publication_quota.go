@@ -14,12 +14,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"renop/internal/core"
 	"renop/pkg/id"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 const publicationQuotaUsageRetention = 45 * 24 * time.Hour
@@ -93,7 +98,7 @@ func normalizePublicationQuotaSubjectTx(tx *Tx, subject core.PublicationQuotaSub
 }
 
 func effectivePublicationQuotaTx(tx *Tx, subject core.PublicationQuotaSubject,
-	defaults core.PublicationQuotaLimits,
+	defaults core.PublicationQuotaLimits, now int64,
 ) (core.PublicationQuotaLimits, bool, bool, error) {
 	if !validatePublicationQuotaLimits(defaults) {
 		return core.PublicationQuotaLimits{}, false, false, core.ErrPublicationQuotaInvalid
@@ -104,7 +109,7 @@ func effectivePublicationQuotaTx(tx *Tx, subject core.PublicationQuotaSubject,
 		subject.OwnerType, subject.OwnerKey).Scan(&stored.fileLimit, &stored.byteLimit,
 		&stored.publicationLimit, &stored.period, &stored.unlimited)
 	if errors.Is(err, sql.ErrNoRows) {
-		return defaults, true, false, nil
+		return publicationBenefitsTx(tx, subject, defaults, true, false, now)
 	}
 	if err != nil {
 		return core.PublicationQuotaLimits{}, false, false, fmt.Errorf("load publication quota override: %w", err)
@@ -122,7 +127,41 @@ func effectivePublicationQuotaTx(tx *Tx, subject core.PublicationQuotaSubject,
 	if core.ValidPublicationQuotaPeriod(stored.period) {
 		effective.Period = stored.period
 	}
-	return effective, false, stored.unlimited == 1, nil
+	return publicationBenefitsTx(tx, subject, effective, false, stored.unlimited == 1, now)
+}
+
+func publicationBenefitsTx(tx *Tx, subject core.PublicationQuotaSubject, limits core.PublicationQuotaLimits, inherited, unlimited bool, now int64) (core.PublicationQuotaLimits, bool, bool, error) {
+	if subject.OwnerType != core.PublicationQuotaOwnerUser {
+		return limits, inherited, unlimited, nil
+	}
+	payload, err := loadTrafficSubjectTx(tx, "user-id:"+subject.OwnerKey)
+	if err != nil {
+		return limits, inherited, unlimited, err
+	}
+	state := &pb.TrafficSubjectState{}
+	if err = proto.Unmarshal(payload, state); err != nil {
+		return limits, inherited, unlimited, err
+	}
+	add := func(amount, increment int64) int64 {
+		if increment > math.MaxInt64-amount {
+			return math.MaxInt64
+		}
+		return amount + increment
+	}
+	for _, benefit := range state.Benefits {
+		if benefit.ExpiresAt != 0 && benefit.ExpiresAt <= now {
+			continue
+		}
+		switch benefit.Kind {
+		case "publication_unlimited":
+			unlimited = true
+		case "publication_credit":
+			limits.FileLimit = add(limits.FileLimit, benefit.FileLimit)
+			limits.ByteLimit = add(limits.ByteLimit, benefit.ByteLimit)
+			limits.PublicationLimit = add(limits.PublicationLimit, benefit.PublicationLimit)
+		}
+	}
+	return limits, inherited, unlimited, nil
 }
 
 func loadPublicationQuotaUsageTx(tx *Tx, subject core.PublicationQuotaSubject, periodStart int64) (publicationQuotaUsage, error) {
@@ -179,7 +218,7 @@ func (db *DB) GetPublicationQuotaStatus(subject core.PublicationQuotaSubject, de
 	if err != nil {
 		return nil, err
 	}
-	limits, inherited, unlimited, err := effectivePublicationQuotaTx(tx, resolved, defaults)
+	limits, inherited, unlimited, err := effectivePublicationQuotaTx(tx, resolved, defaults, now)
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +344,7 @@ func (db *DB) ReservePublicationQuota(subject core.PublicationQuotaSubject, defa
 	if err != nil {
 		return nil, err
 	}
-	limits, _, unlimited, err := effectivePublicationQuotaTx(tx, resolved, defaults)
+	limits, _, unlimited, err := effectivePublicationQuotaTx(tx, resolved, defaults, now)
 	if err != nil {
 		return nil, err
 	}

@@ -25,7 +25,7 @@ import (
 )
 
 const javadocTemplate = `<!DOCTYPE html>
-<html lang="en">
+<html>
     <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -135,6 +135,9 @@ func HandleJavadocPage(c fiber.Ctx, state *core.AppState) error {
 
 	isRoot := strings.HasSuffix(sanitizedPath, "/") || sanitizedPath == ""
 	isVisible := user.CheckReadPermission(repoName, sanitizedPath, repo.Visibility, isRoot)
+	if !isVisible && strings.EqualFold(repo.Visibility, "HIDDEN") {
+		isVisible = true
+	}
 	if !isVisible {
 		return c.Status(fiber.StatusNotFound).SendString("Not found")
 	}

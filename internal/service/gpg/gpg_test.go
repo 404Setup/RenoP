@@ -33,8 +33,8 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
 	"renop/internal/utils"
+	"renop/pkg/testutil"
 )
 
 func TestPublicSigningKeyringRejectsTrailingPrivateMaterial(t *testing.T) {

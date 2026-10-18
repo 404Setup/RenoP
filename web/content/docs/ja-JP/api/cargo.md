@@ -37,7 +37,8 @@ RenoP は Cargo Registry と Sparse Index の仕様を実装します。
 
 - **パス**: `PUT /{repo}/api/v1/crates/new`
 - **認証**: `Authorization: <token>` の Token が必要です。
-- **本文**: 4 バイトの JSON 長、JSON メタデータ、`.crate` バイナリアーカイブの順です。
+- **本文**: リトルエンディアンの 4 バイト JSON 長、JSON メタデータ、リトルエンディアンの 4 バイトアーカイブ長、`.crate`
+  バイナリ本文の順です。
 - **名前競合**: 正規化名がローカルまたは適用対象ミラーに存在する最初の公開は `409 Conflict` になります。
   上流確認が確定できない場合は `503 Service Unavailable` を返します。
 

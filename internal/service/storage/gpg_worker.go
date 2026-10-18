@@ -26,8 +26,8 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/service/gpg"
-	"renop/internal/service/index"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/index"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
 )
 
@@ -519,9 +519,11 @@ func publishGPGRelease(state *core.AppState, release *core.GPGRelease) error {
 	if repo == nil {
 		return ErrGPGRepositoryMissing
 	}
-	if repo.NormalizedFormat() == config.RepositoryFormatMaven && MavenMutationGuard != nil {
-		if err := MavenMutationGuard(state, repo, release.ArtifactPath); err != nil {
-			return err
+	if repo.NormalizedFormat() == config.RepositoryFormatMaven {
+		if guard := GetMavenHooks().MutationGuard; guard != nil {
+			if err := guard(state, repo, release.ArtifactPath); err != nil {
+				return err
+			}
 		}
 	}
 	localArtifactPath, err := releaseLocalArtifactPath(state, release)
@@ -623,13 +625,15 @@ func publishGPGRelease(state *core.AppState, release *core.GPGRelease) error {
 			return err
 		}
 	}
-	if repo.NormalizedFormat() == "maven" && MavenPublicationProcessor != nil {
-		files, err := publicationReviewFilesForRelease(state, release)
-		if err != nil {
-			return err
-		}
-		if _, err := MavenPublicationProcessor(state, repo, release.Uploader, files); err != nil {
-			return fmt.Errorf("record verified Maven publication %s: %w", release.ArtifactPath, err)
+	if repo.NormalizedFormat() == "maven" {
+		if processor := GetMavenHooks().PublicationProcessor; processor != nil {
+			files, err := publicationReviewFilesForRelease(state, release)
+			if err != nil {
+				return err
+			}
+			if _, err := processor(state, repo, release.Uploader, files); err != nil {
+				return fmt.Errorf("record verified Maven publication %s: %w", release.ArtifactPath, err)
+			}
 		}
 	}
 

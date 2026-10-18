@@ -30,11 +30,10 @@ func TestTryHTMLFallback(t *testing.T) {
 	}
 	state.Inner.Config.Store(cfg)
 
-	prev := HTMLFallback
-	HTMLFallback = func(c fiber.Ctx, _ *core.AppState) error {
+	prev := SetHTMLFallback(func(c fiber.Ctx, _ *core.AppState) error {
 		return c.Status(fiber.StatusOK).SendString("<html>ok</html>")
-	}
-	t.Cleanup(func() { HTMLFallback = prev })
+	})
+	t.Cleanup(func() { SetHTMLFallback(prev) })
 
 	var handledErr error
 	app := fiber.New(fiber.Config{ErrorHandler: func(c fiber.Ctx, err error) error {
@@ -70,7 +69,7 @@ func TestTryHTMLFallback(t *testing.T) {
 	}
 
 	expectedErr := errors.New("fallback failed")
-	HTMLFallback = func(fiber.Ctx, *core.AppState) error { return expectedErr }
+	SetHTMLFallback(func(fiber.Ctx, *core.AppState) error { return expectedErr })
 	reqError, _ := http.NewRequest("GET", "/test-html-fallback/missing.jar", nil)
 	reqError.Header.Set("Accept", "text/html")
 	respError, err := app.Test(reqError)

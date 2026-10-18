@@ -1,18 +1,30 @@
 /*
- * Copyright (c) 2026 404Setup. All rights reserved.
+ * Copyright (C) 2026  404Setup.
  *
- * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
  *
- * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
  *
- * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ * You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
 export default {
+    "home.screenshotAlt": "RenoP repository management screen",
+    "docs.search": "Search pages",
+    "docs.searchPlaceholder": "Title, topic or route",
+    "docs.searchEmpty": "No matching pages. Try another search.",
+    "api.topic.start": "Getting started",
+    "api.topic.identity": "Identity and security",
+    "api.topic.packages": "Package protocols",
+    "api.topic.operations": "Server operations",
+    "api.topic.collaboration": "Teams, messages and quotas",
+    "docs.copyExample": "Copy example",
+    "docs.exampleCopied": "Copied",
+    "docs.copyExampleFailed": "Copy failed; select and copy the example manually.",
     "language.loadFailed": "Could not load this language. Please try again.",
     "nav.api": "API",
     "api.title": "API reference",
-    "api.lead": "HTTP API reference and integration guides.",
+    "api.lead": "Choose an API family, check its credentials and encoding, then open the endpoint reference.",
 
     "nav.home": "Home",
     "nav.docs": "Docs",
@@ -21,6 +33,9 @@ export default {
     "nav.community": "Community",
     "nav.donate": "Donate",
     "nav.toggleTheme": "Toggle theme",
+    "nav.toggleThemeAuto": "Theme: Auto",
+    "nav.toggleThemeLight": "Theme: Light",
+    "nav.toggleThemeDark": "Theme: Night",
 
     "language.selectTitle": "Select Language",
     "language.modalTitle": "Select Language",
@@ -29,21 +44,21 @@ export default {
 
     "footer.copyright": "RenoP is open source under the Mozilla Public License 2.0.",
 
-    "home.timeSinceUpdate": "RenoP hasn't been updated for {time}",
+    "home.timeSinceUpdate": "Latest release or build: {time} ago",
     "home.title": "Self-hosted artifact repository",
-    "home.lead": "Run Maven, Cargo, npm, Docker/OCI, and generic file repositories from one service, with optional upstream mirrors and a built-in management UI.",
+    "home.lead": "Host package repositories and files with one Go service. Configure storage, upstream mirrors and access from the built-in web UI.",
     "home.download": "Download",
     "home.readDocs": "Docs",
-    "home.feature1.title": "Multiple registry protocols",
-    "home.feature1.desc": "Serve Maven, Cargo, npm, Docker/OCI, and generic file repositories through their native clients.",
-    "home.feature2.title": "Mirrors and caching",
-    "home.feature2.desc": "Proxy approved upstreams with local and negative caching, timeouts, and per-artifact filters.",
-    "home.feature3.title": "Operations and access control",
-    "home.feature3.desc": "Manage users, API tokens, teams, reviews, storage, audit history, and service status from the web UI.",
+    "home.feature1.title": "Package clients",
+    "home.feature1.desc": "Use Maven, Cargo, npm, Docker/OCI, Conan, Conda, APK, apt and rpm/yum clients, or store generic files.",
+    "home.feature2.title": "Storage and mirrors",
+    "home.feature2.desc": "Choose local disk or S3-compatible storage. Configure upstream sources, cache limits and artifact filters per repository.",
+    "home.feature3.title": "Access and administration",
+    "home.feature3.desc": "Manage accounts, scoped API tokens, teams, publication reviews, quotas and audit records in the web UI.",
 
 
     "docs.title": "Documentation",
-    "docs.lead": "Installation, deployment, protocol guides, security guidance, and HTTP API reference.",
+    "docs.lead": "Installation, deployment, package clients and security. API endpoints have a separate reference.",
     "docs.categories": "Categories",
     "docs.onThisPage": "On this page",
     "docs.loading": "Loading documentation…",
@@ -66,7 +81,7 @@ export default {
     "download.noAsset": "No package for this platform.",
     "download.downloadBtn": "Download",
     "download.extracting": "Downloading…",
-    "download.extractFail": "No package for this platform.",
+    "download.extractFail": "Package preparation failed. Retry or choose another format.",
     "download.ready": "Download started.",
     "download.changelogEmpty": "No changelog.",
     "download.releasedAt": "Released",
@@ -86,7 +101,7 @@ export default {
     "download.x64V3Desc": "Recommended for modern servers and desktops (Intel Haswell / AMD Zen 2 and newer with AVX2).",
     "download.x64V4Desc": "For high-performance servers with AVX-512 hardware support (e.g. Intel Skylake-X/Ice Lake, AMD Zen 4+).",
     "download.x64AdviceTitle": "Selection Guidance",
-    "download.x64AdviceDesc": "For recent servers and workstations, choose v3 for optimal throughput. Choose v1 if you need portable binaries across heterogeneous environments.",
+    "download.x64AdviceDesc": "Choose a build supported by every machine that will run it. If CPU capabilities are unknown, choose v1.",
 
     "contributors.title": "Contributors",
     "contributors.lead": "GitHub contributors to the RenoP repository.",
@@ -97,12 +112,13 @@ export default {
     "contributors.source": "Data from github.com/{repo}",
     "contributors.note": "Sorted by contribution count. Bots are omitted.",
     "contributors.viewOnGithub": "View contributors on GitHub",
-    "download.brotliChoiceTitle": "Choose update package format",
-    "download.brotliChoiceBody": "{file} uses the new raw Brotli format. Download it directly, or convert it in this browser to a legacy ZIP package.",
+    "download.brotliChoiceTitle": "Choose download format",
+    "download.brotliChoiceBody": "{file} contains a Brotli-compressed executable. Download it as-is, or prepare a legacy ZIP package in this browser. Both paths verify the signature and file digests.",
     "download.keepBrotli": "Download Brotli",
     "download.convertZip": "Convert to ZIP",
     "download.brotliDownloading": "Downloading package… {progress}%",
-    "download.brotliConverting": "Converting to ZIP… {progress}%",
+    "download.brotliConverting": "Verifying and preparing package… {progress}%",
     "download.brotliIntegrityFailed": "Package integrity verification failed.",
+    "download.verificationFailed": "Package authenticity could not be verified. No download was saved.",
     "download.brotliConvertFailed": "Could not convert the Brotli package in this browser.",
 };

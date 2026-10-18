@@ -22,22 +22,26 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 
-	"renop/internal/artifactstore"
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/service/cargo"
-	"renop/internal/service/index"
-	"renop/internal/service/repositorygate"
 	"renop/internal/service/status"
+	"renop/internal/storage/artifactstore"
+	"renop/internal/storage/index"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
 	"renop/pkg/id"
+	"renop/pkg/securenet"
+	"renop/pkg/sysmem"
 )
 
-var (
+// Hooks supplies storage and protocol callbacks used by mirror fetches without import cycles.
+type Hooks struct {
 	IsS3Enabled               func(repo *config.Repository) bool
 	UploadToS3                func(repo *config.Repository, localPath string, s3Key string) error
 	UploadStreamToS3          func(repo *config.Repository, s3Key string, reader io.Reader, size int64, contentType string) error
@@ -47,7 +51,26 @@ var (
 	ReserveMirrorCapacity     func(state *core.AppState, repo *config.Repository, path string, size int64) (func(bool), error)
 	// AuthorizeMirrorWrite checks additional protocol restrictions while holding the repository mutation gate.
 	AuthorizeMirrorWrite func(state *core.AppState, repo *config.Repository, path string) error
-)
+}
+
+var registeredHooks atomic.Pointer[Hooks]
+
+// ConfigureHooks installs the storage and protocol callbacks used by mirror fetches.
+func ConfigureHooks(h Hooks) {
+	registeredHooks.Store(&h)
+}
+
+// GetHooks returns the currently installed mirror hooks.
+func GetHooks() Hooks {
+	return currentHooks()
+}
+
+func currentHooks() Hooks {
+	if h := registeredHooks.Load(); h != nil {
+		return *h
+	}
+	return Hooks{}
+}
 
 // ErrUpstreamProbeUnavailable indicates that at least one applicable mirror
 // could not provide an authoritative package-name availability result.
@@ -73,14 +96,15 @@ type multiReadCloser struct {
 }
 
 func notifyArtifactStored(state *core.AppState, repo *config.Repository, localPath string, size, modTime int64) {
-	if OnArtifactStored != nil {
-		OnArtifactStored(localPath)
+	h := currentHooks()
+	if h.OnArtifactStored != nil {
+		h.OnArtifactStored(localPath)
 	}
-	if OnArtifactStoredWithState != nil {
-		OnArtifactStoredWithState(state, repo, localPath)
+	if h.OnArtifactStoredWithState != nil {
+		h.OnArtifactStoredWithState(state, repo, localPath)
 	}
-	if OnMirrorArtifactStored != nil {
-		OnMirrorArtifactStored(state, repo, localPath, size, modTime)
+	if h.OnMirrorArtifactStored != nil {
+		h.OnMirrorArtifactStored(state, repo, localPath, size, modTime)
 	}
 }
 
@@ -103,6 +127,8 @@ func newProxyHTTPClient() *http.Client {
 	// Mirror routing is controlled by Settings > Proxy. An empty global
 	// selection means direct connection, regardless of process proxy env vars.
 	transport.Proxy = nil
+	transport.DialContext = securenet.DialContext(10*time.Second, 30*time.Second)
+	securenet.HardenTransport(transport)
 	return &http.Client{
 		Transport:     transport,
 		CheckRedirect: checkMirrorRedirect,
@@ -110,6 +136,14 @@ func newProxyHTTPClient() *http.Client {
 }
 
 func checkMirrorRedirect(req *http.Request, via []*http.Request) error {
+	if _, err := securenet.DefaultHSTSPolicy().ValidateRequest(req); err != nil {
+		return err
+	}
+	for _, prev := range via {
+		if _, err := securenet.DefaultHSTSPolicy().ValidateRequest(prev); err != nil {
+			return err
+		}
+	}
 	if len(via) >= 10 {
 		return errors.New("stopped after 10 redirects")
 	}
@@ -167,18 +201,19 @@ func canAllocateProxyDisk(state *core.AppState, bytes uint64) bool {
 }
 
 func saveToDiskAndS3(state *core.AppState, repo *config.Repository, localFilePath string, data []byte) (saved bool) {
-	if ReserveMirrorCapacity != nil {
-		finish, err := ReserveMirrorCapacity(state, repo, localFilePath, int64(len(data)))
+	h := currentHooks()
+	if h.ReserveMirrorCapacity != nil {
+		finish, err := h.ReserveMirrorCapacity(state, repo, localFilePath, int64(len(data)))
 		if err != nil {
 			return false
 		}
 		defer func() { finish(saved) }()
 	}
 	defer status.MarkStorageUpdated()
-	if IsS3Enabled != nil && IsS3Enabled(repo) && UploadStreamToS3 != nil {
+	if h.IsS3Enabled != nil && h.IsS3Enabled(repo) && h.UploadStreamToS3 != nil {
 		s3Key := utils.GetS3Key(localFilePath)
 		contentType := utils.ContentTypeByExt(filepath.Ext(localFilePath))
-		err := UploadStreamToS3(repo, s3Key, bytes.NewReader(data), int64(len(data)), contentType)
+		err := h.UploadStreamToS3(repo, s3Key, bytes.NewReader(data), int64(len(data)), contentType)
 		if err == nil {
 			storedAt := time.Now().UnixNano()
 			state.Inner.FileIndex.EnsureParentDirs(localFilePath)
@@ -245,8 +280,8 @@ func ProxyArtifact(state *core.AppState, repo *config.Repository, path string, s
 		state.Inner.InFlightDownloads.UnlockPath(pathStr, dl, false)
 		return nil, err
 	}
-	if AuthorizeMirrorWrite != nil {
-		if err := AuthorizeMirrorWrite(state, repo, path); err != nil {
+	if h := currentHooks(); h.AuthorizeMirrorWrite != nil {
+		if err := h.AuthorizeMirrorWrite(state, repo, path); err != nil {
 			state.Inner.InFlightDownloads.UnlockPath(pathStr, dl, false)
 			return nil, err
 		}
@@ -342,7 +377,7 @@ func ProxyArtifact(state *core.AppState, repo *config.Repository, path string, s
 				(res.ContentLength < 0 || int64(len(data)) == res.ContentLength)
 			if completeSmallResponse {
 				utils.DrainAndClose(res.Body)
-				utils.ScheduleNetworkWorkingSetTrim()
+				sysmem.ScheduleNetworkWorkingSetTrim()
 				streamCancel()
 				<-state.Inner.ProxyClientSemaphore
 
@@ -352,15 +387,19 @@ func ProxyArtifact(state *core.AppState, repo *config.Repository, path string, s
 				return io.NopCloser(bytes.NewReader(data)), nil
 			}
 
+			h := currentHooks()
 			var onSuccess func(string) bool
-			if IsS3Enabled != nil && IsS3Enabled(repo) {
+			if h.IsS3Enabled != nil && h.IsS3Enabled(repo) {
 				onSuccess = func(p string) bool {
 					stat, statErr := os.Stat(p)
 					if statErr != nil {
 						return false
 					}
 					s3Key := utils.GetS3Key(p)
-					if err := UploadToS3(repo, p, s3Key); err != nil {
+					if h.UploadToS3 == nil {
+						return false
+					}
+					if err := h.UploadToS3(repo, p, s3Key); err != nil {
 						return false
 					}
 					if err := os.Remove(p); err != nil {
@@ -369,7 +408,7 @@ func ProxyArtifact(state *core.AppState, repo *config.Repository, path string, s
 					notifyArtifactStored(state, repo, p, stat.Size(), stat.ModTime().UnixNano())
 					return true
 				}
-			} else if OnArtifactStored != nil || OnArtifactStoredWithState != nil || OnMirrorArtifactStored != nil {
+			} else if h.OnArtifactStored != nil || h.OnArtifactStoredWithState != nil || h.OnMirrorArtifactStored != nil {
 				onSuccess = func(p string) bool {
 					stat, err := os.Stat(p)
 					if err != nil {
@@ -407,10 +446,10 @@ func ProxyArtifact(state *core.AppState, repo *config.Repository, path string, s
 				responseLimit,
 				func(next uint64) bool { return canAllocateProxyDisk(state, next) },
 				func(size int64) (func(bool), error) {
-					if ReserveMirrorCapacity == nil {
+					if h.ReserveMirrorCapacity == nil {
 						return func(bool) {}, nil
 					}
-					return ReserveMirrorCapacity(state, repo, localFilePath, size)
+					return h.ReserveMirrorCapacity(state, repo, localFilePath, size)
 				},
 			)
 			mutationTransferred = true
@@ -426,7 +465,7 @@ func ProxyArtifact(state *core.AppState, repo *config.Repository, path string, s
 		HandleNegativeCache(state, repo.Name, path, storagePath, negativeTTL)
 	}
 	if networkAttempted {
-		utils.ScheduleNetworkWorkingSetTrim()
+		sysmem.ScheduleNetworkWorkingSetTrim()
 	}
 
 	state.Inner.InFlightDownloads.UnlockPath(pathStr, dl, false)
@@ -461,7 +500,7 @@ func ProxyHead(state *core.AppState, repo *config.Repository, path string) (bool
 	}
 	defer func() {
 		if networkAttempted {
-			utils.ScheduleNetworkWorkingSetTrim()
+			sysmem.ScheduleNetworkWorkingSetTrim()
 		}
 	}()
 

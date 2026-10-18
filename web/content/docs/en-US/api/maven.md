@@ -11,6 +11,18 @@ RenoP Maven repositories use verified reverse-domain namespaces. A publisher res
 account menu before uploading an artifact to any Maven repository. Standard Maven 2 paths, metadata, detached
 signatures, and checksum companions remain compatible with Maven and Gradle clients.
 
+Uploads validate ZIP contents for `.jar`, `.war`, `.ear`, `.aar` and `.zip`, including every member checksum and the
+final archive boundary.
+TAR uploads consume the complete plain, gzip, bzip2 or XZ stream, including archive termination and compression
+integrity.
+Stored files and total decoded archive content are limited to 512 MiB; archives allow at most `100000` entries.
+ZIP indexes are preflighted before allocation within 64 MiB, including ZIP64 and prefixed archives. Valid Java JAR
+compressed empty directories remain supported and their compressed content is checked.
+POM/XML and JSON/Gradle module metadata must parse completely within 16 MiB; XML is limited to 256 nesting levels and
+`1000000` tokens, without external entity resolution.
+Malformed content is rejected before publication quotas, signature queueing or review. These checks do not rewrite
+signed bytes; signature and checksum companions keep their separate handling.
+
 ## Domain verification
 
 Create a domain with `POST /api/maven/domains`. RenoP returns a high-entropy verification code and one fixed proof
@@ -78,10 +90,10 @@ signature processing.
 
 ## Maven client access
 
-Artifact reads and publications use `/{repo}/{maven-path}`. Authenticate Maven or Gradle with an account password or
-an API token carrying `repository:read` and/or `repository:publish`. Repository visibility controls reads, while
-verified domain membership and the owning account's L0-L4 domain level control mutation. The complete endpoint and
-schema list is available in `web/assets/openapi.yaml`.
+Artifact reads and publications use `/{repo}/{maven-path}`. Authenticate Maven or Gradle with an API token carrying
+`repository:read` and/or `repository:publish`; Basic rejects account passwords. Repository visibility controls reads,
+while verified domain membership and the owning account’s L0-L4 domain level control mutation. The complete endpoint
+and schema list is available in `web/assets/openapi.yaml`.
 
 ## Resource locks
 
@@ -177,7 +189,7 @@ reclamation. New artifact names can publish after the domain claim is approved.
 The current domain owner requests publication access from the old artifact page through
 `POST /api/tickets/maven-restorations`. A repository moderator or system administrator must approve it.
 Approval rechecks the current claim and owner, restores only that artifact, and binds it to the domain's current team.
-Mirrored and permanently deprecated artifacts cannot be restored. See [Review API](reviews.md).
+Mirrored and permanently deprecated artifacts cannot be restored. See [Tickets and Reviews API](tickets.md).
 
 Claim preparation streams disk or S3 metadata with a one-minute deadline. A storage error or timeout leaves the current
 claim unchanged.

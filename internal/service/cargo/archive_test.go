@@ -13,6 +13,7 @@ package cargo
 import (
 	"archive/tar"
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
@@ -79,6 +80,52 @@ func TestValidateArchive(t *testing.T) {
 	})
 	if _, err := validateArchive(bytes.NewReader(mismatchedManifest), "demo", "1.0.0"); err == nil {
 		t.Fatal("expected mismatched Cargo.toml rejection")
+	}
+}
+
+func TestValidateArchiveRequiresCompleteGzip(t *testing.T) {
+	valid := makeCrateArchive(t, map[string]string{
+		"demo-1.0.0/Cargo.toml": "[package]\nname = \"demo\"\nversion = \"1.0.0\"\n",
+	})
+	corrupt := bytes.Clone(valid)
+	corrupt[len(corrupt)-8] ^= 1
+	decompressed, err := gzip.NewReader(bytes.NewReader(valid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var padded bytes.Buffer
+	compressor := gzip.NewWriter(&padded)
+	if _, err := io.Copy(compressor, decompressed); err != nil {
+		t.Fatal(err)
+	}
+	if err := decompressed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := compressor.Write(make([]byte, 64<<10)); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressor.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := validateArchive(bytes.NewReader(padded.Bytes()), "demo", "1.0.0"); err != nil {
+		t.Fatalf("valid zero padding rejected: %v", err)
+	}
+	corruptPadding := bytes.Clone(padded.Bytes())
+	corruptPadding[len(corruptPadding)-8] ^= 1
+	for _, testCase := range []struct {
+		name    string
+		archive []byte
+	}{
+		{name: "checksum", archive: corrupt},
+		{name: "checksum after padding", archive: corruptPadding},
+		{name: "truncated trailer", archive: valid[:len(valid)-4]},
+		{name: "concatenated archive", archive: append(bytes.Clone(valid), valid...)},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			if _, err := validateArchive(bytes.NewReader(testCase.archive), "demo", "1.0.0"); err == nil {
+				t.Fatal("accepted an incomplete or concatenated gzip archive")
+			}
+		})
 	}
 }
 

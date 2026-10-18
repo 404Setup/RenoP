@@ -21,8 +21,8 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
 	"renop/internal/service/nativepkg/nativesign"
+	"renop/internal/storage/index"
 	"renop/pkg/hex"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
@@ -71,11 +71,11 @@ func TestNativeIndexSigningRoutes(t *testing.T) {
 	if _, err := openpgp.CheckArmoredDetachedSignature(ring, bytes.NewReader(release), bytes.NewReader(detached), nil); err != nil {
 		t.Fatal(err)
 	}
-	clear, rest := clearsign.Decode(get("/apt/dists/stable/InRelease", 200))
-	if clear == nil || len(rest) != 0 {
+	decode, rest := clearsign.Decode(get("/apt/dists/stable/InRelease", 200))
+	if decode == nil || len(rest) != 0 {
 		t.Fatal("invalid InRelease")
 	}
-	if _, err := openpgp.CheckDetachedSignature(ring, bytes.NewReader(clear.Bytes), clear.ArmoredSignature.Body, nil); err != nil {
+	if _, err := openpgp.CheckDetachedSignature(ring, bytes.NewReader(decode.Bytes), decode.ArmoredSignature.Body, nil); err != nil {
 		t.Fatal(err)
 	}
 	rpm := get("/rpm/repodata/repomd.xml", 200)

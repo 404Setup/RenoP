@@ -19,6 +19,18 @@ API トークンは、自動化タスクや各種クライアント向けの永�
 
 ## API トークンの管理
 
+要求と応答の本文は `application/x-protobuf` のバイナリ protobuf 形式です。JSON は受け付けません。
+以下の JSON は送信データではなく、復号後の項目を示します。作成と編集には `APITokenRequest` を使い、
+作成・編集・鍵の更新は `APITokenResult` を返します。一覧は `APITokenList` または `APITokenScopes`、
+状態変更は `APITokenState` を使います。各対象の値は `values` 配列に入ります。
+
+二段階認証が有効な場合、トークンを変更するたびに新しい認証が必要です。証明がない要求には HTTP 428 と
+`SECURITY_VERIFICATION_REQUIRED` が返ります。`SecurityVerificationRequest` を
+`POST /api/auth/profile/security/verify` に送り、`method`、`path`、元の本文のバイト列を `request_body` に指定します。
+未使用の TOTP コード、または `POST /api/auth/profile/security/passkey/begin` で開始した補助 Passkey の認証を使います。
+元の要求を再送する際、返された `verification_id` を `X-Renop-Security-Verification` に設定します。
+証明は一分間、一回だけ有効で、同じアカウント、ブラウザーの認証状態、アカウントの安全情報、正確な操作に限定されます。
+
 トークン管理エンドポイントには HttpOnly の `renop_session` Cookie が必要です。API トークンやパスワード、クエリ パラメーターでトークン
 シークレットを管理することはできません。
 
@@ -49,7 +61,7 @@ API トークンは、自動化タスクや各種クライアント向けの永�
   "name": "CI publishing",
   "scopes": ["repository:read", "repository:publish"],
   "targets": {
-    "repository:publish": ["releases"]
+    "repository:publish": {"values": ["releases"]}
   },
   "expires_at": 1798761600000
 }
@@ -64,7 +76,7 @@ API トークンは、自動化タスクや各種クライアント向けの永�
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing",
     "scopes": ["repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   },
@@ -85,7 +97,7 @@ API トークンは、自動化タスクや各種クライアント向けの永�
       "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
       "name": "CI publishing",
       "scopes": ["repository:publish", "repository:read"],
-      "targets": {"repository:publish": ["releases"]},
+      "targets": {"repository:publish": {"values": ["releases"]}},
       "created_at": 1787731200000,
       "expires_at": 1798761600000,
       "disabled": false
@@ -106,7 +118,7 @@ API トークンは、自動化タスクや各種クライアント向けの永�
   "name": "CI publishing updated",
   "scopes": ["repository:read", "repository:publish", "package:metadata"],
   "targets": {
-    "repository:publish": ["releases"]
+    "repository:publish": {"values": ["releases"]}
   }
 }
 ```
@@ -119,7 +131,7 @@ API トークンは、自動化タスクや各種クライアント向けの永�
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing updated",
     "scopes": ["package:metadata", "repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   }
@@ -138,7 +150,7 @@ API トークンは、自動化タスクや各種クライアント向けの永�
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing updated",
     "scopes": ["package:metadata", "repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   },

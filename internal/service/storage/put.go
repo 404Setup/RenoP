@@ -31,19 +31,18 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"renop/internal/artifactstore"
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/repositorycapacity"
+	"renop/internal/httpx"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
 	"renop/internal/service/gpg"
-	"renop/internal/service/index"
-	"renop/internal/service/maven/javadocs"
-	"renop/internal/service/nativepkg"
 	"renop/internal/service/publicationquota"
-	"renop/internal/service/repositorygate"
 	"renop/internal/service/status"
+	"renop/internal/storage/artifactstore"
+	"renop/internal/storage/index"
+	"renop/internal/storage/repositorycapacity"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
 	"renop/pkg/id"
 )
@@ -90,15 +89,28 @@ func HandlePut(c fiber.Ctx, state *core.AppState, repo *config.Repository, local
 	if repo == nil {
 		return c.Status(fiber.StatusNotFound).SendString("Repository not found")
 	}
+	proto, _ := LookupProtocolByRepo(repo)
+	if proto.ValidateUploadPath != nil {
+		if err := proto.ValidateUploadPath(localFilePath); err != nil {
+			if httpx.HasUploadBody(c) {
+				httpx.RejectUploadEarly(c)
+			}
+			c.Set("X-Renop-Error-Code", "artifact_disallowed")
+			return c.Status(fiber.StatusBadRequest).SendString(err.Error())
+		}
+	}
 	releaseMutation := repositorygate.AcquireMutation(repo.Name)
 	defer releaseMutation()
-	if repo.NormalizedFormat() == config.RepositoryFormatMaven && MavenMutationGuard != nil {
+	if proto.MutationGuard != nil {
 		path, ok := utils.SanitizePath(c.Params("*"))
 		if !ok {
 			return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
 		}
-		if err := MavenMutationGuard(state, repo, path); err != nil {
-			return mavenMutationError(c, err)
+		if err := proto.MutationGuard(state, repo, path); err != nil {
+			if proto.FormatMutationError != nil {
+				return proto.FormatMutationError(c, err)
+			}
+			return c.Status(fiber.StatusConflict).SendString(err.Error())
 		}
 	}
 	lockKey := filepath.ToSlash(GPGUploadLockPath(localFilePath))
@@ -121,7 +133,7 @@ func HandlePut(c fiber.Ctx, state *core.AppState, repo *config.Repository, local
 		estimatedSize = int64(len(bodyData))
 	}
 	estimatedRequired := EstimateUploadDiskSpace(localFilePath, estimatedSize)
-	if repo.Engine().ManagedNative && estimatedSize > nativepkg.MaxArtifactBytes {
+	if proto.MaxArtifactBytes > 0 && estimatedSize > proto.MaxArtifactBytes {
 		return c.SendStatus(fiber.StatusRequestEntityTooLarge)
 	}
 	isMavenRepository := repo.Engine().GPG
@@ -200,8 +212,8 @@ func HandlePut(c fiber.Ctx, state *core.AppState, repo *config.Repository, local
 			return c.Status(fiber.StatusInternalServerError).SendString("Internal Server Error")
 		}
 	} else {
-		if repo.Engine().ManagedNative {
-			bodyReader = io.LimitReader(bodyReader, nativepkg.MaxArtifactBytes+1)
+		if proto.MaxArtifactBytes > 0 {
+			bodyReader = io.LimitReader(bodyReader, proto.MaxArtifactBytes+1)
 		}
 		bufPtr := bufferPool128k.Get()
 		buf := *bufPtr
@@ -235,7 +247,7 @@ func HandlePut(c fiber.Ctx, state *core.AppState, repo *config.Repository, local
 		return c.Status(fiber.StatusInternalServerError).SendString("Internal Server Error")
 	}
 	fileClosed = true
-	if repo.Engine().ManagedNative && fileSize > nativepkg.MaxArtifactBytes {
+	if proto.MaxArtifactBytes > 0 && fileSize > proto.MaxArtifactBytes {
 		return c.SendStatus(fiber.StatusRequestEntityTooLarge)
 	}
 
@@ -263,8 +275,10 @@ func HandlePut(c fiber.Ctx, state *core.AppState, repo *config.Repository, local
 	})
 	if err != nil {
 		log.Printf("[upload] processUploadedFile error for %s: %v", localFilePath, err)
-		if repo.Engine().ManagedNative {
-			return NativeErrorResponse(c, err)
+		if proto.FormatUploadError != nil {
+			if handled, resp := proto.FormatUploadError(c, err); handled {
+				return resp
+			}
 		}
 		if errors.Is(err, core.ErrRepositoryCapacity) || errors.Is(err, core.ErrPublicationFileLimit) || errors.Is(err, core.ErrPublicationByteLimit) ||
 			errors.Is(err, core.ErrPublicationCountLimit) {
@@ -386,8 +400,8 @@ func commitUploadedFile(state *core.AppState, localFilePath, tmpPath string, fil
 			return err
 		}
 	}
-	isMaven := repo.NormalizedFormat() == config.RepositoryFormatMaven
-	generateChecksums = generateChecksums && isMaven
+	proto, _ := LookupProtocolByRepo(repo)
+	generateChecksums = generateChecksums && proto.GeneratesCompanionChecksums
 	if generateChecksums && digests == nil {
 		return errors.New("missing content digests")
 	}
@@ -427,13 +441,8 @@ func commitUploadedFile(state *core.AppState, localFilePath, tmpPath string, fil
 	}
 	status.MarkStorageUpdated()
 
-	if isMaven && isSnapshotArtifactPath(localFilePath) && !isArtifactCompanionPath(localFilePath) {
-		if existed {
-			if err := removeArtifactCompanions(state, localFilePath); err != nil {
-				return err
-			}
-		}
-		if err := cleanupSupersededUniqueSnapshots(state, localFilePath); err != nil {
+	if proto.OnUploadCommit != nil {
+		if err := proto.OnUploadCommit(state, repo, localFilePath, existed); err != nil {
 			return err
 		}
 	}
@@ -471,13 +480,8 @@ func commitUploadedFile(state *core.AppState, localFilePath, tmpPath string, fil
 		}
 	}
 
-	if isMaven && strings.HasSuffix(localFilePath, "-javadoc.jar") {
-		javadocs.CleanupJavadoc(localFilePath)
-		if !IsS3Enabled(localFilePath) {
-			go func() {
-				_, _ = javadocs.EnsureJavadocExtractedBlocking(localFilePath)
-			}()
-		}
+	if proto.OnUploadCommitted != nil {
+		proto.OnUploadCommitted(state, repo, localFilePath)
 	}
 
 	state.InvalidateFileCache(localFilePath)
@@ -520,7 +524,14 @@ func isMutableMavenMetadataPath(path string) bool {
 
 // CanReplaceArtifact is shared by single-shot and resumable uploads.
 func CanReplaceArtifact(repo *config.Repository, path string) bool {
-	return repo.NormalizedFormat() == config.RepositoryFormatFiles || repo.AllowRedeployment ||
-		(repo.Engine().Protocol == config.RepositoryFormatMaven && isMutableMavenMetadataPath(path)) ||
-		repo.IsNativeMetadata(path)
+	if repo == nil {
+		return false
+	}
+	if repo.Engine().AlwaysAllowRedeployment || repo.AllowRedeployment || repo.IsNativeMetadata(path) {
+		return true
+	}
+	if proto, ok := LookupProtocolByRepo(repo); ok && proto.IsMutableMetadataPath != nil {
+		return proto.IsMutableMetadataPath(path)
+	}
+	return false
 }

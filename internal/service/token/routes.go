@@ -13,6 +13,7 @@ package token
 
 import (
 	"errors"
+	"renop/internal/pbconv"
 	"strings"
 	"time"
 
@@ -21,11 +22,11 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
-	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
 	"renop/pkg/id"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func SetupTokenRoutes(app fiber.Router, state *core.AppState, opChan chan<- TokenOp) {
@@ -47,13 +48,6 @@ func SetupTokenRoutes(app fiber.Router, state *core.AppState, opChan chan<- Toke
 	}
 }
 
-type accountBanRequest struct {
-	ReasonCode string `json:"reason_code"`
-	Reason     string `json:"reason"`
-	ExpiresAt  *int64 `json:"expires_at"`
-	BanIP      *bool  `json:"ban_ip"`
-}
-
 // GetAccountBanStatus returns current suspension metadata to system administrators.
 func GetAccountBanStatus(c fiber.Ctx, state *core.AppState) error {
 	if !RequireManager(getUserFromCtx(c)) {
@@ -67,7 +61,7 @@ func GetAccountBanStatus(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.SendStatus(fiber.StatusServiceUnavailable)
 	}
-	return c.JSON(status)
+	return protohttp.Write(c, pbconv.FromAccountBanStatus(status))
 }
 
 // BanAccount suspends one account and revokes every active browser session (manager only).
@@ -84,8 +78,8 @@ func BanAccount(c fiber.Ctx, state *core.AppState) error {
 		c.Set("X-Renop-Error-Code", "ACCOUNT_BAN_SELF")
 		return c.Status(fiber.StatusForbidden).SendString("Cannot suspend current account")
 	}
-	var request accountBanRequest
-	if err := utils.ReadJSONLimited(c, &request, 4096); err != nil {
+	var request pb.AccountBanRequest
+	if err := protohttp.ReadLimit(c, &request, 4096); err != nil {
 		c.Set("X-Renop-Error-Code", "ACCOUNT_BAN_INVALID")
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid account ban")
 	}
@@ -97,8 +91,8 @@ func BanAccount(c fiber.Ctx, state *core.AppState) error {
 	}
 	ban := &core.AccountBan{Reason: reason, ReasonCode: request.ReasonCode, CreatedAt: now, ExpiresAt: request.ExpiresAt}
 	var banIPs []bool
-	if request.BanIP != nil {
-		banIPs = []bool{*request.BanIP}
+	if request.BanIp != nil {
+		banIPs = []bool{*request.BanIp}
 	}
 	if err := state.GetDB().SetAccountBan(name, ban, banIPs...); errors.Is(err, core.ErrUserProfileNotFound) {
 		return c.SendStatus(fiber.StatusNotFound)
@@ -117,7 +111,7 @@ func BanAccount(c fiber.Ctx, state *core.AppState) error {
 	if ban.ExpiresAt != nil {
 		duration = "until " + time.UnixMilli(*ban.ExpiresAt).UTC().Format(time.RFC3339)
 	}
-	if request.BanIP != nil && *request.BanIP {
+	if request.BanIp != nil && *request.BanIp {
 		duration += " with IP restrictions"
 	}
 	_, operator, authMethod, sessionID, ip := audit.ExtractAuthDetails(c, state)
@@ -127,7 +121,7 @@ func BanAccount(c fiber.Ctx, state *core.AppState) error {
 		AuthMethod: authMethod, SessionID: sessionID, IP: ip,
 	})
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(fiber.Map{"ban": ban})
+	return protohttp.Write(c, &pb.AccountBanResponse{Ban: pbconv.FromAccountBan(ban)})
 }
 
 // UnbanAccount clears one account suspension (manager only).
@@ -227,7 +221,7 @@ func FindAllTokens(c fiber.Ctx, state *core.AppState) error {
 	}
 
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return protohttp.Write(c, pb.FromAccessTokenList(tokens))
+	return protohttp.Write(c, pbconv.FromAccessTokenList(tokens))
 }
 
 func FindToken(c fiber.Ctx, state *core.AppState) error {
@@ -254,7 +248,7 @@ func FindToken(c fiber.Ctx, state *core.AppState) error {
 			DeletedAt:   token.DeletedAt,
 		}
 		c.Set(fiber.HeaderCacheControl, "no-store")
-		return protohttp.Write(c, pb.FromAccessTokenDto(dto))
+		return protohttp.Write(c, pbconv.FromAccessTokenDto(dto))
 	}
 
 	return c.Status(fiber.StatusNotFound).SendString("Not found")
@@ -445,7 +439,7 @@ func UpsertToken(c fiber.Ctx, state *core.AppState, opChan chan<- TokenOp) error
 	}
 
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return protohttp.Write(c, pb.FromCreateAccessTokenResponse(res))
+	return protohttp.Write(c, pbconv.FromCreateAccessTokenResponse(res))
 }
 
 func DeleteToken(c fiber.Ctx, state *core.AppState, opChan chan<- TokenOp) error {
@@ -473,7 +467,8 @@ func DeleteToken(c fiber.Ctx, state *core.AppState, opChan chan<- TokenOp) error
 			return c.Status(fiber.StatusConflict).SendString("Account retirement prerequisites are not satisfied")
 		}
 		c.Set("X-Renop-Error-Code", "ACCOUNT_RETIREMENT_BLOCKED")
-		return c.Status(fiber.StatusConflict).JSON(plan)
+
+		return protohttp.WriteStatus(c, fiber.StatusConflict, pbconv.FromAccountRetirementPlan(plan))
 	} else if errors.Is(err, core.ErrAccountDeleted) {
 		c.Set("X-Renop-Error-Code", "ACCOUNT_DELETED")
 		return c.Status(fiber.StatusConflict).SendString("Account is already retired")
@@ -508,7 +503,7 @@ func GetAccountRetention(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to load account retention")
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(status)
+	return protohttp.Write(c, pbconv.FromAccountRetirementStatus(status))
 }
 
 // ReleaseAccountEmail lets a system administrator end a retired account's email hold early.
@@ -568,7 +563,7 @@ func ListUserSessions(c fiber.Ctx, state *core.AppState) error {
 	}
 
 	sessions := state.ListUserSessions(name, currentSessionToken(c))
-	return protohttp.Write(c, pb.FromSessionList(sessions))
+	return protohttp.Write(c, pbconv.FromSessionList(sessions))
 }
 
 // DeleteUserSession revokes one browser session of any account by public_id (manager only).

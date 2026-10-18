@@ -94,16 +94,19 @@ func (db *DB) getUserProfile(whereClause, value string) (*core.UserProfile, erro
 	}
 	profile := &core.UserProfile{}
 	var showGitHub, showGitLab int
-	err := db.QueryRow(`SELECT p.user_id, p.username, t.created_at, p.nickname, p.locale,
-		p.website_url, p.show_github, p.show_gitlab, p.discord_url, p.custom_link_name, p.custom_link_url,
-		p.rename_window_started_at, p.rename_count, p.is_private,
-		(SELECT COUNT(*) FROM maven_domain_members mm JOIN maven_domains md
+	counts := `(SELECT COUNT(*) FROM maven_domain_members mm JOIN maven_domains md
 			ON md.repository = mm.repository AND md.domain = mm.domain
 			WHERE mm.user_id = p.user_id AND md.repository = '' AND md.verified = 1),
 		(SELECT COUNT(*) FROM cargo_members cm WHERE cm.user_id = p.user_id),
 		(SELECT COUNT(*) FROM docker_members dm WHERE dm.user_id = p.user_id),
-		(SELECT COUNT(*) FROM npm_members nm WHERE nm.user_id = p.user_id),
-		COALESCE(a.sha256, '')
+		(SELECT COUNT(*) FROM npm_members nm WHERE nm.user_id = p.user_id)`
+	if db.ClickHouse != nil {
+		counts = `0, 0, 0, 0`
+	}
+	err := db.QueryRow(`SELECT p.user_id, p.username, t.created_at, p.nickname, p.locale,
+		p.website_url, p.show_github, p.show_gitlab, p.discord_url, p.custom_link_name, p.custom_link_url,
+		p.rename_window_started_at, p.rename_count, p.is_private,
+		`+counts+`, COALESCE(a.sha256, '')
 		FROM user_profiles p JOIN tokens t ON t.name = p.username
 		LEFT JOIN user_avatars a ON a.user_id = p.user_id WHERE `+whereClause, value).Scan(
 		&profile.UserID, &profile.Username, &profile.CreatedAt, &profile.Nickname, &profile.Locale,
@@ -118,6 +121,23 @@ func (db *DB) getUserProfile(whereClause, value string) (*core.UserProfile, erro
 	}
 	if err != nil {
 		return nil, fmt.Errorf("load user profile %s: %w", value, err)
+	}
+	if db.ClickHouse != nil {
+		queries := []struct {
+			query string
+			count *int
+		}{
+			{`SELECT COUNT(*) FROM maven_domain_members mm JOIN maven_domains md ON md.repository = mm.repository
+				AND md.domain = mm.domain WHERE mm.user_id = ? AND md.repository = '' AND md.verified = 1`, &profile.MavenDomainCount},
+			{`SELECT COUNT(*) FROM cargo_members WHERE user_id = ?`, &profile.CargoPackageCount},
+			{`SELECT COUNT(*) FROM docker_members WHERE user_id = ?`, &profile.DockerImageCount},
+			{`SELECT COUNT(*) FROM npm_members WHERE user_id = ?`, &profile.NPMPackageCount},
+		}
+		for _, query := range queries {
+			if err := db.QueryRow(query.query, profile.UserID).Scan(query.count); err != nil {
+				return nil, fmt.Errorf("load user profile membership count: %w", err)
+			}
+		}
 	}
 	profile.Links.Visibility = &core.ProfileLinkVisibility{GitHub: showGitHub != 0, GitLab: showGitLab != 0}
 	db.cacheUserProfile(profile, generation)
@@ -310,8 +330,8 @@ func (db *DB) GetUserProfiles(usernames []string) (map[string]*core.UserProfile,
 		if db.profileCache != nil {
 			if cached, ok := db.profileCache.Get(username); ok {
 				if cached.UserID != "" {
-					copy := cached
-					profiles[username] = &copy
+					cachedCopy := cached
+					profiles[username] = &cachedCopy
 				}
 				continue
 			}

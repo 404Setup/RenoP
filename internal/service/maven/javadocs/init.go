@@ -22,15 +22,32 @@ import (
 	syncv2 "sync/v2"
 
 	"renop/internal/config"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
 )
 
-var (
+// S3Hooks configures optional S3 backend callbacks for Javadoc archive resolution.
+type S3Hooks struct {
 	IsS3Enabled    func(path ...string) bool
 	DownloadFromS3 func(s3Key string) (io.ReadCloser, index.FileInfo, error)
-	currentConfig  atomic.Pointer[config.Config]
+}
+
+var (
+	registeredS3Hooks atomic.Pointer[S3Hooks]
+	currentConfig     atomic.Pointer[config.Config]
 )
+
+// ConfigureS3Hooks installs the S3 callbacks used by Javadoc extraction.
+func ConfigureS3Hooks(h S3Hooks) {
+	registeredS3Hooks.Store(&h)
+}
+
+func currentS3Hooks() S3Hooks {
+	if h := registeredS3Hooks.Load(); h != nil {
+		return *h
+	}
+	return S3Hooks{}
+}
 
 func InitJavadocs(cfg *config.Config) {
 	currentConfig.Store(cfg)

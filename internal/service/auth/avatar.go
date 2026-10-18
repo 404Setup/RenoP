@@ -13,28 +13,28 @@ package auth
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"io"
 	"mime"
 	"net/http"
-	"renop/pkg/hex"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/klauspost/crc32"
-
+	"github.com/gen2brain/gav1d/avif"
+	"github.com/gen2brain/jxl"
 	"github.com/gofiber/fiber/v3"
 	"golang.org/x/image/webp"
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/publicationquota"
 	"renop/internal/utils"
@@ -46,10 +46,11 @@ const (
 )
 
 var (
-	errAvatarType       = errors.New("avatar format is not supported")
-	errAvatarTooLarge   = errors.New("avatar exceeds the size limit")
-	errAvatarDimensions = errors.New("avatar dimensions are invalid")
-	errAvatarUnsafe     = errors.New("avatar container is invalid")
+	errAvatarType        = errors.New("avatar format is not supported")
+	errAvatarTooLarge    = errors.New("avatar exceeds the size limit")
+	errAvatarDimensions  = errors.New("avatar dimensions are invalid")
+	errAvatarUnsafe      = errors.New("avatar container is invalid")
+	errAvatarTransparent = errors.New("avatar contains transparent pixels")
 )
 
 type avatarWriter struct {
@@ -65,53 +66,12 @@ func (writer *avatarWriter) Write(value []byte) (int, error) {
 }
 
 func validatePNGContainer(value []byte) error {
-	if len(value) < 20 || !bytes.Equal(value[:8], []byte("\x89PNG\r\n\x1a\n")) {
-		return errAvatarType
-	}
-	for offset := 8; ; {
-		if offset+12 > len(value) {
-			return errAvatarUnsafe
-		}
-		length := int64(binary.BigEndian.Uint32(value[offset : offset+4]))
-		if length > int64(len(value)-offset-12) {
-			return errAvatarUnsafe
-		}
-		end := offset + 12 + int(length)
-		chunkType := value[offset+4 : offset+8]
-		checksum := binary.BigEndian.Uint32(value[end-4 : end])
-		if crc32.ChecksumIEEE(value[offset+4:end-4]) != checksum {
-			return errAvatarUnsafe
-		}
-		if bytes.Equal(chunkType, []byte("IEND")) {
-			if length != 0 || end != len(value) {
-				return errAvatarUnsafe
-			}
-			return nil
-		}
-		offset = end
-	}
+	_, err := validatePNGChunks(value)
+	return err
 }
 
 func avatarFormat(value []byte) (string, error) {
-	switch {
-	case len(value) >= 8 && bytes.Equal(value[:8], []byte("\x89PNG\r\n\x1a\n")):
-		if err := validatePNGContainer(value); err != nil {
-			return "", err
-		}
-		return "png", nil
-	case len(value) >= 4 && value[0] == 0xff && value[1] == 0xd8:
-		if value[len(value)-2] != 0xff || value[len(value)-1] != 0xd9 {
-			return "", errAvatarUnsafe
-		}
-		return "jpeg", nil
-	case len(value) >= 12 && bytes.Equal(value[:4], []byte("RIFF")) && bytes.Equal(value[8:12], []byte("WEBP")):
-		if int64(binary.LittleEndian.Uint32(value[4:8]))+8 != int64(len(value)) {
-			return "", errAvatarUnsafe
-		}
-		return "webp", nil
-	default:
-		return "", errAvatarType
-	}
+	return detectAvatarFormat(value)
 }
 
 func avatarDeclaredFormat(contentType string) string {
@@ -119,10 +79,18 @@ func avatarDeclaredFormat(contentType string) string {
 	switch strings.ToLower(strings.TrimSpace(contentType)) {
 	case "image/png":
 		return "png"
+	case "image/apng":
+		return "apng"
 	case "image/jpeg", "image/jpg":
 		return "jpeg"
 	case "image/webp":
 		return "webp"
+	case "image/gif":
+		return "gif"
+	case "image/avif":
+		return "avif"
+	case "image/jxl":
+		return "jxl"
 	default:
 		return ""
 	}
@@ -130,12 +98,18 @@ func avatarDeclaredFormat(contentType string) string {
 
 func decodeAvatarConfig(format string, source io.Reader) (image.Config, error) {
 	switch format {
-	case "png":
+	case "png", "apng":
 		return png.DecodeConfig(source)
 	case "jpeg":
 		return jpeg.DecodeConfig(source)
 	case "webp":
 		return webp.DecodeConfig(source)
+	case "gif":
+		return gif.DecodeConfig(source)
+	case "avif":
+		return avif.DecodeConfig(source)
+	case "jxl":
+		return jxl.DecodeConfig(source)
 	default:
 		return image.Config{}, errAvatarType
 	}
@@ -143,19 +117,25 @@ func decodeAvatarConfig(format string, source io.Reader) (image.Config, error) {
 
 func decodeAvatar(format string, source io.Reader) (image.Image, error) {
 	switch format {
-	case "png":
+	case "png", "apng":
 		return png.Decode(source)
 	case "jpeg":
 		return jpeg.Decode(source)
 	case "webp":
 		return webp.Decode(source)
+	case "gif":
+		return gif.Decode(source)
+	case "avif":
+		return avif.Decode(source)
+	case "jxl":
+		return jxl.Decode(source)
 	default:
 		return nil, errAvatarType
 	}
 }
 
 func validAvatarDimensions(width, height int) bool {
-	return width == height && width >= minAvatarDimension && width <= maxAvatarDimension
+	return width >= minAvatarDimensionBoundary && height >= minAvatarDimensionBoundary
 }
 
 func normalizeAvatar(value []byte, declaredType string, maxSize int64) (*core.UserAvatar, error) {
@@ -165,46 +145,38 @@ func normalizeAvatar(value []byte, declaredType string, maxSize int64) (*core.Us
 	if len(value) == 0 || int64(len(value)) > maxSize {
 		return nil, errAvatarTooLarge
 	}
-	format, err := avatarFormat(value)
-	if err != nil {
-		return nil, err
+	targetLimit := int64(config.DefaultAvatarCompressionTierB)
+	if int64(len(value)) > int64(config.DefaultAvatarCompressionTierA) {
+		targetLimit = int64(config.DefaultAvatarCompressionTierA)
 	}
-	if declared := avatarDeclaredFormat(declaredType); declared == "" || declared != format {
-		return nil, errAvatarType
+	return processAvatarFull(value, declaredType, config.DefaultAvatarTargetFormat, targetLimit)
+}
+
+func avatarTargetFormat(state *core.AppState) string {
+	if state == nil || state.Inner == nil || state.Inner.Config.Load() == nil {
+		return config.DefaultAvatarTargetFormat
 	}
-	decodedConfig, err := decodeAvatarConfig(format, bytes.NewReader(value))
-	if err != nil {
-		return nil, errAvatarUnsafe
+	fmt := state.Inner.Config.Load().Server.AvatarTargetFormat
+	if fmt == "" {
+		return config.DefaultAvatarTargetFormat
 	}
-	if !validAvatarDimensions(decodedConfig.Width, decodedConfig.Height) {
-		return nil, errAvatarDimensions
+	return fmt
+}
+
+func avatarCompressionTiers(state *core.AppState) (uint32, uint32) {
+	if state == nil || state.Inner == nil || state.Inner.Config.Load() == nil {
+		return config.DefaultAvatarCompressionTierA, config.DefaultAvatarCompressionTierB
 	}
-	decoded, err := decodeAvatar(format, bytes.NewReader(value))
-	if err != nil {
-		return nil, errAvatarUnsafe
+	cfg := state.Inner.Config.Load().Server
+	tierA := cfg.AvatarCompressionTierA
+	if tierA == 0 {
+		tierA = config.DefaultAvatarCompressionTierA
 	}
-	if !validAvatarDimensions(decoded.Bounds().Dx(), decoded.Bounds().Dy()) {
-		return nil, errAvatarDimensions
+	tierB := cfg.AvatarCompressionTierB
+	if tierB == 0 {
+		tierB = tierA / 2
 	}
-	writer := &avatarWriter{limit: maxSize}
-	contentType := "image/png"
-	if format == "jpeg" {
-		contentType = "image/jpeg"
-		err = jpeg.Encode(writer, decoded, &jpeg.Options{Quality: 90})
-	} else {
-		err = png.Encode(writer, decoded)
-	}
-	if err != nil {
-		if errors.Is(err, errAvatarTooLarge) {
-			return nil, errAvatarTooLarge
-		}
-		return nil, errAvatarUnsafe
-	}
-	data := writer.buffer.Bytes()
-	sum := sha256.Sum256(data)
-	return &core.UserAvatar{
-		ContentType: contentType, Data: data, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:]),
-	}, nil
+	return tierA, tierB
 }
 
 func avatarSizeLimit(state *core.AppState) int64 {
@@ -212,7 +184,7 @@ func avatarSizeLimit(state *core.AppState) int64 {
 		return int64(config.DefaultAvatarMaxSizeBytes)
 	}
 	value := state.Inner.Config.Load().Server.AvatarMaxSizeBytes
-	if value < config.MinAvatarMaxSizeBytes || value > config.MaxAvatarMaxSizeBytes {
+	if value < config.MinAvatarMaxSizeBytes || value > config.MaxAvatarMaxSizeBytes || value == 1048576 {
 		value = config.DefaultAvatarMaxSizeBytes
 	}
 	return int64(value)
@@ -231,6 +203,8 @@ func avatarValidationError(c fiber.Ctx, err error) error {
 		return avatarAPIError(c, fiber.StatusBadRequest, "avatar_invalid_type")
 	case errors.Is(err, errAvatarDimensions):
 		return avatarAPIError(c, fiber.StatusBadRequest, "avatar_dimensions")
+	case errors.Is(err, errAvatarTransparent):
+		return avatarAPIError(c, fiber.StatusBadRequest, "avatar_transparent")
 	default:
 		return avatarAPIError(c, fiber.StatusBadRequest, "avatar_unsafe")
 	}
@@ -247,7 +221,7 @@ func avatarProfileResponse(c fiber.Ctx, state *core.AppState, username string) e
 	}
 	response.AdministratorView = GetUser(c).IsManager()
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(response)
+	return protohttp.Write(c, toPBUserProfileDto(response))
 }
 
 func persistProfileAvatar(state *core.AppState, username string, avatar *core.UserAvatar) (int, string) {
@@ -285,20 +259,49 @@ func storeAvatar(c fiber.Ctx, state *core.AppState, username, source string, ava
 func putOwnAvatar(c fiber.Ctx, state *core.AppState) error {
 	user := GetUser(c)
 	if user == nil || user.Username == "" || strings.EqualFold(user.Username, "guest") {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
 		}
 		return avatarAPIError(c, fiber.StatusUnauthorized, "authentication_required")
 	}
 	limit := avatarSizeLimit(state)
-	body, err := utils.ReadRequestBodyLimited(c, limit)
+	body, err := httpx.ReadRequestBodyLimited(c, limit)
 	if err != nil {
 		if errors.Is(err, fiber.ErrRequestEntityTooLarge) {
 			return avatarValidationError(c, errAvatarTooLarge)
 		}
 		return avatarValidationError(c, errAvatarUnsafe)
 	}
-	avatar, err := normalizeAvatar(body, c.Get(fiber.HeaderContentType), limit)
+	if len(body) == 0 || int64(len(body)) > limit {
+		return avatarValidationError(c, errAvatarTooLarge)
+	}
+
+	targetFmt := avatarTargetFormat(state)
+	tierA, tierB := avatarCompressionTiers(state)
+	uploadSize := int64(len(body))
+
+	if uploadSize > int64(tierA) {
+		initialAvatar, err := processAvatarFull(body, c.Get(fiber.HeaderContentType), targetFmt, limit)
+		if err != nil {
+			return avatarValidationError(c, err)
+		}
+		if err := storeAvatar(c, state, user.Username, "upload", initialAvatar); err != nil {
+			return err
+		}
+		// Background async job to compress down to within tierA (< 2.38M)
+		username := user.Username
+		declType := c.Get(fiber.HeaderContentType)
+		go func() {
+			compressed, err := processAvatarFull(body, declType, targetFmt, int64(tierA))
+			if err == nil && compressed != nil {
+				_ = state.GetDB().PutUserAvatar(username, compressed)
+			}
+		}()
+		return nil
+	}
+
+	// <= tierA: synchronous compression down to within tierB (half of tierA, < 1.18M)
+	avatar, err := processAvatarFull(body, c.Get(fiber.HeaderContentType), targetFmt, int64(tierB))
 	if err != nil {
 		return avatarValidationError(c, err)
 	}
@@ -332,7 +335,7 @@ func getPublicAvatar(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.SendStatus(fiber.StatusServiceUnavailable)
 	}
-	if !canReadUserProfile(GetUser(c), profile) {
+	if account := state.GetTokenByName(profile.Username); account != nil && account.DeletedAt > 0 {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
 	avatar, err := state.GetDB().GetUserAvatar(c.Params("username"))
@@ -346,9 +349,18 @@ func getPublicAvatar(c fiber.Ctx, state *core.AppState) error {
 	c.Set(fiber.HeaderETag, etag)
 	c.Set(fiber.HeaderXContentTypeOptions, "nosniff")
 	c.Set(fiber.HeaderContentType, avatar.ContentType)
-	c.Set(fiber.HeaderContentDisposition, `inline; filename="avatar`+map[string]string{
-		"image/png": ".png", "image/jpeg": ".jpg",
-	}[avatar.ContentType]+`"`)
+	ext := map[string]string{
+		"image/webp": ".webp",
+		"image/png":  ".png",
+		"image/jpeg": ".jpg",
+		"image/gif":  ".gif",
+		"image/avif": ".avif",
+		"image/jxl":  ".jxl",
+	}[avatar.ContentType]
+	if ext == "" {
+		ext = ".webp"
+	}
+	c.Set(fiber.HeaderContentDisposition, `inline; filename="avatar`+ext+`"`)
 	if strings.TrimSpace(c.Get(fiber.HeaderIfNoneMatch)) == etag {
 		return c.SendStatus(fiber.StatusNotModified)
 	}
@@ -410,7 +422,13 @@ func syncGitHubAvatar(c fiber.Ctx, state *core.AppState, provider githubOAuthPro
 		}
 		return avatarAPIError(c, fiber.StatusBadGateway, "avatar_download_failed")
 	}
-	avatar, err := normalizeAvatar(value, contentType, limit)
+	targetFmt := avatarTargetFormat(state)
+	tierA, tierB := avatarCompressionTiers(state)
+	targetLimit := int64(tierB)
+	if int64(len(value)) > int64(tierA) {
+		targetLimit = int64(tierA)
+	}
+	avatar, err := processAvatarFull(value, contentType, targetFmt, targetLimit)
 	if err != nil {
 		return avatarValidationError(c, err)
 	}

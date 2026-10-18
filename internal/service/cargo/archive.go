@@ -20,6 +20,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/klauspost/compress/gzip"
+
+	"renop/internal/storage/artifactpolicy"
 )
 
 const (
@@ -139,7 +141,8 @@ func validateArchive(reader io.Reader, crateName, version string) (*cargoManifes
 	}
 	defer gzipReader.Close()
 
-	tarReader := tar.NewReader(io.LimitReader(gzipReader, maxUnpackedSize+1))
+	unpackedReader := &io.LimitedReader{R: gzipReader, N: maxUnpackedSize + 1}
+	tarReader := tar.NewReader(unpackedReader)
 	var entries int
 	var unpacked int64
 	var hasManifest bool
@@ -217,6 +220,9 @@ func validateArchive(reader io.Reader, crateName, version string) (*cargoManifes
 		if captureDeclared {
 			declaredReadme = readme
 		}
+	}
+	if err := artifactpolicy.FinishTarArchive(unpackedReader); err != nil {
+		return nil, errors.New("cargo crate contains an invalid or oversized gzip archive")
 	}
 	if !hasManifest {
 		return nil, errors.New("cargo crate does not contain Cargo.toml")

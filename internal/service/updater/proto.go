@@ -10,7 +10,7 @@
 
 package updater
 
-import "renop/pkg/pb"
+import "github.com/404Setup/RenoP/pkg/pb"
 
 // ToPbUpdateState converts domain UpdateState to the wire protobuf message.
 func ToPbUpdateState(s *UpdateState) *pb.UpdateState {
@@ -29,5 +29,6 @@ func ToPbUpdateState(s *UpdateState) *pb.UpdateState {
 		ReleaseNotes:       s.ReleaseNotes,
 		CommitSha:          s.CommitSha,
 		IsRelease:          s.IsRelease,
+		HasUpdate:          s.Status == "available" || s.Status == "downloading" || s.Status == "ready_to_restart",
 	}
 }

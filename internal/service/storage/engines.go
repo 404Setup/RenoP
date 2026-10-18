@@ -11,55 +11,45 @@
 package storage
 
 import (
-	"renop/internal/config"
-	"renop/internal/core"
-	"renop/internal/utils"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
+
+	"renop/internal/config"
+	"renop/internal/core"
+	"renop/internal/httpx"
 )
 
-// repositoryEngine composes protocol-owned operations around the common path,
-// storage, cache and download pipeline. Package mutation handlers retain their
-// own live package/team checks; direct file writes use authorizeWrite instead.
-type repositoryEngine struct {
-	prepare        func(fiber.Ctx, *core.AppState, *config.Repository, string, string) (string, bool, error)
-	read           func(*core.AppState, *config.User, *config.Repository, string, bool) (bool, error)
-	deniedRead     func(fiber.Ctx, *config.User, *config.Repository, string) (bool, error)
-	authorizeWrite func(fiber.Ctx, *core.AppState, *config.User, *config.Repository, string) (bool, error)
-	handle         func(fiber.Ctx, *core.AppState, *config.Repository, string, string, bool) (bool, error)
-}
-
-var repositoryEngines = map[string]repositoryEngine{
-	config.RepositoryFormatMaven:       mavenEngine(),
-	config.RepositoryFormatFiles:       filesEngine(),
-	config.RepositoryFormatCargo:       cargoEngine(),
-	config.RepositoryFormatNPM:         npmEngine(),
-	config.RepositoryFormatDocker:      dockerEngine(),
-	config.RepositoryFormatConda:       condaEngine(),
-	config.RepositoryFormatConan:       conanEngine(),
-	config.RepositoryFormatCondaNative: condaEngine(),
-	config.RepositoryFormatAPK:         apkEngine(),
-	config.RepositoryFormatAPT:         aptEngine(),
-	config.RepositoryFormatRPM:         rpmEngine(),
-	config.RepositoryFormatYUM:         rpmEngine(),
-	config.RepositoryFormatGithub:      gitRepoEngine(config.RepositoryFormatGithub),
-	config.RepositoryFormatGitLab:      gitRepoEngine(config.RepositoryFormatGitLab),
-}
-
-func filesEngine() repositoryEngine {
-	return repositoryEngine{
-		read: readRepositoryFiles,
-		authorizeWrite: func(c fiber.Ctx, _ *core.AppState, user *config.User, repo *config.Repository, _ string) (bool, error) {
-			if user == nil || !user.CheckUpdatePermission(repo.Name) {
-				if utils.HasUploadBody(c) {
-					utils.RejectUploadEarly(c)
-				}
-				return true, c.Status(fiber.StatusForbidden).SendString("Forbidden")
-			}
-			return false, nil
-		},
+func registerBuiltinProtocols() {
+	for _, p := range []Protocol{
+		mavenProtocol(),
+		filesProtocol(),
+		cargoProtocol(),
+		npmProtocol(),
+		dockerProtocol(),
+		condaProtocol(),
+		conanProtocol(),
+		apkProtocol(),
+		aptProtocol(),
+		rpmProtocol(),
+		gitMirrorProtocol(config.RepositoryFormatGithub),
+		gitMirrorProtocol(config.RepositoryFormatGitLab),
+	} {
+		RegisterProtocol(p)
 	}
+}
+
+func filesBaseProtocol(id string) Protocol {
+	return Protocol{
+		ID:                    id,
+		Read:                  readRepositoryFiles,
+		AuthorizeWrite:        requireUpdatePermissionWrite,
+		AuthorizeDirectUpload: authorizeDirectUpdateUpload,
+	}
+}
+
+func filesProtocol() Protocol {
+	return filesBaseProtocol(config.RepositoryFormatFiles)
 }
 
 func isRepositoryRead(c fiber.Ctx) bool {
@@ -71,4 +61,21 @@ func readRepositoryFiles(_ *core.AppState, user *config.User, repo *config.Repos
 		return false, nil
 	}
 	return strings.EqualFold(repo.Visibility, "PUBLIC") || (user != nil && user.CheckReadPermission(repo.Name, path, repo.Visibility, root)), nil
+}
+
+func requireUpdatePermissionWrite(c fiber.Ctx, _ *core.AppState, user *config.User, repo *config.Repository, _ string) (bool, error) {
+	if user == nil || !user.CheckUpdatePermission(repo.Name) {
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
+		}
+		return true, c.Status(fiber.StatusForbidden).SendString("Forbidden")
+	}
+	return false, nil
+}
+
+func authorizeDirectUpdateUpload(_ *core.AppState, user *config.User, repo *config.Repository, _ string) error {
+	if repo == nil || user == nil || !user.CheckUpdatePermission(repo.Name) {
+		return fiber.ErrForbidden
+	}
+	return nil
 }

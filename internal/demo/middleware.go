@@ -1,3 +1,5 @@
+//go:build demo
+
 /*
  * Copyright (c) 2026 404Setup. All rights reserved.
  *
@@ -20,8 +22,9 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/internal/httpx/protohttp"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func denied(c fiber.Ctx, code string) error {

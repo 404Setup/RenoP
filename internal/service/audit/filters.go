@@ -12,12 +12,12 @@ package audit
 
 import (
 	"errors"
+	"renop/internal/pbconv"
 	"strconv"
 	"strings"
 
 	"renop/internal/core"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/internal/httpx/protohttp"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -73,5 +73,5 @@ func GetGlobalLogs(c fiber.Ctx, state *core.AppState) error {
 		return c.SendStatus(fiber.StatusInternalServerError)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return protohttp.Write(c, pb.FromAuditLogList(logs, total, page, pageSize))
+	return protohttp.Write(c, pbconv.FromAuditLogList(logs, total, page, pageSize))
 }

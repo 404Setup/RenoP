@@ -29,9 +29,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
-	"renop/internal/locale"
+	"renop/pkg/locale"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"

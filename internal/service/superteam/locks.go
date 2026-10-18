@@ -14,11 +14,12 @@ import (
 	"time"
 
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
-	"renop/internal/service/repositorygate"
-	"renop/internal/utils"
+	"renop/internal/storage/repositorygate"
 
+	"github.com/404Setup/RenoP/pkg/pb"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -28,9 +29,15 @@ func setResourceLock(c fiber.Ctx, state *core.AppState) error {
 		session == "" || c.Cookies("renop_session") != session {
 		return apiError(c, core.ErrResourceLockPermission)
 	}
-	var request core.ResourceLockRequest
-	if utils.ReadJSONLimited(c, &request, 4096) != nil {
-		return apiError(c, core.ErrResourceLockInvalid)
+	var mode, reason, reasonText string
+	if c.Method() != fiber.MethodDelete {
+		var request pb.ResourceLockRequest
+		if protohttp.ReadLimit(c, &request, 4096) != nil {
+			return apiError(c, core.ErrResourceLockInvalid)
+		}
+		mode = request.Mode
+		reason = request.Reason
+		reasonText = request.ReasonText
 	}
 	prefix, valid := core.NormalizeSuperTeamPrefix(c.Params("prefix"))
 	if !valid {
@@ -47,13 +54,13 @@ func setResourceLock(c fiber.Ctx, state *core.AppState) error {
 		action = audit.ActionResourceUnlock
 	} else {
 		err = state.GetDB().SetResourceLock(&core.ResourceLock{ResourceLockTarget: target,
-			Mode: request.Mode, Reason: request.Reason, ReasonText: request.ReasonText, Source: core.ResourceLockManual,
+			Mode: mode, Reason: reason, ReasonText: reasonText, Source: core.ResourceLockManual,
 			LockedAt: time.Now().UnixMilli()}, user.Username, session)
 	}
 	if err != nil {
 		return apiError(c, err)
 	}
-	auditAction(c, state, action, "Global team: "+prefix+", reason: "+request.Reason)
+	auditAction(c, state, action, "Global team: "+prefix+", reason: "+reason)
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	return c.SendStatus(fiber.StatusNoContent)
 }

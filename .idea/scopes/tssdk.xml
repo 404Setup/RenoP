@@ -1,0 +1,3 @@
+<component name="DependencyValidationManager">
+  <scope name="tssdk" pattern="file[Renop]:packages/renop-ts-sdk//*" />
+</component>

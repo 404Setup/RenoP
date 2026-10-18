@@ -17,7 +17,7 @@ import (
 	"renop/internal/mail"
 
 	"github.com/goccy/go-json"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 type AuditLogConfig struct {
@@ -74,6 +74,7 @@ type Config struct {
 	Cache                 CacheConfig            `json:"cache" yaml:"cache"`
 	Mail                  mail.Config            `json:"mail" yaml:"mail"`
 	TrafficLimit          TrafficLimitConfig     `json:"traffic_limit" yaml:"traffic_limit"`
+	IPDatabase            IPDatabaseConfig       `json:"ip_database" yaml:"ip_database"`
 	// GPG is retained as a source-compatibility alias for integrations that
 	// still access the old top-level field. It is never serialized; Server.GPG
 	// is the canonical configuration location.
@@ -125,11 +126,15 @@ func (c *Config) setDefaults() {
 	c.Maven.setDefaults()
 	c.Server.setDefaults()
 	c.Updater.setDefaults()
-	c.Database.setDefaults()
+	setDatabaseDefaults(&c.Database)
 	c.AuditLog.setDefaults()
 	c.SuperTeams.setDefaults()
 	c.PublicationQuota.setDefaults()
 	c.TrafficLimit.setDefaults()
+	c.IPDatabase.setDefaults()
+	if c.IPDatabase.Mode == "disabled" {
+		c.TrafficLimit.Enhanced.Enabled = false
+	}
 	c.Cache.Normalize()
 	c.Mail.Normalize()
 	c.Server.GPG.setDefaults()
@@ -165,12 +170,16 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 	}
 	c.Server.setDefaults()
 	c.Updater.setDefaults()
-	c.Database.setDefaults()
+	setDatabaseDefaults(&c.Database)
 	c.AuditLog.setDefaults()
 	c.SuperTeams.setDefaults()
 	c.PublicationQuota.setDefaults()
 	c.TrafficLimit.setDefaults()
 	c.Cache.Normalize()
+	c.IPDatabase.setDefaults()
+	if c.IPDatabase.Mode == "disabled" {
+		c.TrafficLimit.Enhanced.Enabled = false
+	}
 	c.Server.GPG.setDefaults()
 	c.Mail.Normalize()
 	if err := c.Captcha.Normalize(); err != nil {
@@ -223,11 +232,16 @@ func (c *Config) UnmarshalYAML(value *yaml.Node) error {
 	}
 	c.Server.setDefaults()
 	c.Updater.setDefaults()
-	c.Database.setDefaults()
+	setDatabaseDefaults(&c.Database)
 	c.AuditLog.setDefaults()
 	c.SuperTeams.setDefaults()
 	c.PublicationQuota.setDefaults()
 	c.Cache.Normalize()
+	c.TrafficLimit.setDefaults()
+	c.IPDatabase.setDefaults()
+	if c.IPDatabase.Mode == "disabled" {
+		c.TrafficLimit.Enhanced.Enabled = false
+	}
 	c.Server.GPG.setDefaults()
 	c.Mail.Normalize()
 	if err := c.Captcha.Normalize(); err != nil {
@@ -313,5 +327,6 @@ func (c *Config) DeepCopy() *Config {
 		GPG:                   c.Server.GPG.DeepCopy(),
 		Proxy:                 c.Proxy.DeepCopy(),
 		TrafficLimit:          c.TrafficLimit.DeepCopy(),
+		IPDatabase:            c.IPDatabase.DeepCopy(),
 	}
 }

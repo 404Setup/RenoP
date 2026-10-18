@@ -11,7 +11,7 @@
 package database
 
 import (
-	"renop/internal/cache/ttl"
+	"renop/pkg/cache/ttl"
 	"time"
 )
 

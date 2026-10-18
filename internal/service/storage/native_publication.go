@@ -23,13 +23,13 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/conan"
-	"renop/internal/service/index"
 	"renop/internal/service/nativepkg"
 	"renop/internal/service/nativepkg/nativesign"
 	"renop/internal/service/publicationquota"
 	"renop/internal/service/ticket/notify"
-	"renop/internal/utils"
+	"renop/internal/storage/index"
 	"renop/pkg/hex"
 
 	"github.com/gofiber/fiber/v3"
@@ -112,9 +112,30 @@ func AuthorizeNativeUpload(state *core.AppState, user *config.User, repo *config
 	return nil
 }
 
-func managedNativeEngine() repositoryEngine {
-	engine := filesEngine()
-	engine.authorizeWrite = func(c fiber.Ctx, state *core.AppState, user *config.User, repo *config.Repository, relative string) (bool, error) {
+func managedNativeBaseProtocol(id string, aliases ...string) Protocol {
+	p := filesBaseProtocol(id)
+	p.Aliases = aliases
+	p.MaxArtifactBytes = nativepkg.MaxArtifactBytes
+	p.AuthorizeDirectUpload = AuthorizeNativeUpload
+	p.ProcessUpload = processNativePublication
+	p.FormatUploadError = func(c fiber.Ctx, err error) (bool, error) {
+		return true, NativeErrorResponse(c, err)
+	}
+	p.AcquireDeleteLock = acquireNativeDeleteLock(nil)
+	p.AuthorizeDelete = authorizeNativeDelete
+	p.FormatDeleteError = NativeErrorResponse
+	p.OnTreeDeleted = func(state *core.AppState, repo *config.Repository, localFilePath, reqPath string) error {
+		db, err := nativeDB(state)
+		if err != nil {
+			return err
+		}
+		if err := db.DeleteNativeArtifactsUnder(repo.Name, reqPath); err != nil {
+			return err
+		}
+		state.Inner.FileIndex.UnblockTree(localFilePath)
+		return nil
+	}
+	p.AuthorizeWrite = func(c fiber.Ctx, state *core.AppState, user *config.User, repo *config.Repository, relative string) (bool, error) {
 		if c.Method() == fiber.MethodDelete {
 			if err := authorizeNativeDelete(state, user, repo, relative); err != nil {
 				return true, NativeErrorResponse(c, err)
@@ -122,14 +143,14 @@ func managedNativeEngine() repositoryEngine {
 			return false, nil
 		}
 		if err := AuthorizeNativeUpload(state, user, repo, relative); err != nil {
-			if utils.HasUploadBody(c) {
-				utils.RejectUploadEarly(c)
+			if httpx.HasUploadBody(c) {
+				httpx.RejectUploadEarly(c)
 			}
 			return true, NativeErrorResponse(c, err)
 		}
 		return false, nil
 	}
-	engine.read = func(state *core.AppState, user *config.User, repo *config.Repository, relative string, root bool) (bool, error) {
+	p.Read = func(state *core.AppState, user *config.User, repo *config.Repository, relative string, root bool) (bool, error) {
 		allowed, err := readRepositoryFiles(state, user, repo, relative, root)
 		if err != nil || !allowed {
 			return allowed, err
@@ -148,7 +169,29 @@ func managedNativeEngine() repositoryEngine {
 		}
 		return true, nil
 	}
-	return engine
+	return p
+}
+
+func acquireNativeDeleteLock(fallback func(repoName, reqPath string) (func(), bool)) func(state *core.AppState, repo *config.Repository, reqPath string) (func(), error) {
+	return func(state *core.AppState, repo *config.Repository, reqPath string) (func(), error) {
+		db, err := nativeDB(state)
+		if err != nil {
+			return nil, err
+		}
+		artifact, err := db.GetNativeArtifact(repo.Name, reqPath)
+		if err == nil {
+			return nativepkg.AcquireMutation(repo.Name, artifact.Name), nil
+		}
+		if !errors.Is(err, core.ErrNativeNotFound) {
+			return nil, err
+		}
+		if fallback != nil {
+			if release, ok := fallback(repo.Name, reqPath); ok {
+				return release, nil
+			}
+		}
+		return nativepkg.AcquireAllMutations(), nil
+	}
 }
 
 // CanReplaceUpload allows a retry of the same hidden native publication without

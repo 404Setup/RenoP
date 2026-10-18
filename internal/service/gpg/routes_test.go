@@ -26,8 +26,9 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/internal/httpx/protohttp"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func TestAddProfileKeyUsesCachedFingerprint(t *testing.T) {

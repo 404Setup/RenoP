@@ -12,7 +12,7 @@ package core
 
 import (
 	"errors"
-	"renop/internal/repositorycapacity"
+	"renop/internal/storage/repositorycapacity"
 	"time"
 )
 

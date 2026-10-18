@@ -29,8 +29,8 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/service/docker"
-	"renop/internal/service/index"
 	"renop/internal/service/proxy"
+	"renop/internal/storage/index"
 )
 
 func capacityTestState(t *testing.T, format string, limit int64) (*core.AppState, string, *config.Repository) {
@@ -160,7 +160,9 @@ func TestRepositoryCapacityMirrorStillServesCompleteUncachedResponse(t *testing.
 	path := filepath.Join(root, "mirror.bin")
 	stream := proxy.CreateProxyStream(io.NopCloser(strings.NewReader("1234")), 4, path,
 		nil, "mirror", nil, nil, nil, state.Inner.FileIndex, nil, 4, nil,
-		func(size int64) (func(bool), error) { return proxy.ReserveMirrorCapacity(state, repo, path, size) })
+		func(size int64) (func(bool), error) {
+			return proxy.GetHooks().ReserveMirrorCapacity(state, repo, path, size)
+		})
 	data, err := io.ReadAll(stream)
 	require.NoError(t, err)
 	require.Equal(t, "1234", string(data))

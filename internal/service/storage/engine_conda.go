@@ -25,10 +25,29 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-func condaEngine() repositoryEngine {
-	engine := managedNativeEngine()
-	engine.handle = handleCondaIndex
-	return engine
+func condaProtocol() Protocol {
+	p := managedNativeBaseProtocol(config.RepositoryFormatConda, config.RepositoryFormatCondaNative)
+	p.NativeParser = &NativePackageParser{
+		Accepts: func(name string) bool {
+			return strings.HasSuffix(name, ".conda") || strings.HasSuffix(name, ".tar.bz2")
+		},
+		Parse: func(reader io.ReaderAt, size int64, relative string) ([]byte, error) {
+			parts := strings.Split(relative, "/")
+			if len(parts) != 2 {
+				return nil, ErrNativePackageInvalid
+			}
+			pkg, err := conda.ReadPackage(reader, size, path.Base(relative))
+			if err != nil {
+				return nil, err
+			}
+			if _, err := conda.Repodata(parts[0], []*conda.Package{pkg}); err != nil {
+				return nil, err
+			}
+			return json.MarshalOf(pkg)
+		},
+	}
+	p.Handle = handleCondaIndex
+	return p
 }
 
 func handleCondaIndex(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, relative string, concrete bool) (bool, error) {

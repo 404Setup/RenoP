@@ -13,12 +13,3 @@ package core
 import "errors"
 
 var ErrDemoReadOnly = errors.New("demo data is read-only")
-
-// IsDemo reports the process mode independently of editable system settings.
-func (state *AppState) IsDemo() bool {
-	if state == nil || state.Inner == nil || state.Inner.Config == nil {
-		return false
-	}
-	cfg := state.Inner.Config.Load()
-	return cfg != nil && cfg.Runtime.Demo
-}

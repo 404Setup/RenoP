@@ -49,16 +49,10 @@ func reserveUploadedFileQuota(state *core.AppState, repo *config.Repository,
 	}
 	teamPrefix := ""
 	publications := int64(1)
-	if repo.NormalizedFormat() == config.RepositoryFormatMaven {
-		publications = 0
-		if strings.HasSuffix(strings.ToLower(filepath.Base(relative)), ".pom") {
-			publications = 1
-		}
-		if MavenPublicationQuotaOwner != nil {
-			teamPrefix, err = MavenPublicationQuotaOwner(state, upload.Username, repo, relative)
-			if err != nil {
-				return nil, err
-			}
+	if proto, ok := LookupProtocolByRepo(repo); ok && proto.ResolvePublicationQuota != nil {
+		teamPrefix, publications, err = proto.ResolvePublicationQuota(state, upload.Username, repo, relative)
+		if err != nil {
+			return nil, err
 		}
 	}
 	return publicationquota.Reserve(state, upload.Username, teamPrefix, core.PublicationQuotaDelta{

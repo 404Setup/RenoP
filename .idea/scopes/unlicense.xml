@@ -1,0 +1,3 @@
+<component name="DependencyValidationManager">
+  <scope name="unlicense" pattern="file[Renop]:pkg/hex//*||file[Renop]:pkg/base32//*" />
+</component>

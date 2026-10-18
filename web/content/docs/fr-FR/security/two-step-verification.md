@@ -17,7 +17,7 @@ pas de se connecter seule. Une Passkey principale peut aussi être suivie d’un
 La connexion par mot de passe ou Passkey principale renvoie `409` avec `X-Renop-Error-Code: MFA_REQUIRED` si un second
 facteur est nécessaire. GitHub et les autres fournisseurs OAuth configurés reviennent à `/account/login?mfa=1` avec la
 destination locale `return_to`. Le cookie privé HttpOnly `renop_mfa` autorise uniquement les endpoints de vérification
-en attente ; ce n’est pas une session. Les défis expirent après cinq minutes, sont à usage unique et sont perdus au
+en attente ; ce n’est pas une session. Les défis expirent après deux minutes, sont à usage unique et sont perdus au
 redémarrage. Le processus conserve au plus 4 096 défis et huit par compte.
 
 La connexion par Passkey, le second facteur et l’enregistrement affichent un compte à rebours sur le bouton utilisé.
@@ -32,7 +32,7 @@ navigateur.
 
 Choisissez **Configurer** à côté d’ **Application d’authentification**. Scannez le code QR ou saisissez la clé
 manuellement avec des codes temporels, SHA-1, six chiffres et une période de 30 secondes. RenoP génère l’image QR sans
-transmettre ces informations à un service externe. Confirmez avec un code de l’application dans les cinq minutes. Une
+transmettre ces informations à un service externe. Confirmez avec un code de l’application dans les deux minutes. Une
 configuration non confirmée ne modifie pas la connexion.
 
 Les codes suivent la [RFC 6238](https://www.rfc-editor.org/info/rfc6238/) avec une tolérance d’une période avant ou
@@ -50,10 +50,19 @@ dernière Passkey. Les assertions secondaires exigent la vérification de l’ut
 
 ## API de vérification
 
-Les corps JSON POST/PUT ci-dessous exigent `Content-Type: application/json` et sont limités à 4 096 octets. Les
-modifications du profil nécessitent le cookie actuel et une connexion datant de moins de cinq minutes ; sinon, la
-réponse est `MFA_REAUTH_REQUIRED`. Les changements réussis révoquent les autres sessions. La réponse de sécurité ajoute
-les booléens `totp_enabled` et `passkey_second_factor`, sans jamais inclure la clé de l’authentificateur.
+Les corps JSON de connexion et de configuration ci-dessous exigent `Content-Type: application/json` et sont limités
+à 4 096 octets. Les réglages de sécurité nécessitent le cookie actuel. Sans MFA, la connexion doit dater de moins de
+deux minutes ; sinon, la réponse est `MFA_REAUTH_REQUIRED`. Avec MFA, chaque modification exige une nouvelle preuve
+du second facteur. Les changements réussis révoquent les autres sessions. La réponse contient `totp_enabled` et
+`passkey_second_factor`, jamais la clé de l’authentificateur.
+
+Avec MFA, modifier un jeton API ou retirer un authentificateur, une Passkey, un compte lié ou une clé de signature
+exige une preuve à usage unique. Envoyez le binaire `SecurityVerificationRequest` à
+`POST /api/auth/profile/security/verify`, avec la méthode, le chemin et les octets exacts de la requête. Commencez une
+assertion Passkey secondaire via `POST /api/auth/profile/security/passkey/begin`, ou utilisez un code TOTP actuel non
+utilisé. Réessayez avec `verification_id` dans `X-Renop-Security-Verification`. La preuve dépend de la session et de
+l’état de sécurité, expire après une minute et ne peut pas être réutilisée. Sans preuve, la réponse est HTTP 428
+avec `SECURITY_VERIFICATION_REQUIRED`.
 
 | Méthode | Chemin                               | Corps JSON ou résultat                                                  |
 |---------|--------------------------------------|-------------------------------------------------------------------------|
@@ -72,8 +81,9 @@ les booléens `totp_enabled` et `passkey_second_factor`, sans jamais inclure la 
 
 Ne placez pas les codes, images QR, clés de configuration ou cookies de défi dans des URL, des journaux ou le stockage
 du navigateur. Les erreurs de vérification utilisent `MFA_INVALID`, les pannes `MFA_UNAVAILABLE`, et une Passkey
-secondaire utilisée seule renvoie `MFA_PRIMARY_REQUIRED`. Une vérification réussie renvoie les détails de session en
-JSON et définit le cookie de session HttpOnly habituel.
+secondaire utilisée seule renvoie `MFA_PRIMARY_REQUIRED`. Une vérification réussie renvoie le protobuf binaire
+`SessionDetails` (`application/x-protobuf`) et définit le cookie de session HttpOnly habituel.
+Les corps JSON des requêtes ne modifient pas le format de cette réponse de session.
 
 ## Récupération et exploitation
 

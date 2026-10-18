@@ -20,7 +20,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/mail"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 
 	"github.com/stretchr/testify/require"
 )

@@ -16,10 +16,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"renop/internal/artifactstore"
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/storage/artifactstore"
+	"renop/internal/storage/index"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"

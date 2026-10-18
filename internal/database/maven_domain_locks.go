@@ -65,13 +65,16 @@ func ensureMavenDomainMutableQuery(queryRow func(string, ...any) row, domain str
 }
 
 func ensureMavenDomainAncestorMutableTx(tx *Tx, domain string) error {
+	var verifiedAncestorLength int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(LENGTH(domain)), 0) FROM maven_domains
+		WHERE repository = '' AND verified = 1 AND domain <> ?
+		AND SUBSTR(?, 1, LENGTH(domain) + 1) = CONCAT(domain, '.')`, domain, domain).Scan(&verifiedAncestorLength); err != nil {
+		return err
+	}
 	var locked int
 	err := tx.QueryRow(`SELECT 1 FROM `+resourceLocksQuery("maven-domain")+` l
 		WHERE l.format = 'maven-domain' AND SUBSTR(?, 1, LENGTH(l.resource_name) + 1) = CONCAT(l.resource_name, '.')
-		AND NOT EXISTS (SELECT 1 FROM maven_domains verified_child WHERE verified_child.repository = '' AND verified_child.verified = 1
-			AND LENGTH(verified_child.domain) > LENGTH(l.resource_name) AND verified_child.domain <> ?
-			AND SUBSTR(?, 1, LENGTH(verified_child.domain) + 1) = CONCAT(verified_child.domain, '.')) LIMIT 1`,
-		domain, domain, domain).Scan(&locked)
+		AND LENGTH(l.resource_name) >= ? LIMIT 1`, domain, verifiedAncestorLength).Scan(&locked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -115,15 +118,25 @@ func (db *DB) MavenDomainPathVisibility(repository, username string, moderator b
 		inputs[i] = fmt.Sprintf("SELECT ? AS candidate, %d AS item_index", i)
 		args = append(args, path)
 	}
+	boundaryJoin := ""
+	boundaryCondition := `NOT EXISTS (SELECT 1 FROM maven_domains verified_child WHERE verified_child.repository = '' AND verified_child.verified = 1
+		AND LENGTH(verified_child.domain) > LENGTH(d.domain) AND (` + mavenDomainContainsPathSQL("verified_child", "c.candidate") + `))`
+	if db.ClickHouse != nil {
+		boundaryJoin = ` LEFT JOIN (SELECT child_candidate.item_index, MAX(LENGTH(verified_child.domain)) AS ancestor_length
+			FROM (` + strings.Join(inputs, " UNION ALL ") + `) child_candidate CROSS JOIN maven_domains verified_child
+			WHERE verified_child.repository = '' AND verified_child.verified = 1 AND (` + mavenDomainContainsPathSQL("verified_child", "child_candidate.candidate") + `)
+			GROUP BY child_candidate.item_index) boundary ON boundary.item_index = c.item_index`
+		args = append(args, args...)
+		boundaryCondition = `LENGTH(d.domain) >= COALESCE(boundary.ancestor_length, 0)`
+	}
 	args = append(args, userID, userID)
 	rows, err := db.Query(`SELECT DISTINCT c.item_index FROM (`+strings.Join(inputs, " UNION ALL ")+`) c
-		JOIN `+resourceLocksQuery("maven-domain")+` l ON l.format = 'maven-domain' AND l.mode = 'read'
+		`+boundaryJoin+` JOIN `+resourceLocksQuery("maven-domain")+` l ON l.format = 'maven-domain' AND l.mode = 'read'
 		JOIN maven_domains d ON d.repository = '' AND d.domain = l.resource_name
 		LEFT JOIN maven_domain_members m ON m.repository = '' AND m.domain = d.domain AND m.user_id = ?
 		LEFT JOIN super_team_members stm ON stm.team_prefix = d.super_team_prefix AND stm.user_id = ?
 		WHERE m.user_id IS NULL AND stm.user_id IS NULL AND (`+mavenDomainContainsPathSQL("d", "c.candidate")+`)
-		AND NOT EXISTS (SELECT 1 FROM maven_domains verified_child WHERE verified_child.repository = '' AND verified_child.verified = 1
-			AND LENGTH(verified_child.domain) > LENGTH(d.domain) AND (`+mavenDomainContainsPathSQL("verified_child", "c.candidate")+`))`, args...)
+		AND `+boundaryCondition, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +159,12 @@ func mavenDomainContainsPathSQL(alias, path string) string {
 
 func (db *DB) mavenPathDomainLocks(path string, descendants bool) ([]*core.ResourceLock, error) {
 	name := strings.ToLower(strings.ReplaceAll(strings.Trim(strings.ReplaceAll(path, `\`, "/"), "/"), "/", "."))
+	var verifiedAncestorLength int
+	if err := db.QueryRow(`SELECT COALESCE(MAX(LENGTH(domain)), 0) FROM maven_domains
+		WHERE repository = '' AND verified = 1 AND (domain = ? OR
+		SUBSTR(?, 1, LENGTH(domain) + 1) = CONCAT(domain, '.'))`, name, name).Scan(&verifiedAncestorLength); err != nil {
+		return nil, err
+	}
 	where := `(resource_name = ? OR SUBSTR(?, 1, LENGTH(resource_name) + 1) = CONCAT(resource_name, '.'))`
 	args := []any{name, name}
 	if descendants {
@@ -158,10 +177,7 @@ func (db *DB) mavenPathDomainLocks(path string, descendants bool) ([]*core.Resou
 	}
 	rows, err := db.Query(`SELECT resource_name, source, mode, reason, reason_text, locked_at, inherited
 		FROM `+resourceLocksQuery("maven-domain")+` l WHERE format = 'maven-domain' AND (`+where+`)
-		AND NOT EXISTS (SELECT 1 FROM maven_domains verified_child WHERE verified_child.repository = '' AND verified_child.verified = 1
-			AND LENGTH(verified_child.domain) > LENGTH(l.resource_name)
-			AND (verified_child.domain = ? OR SUBSTR(?, 1, LENGTH(verified_child.domain) + 1) = CONCAT(verified_child.domain, '.')))
-		LIMIT 8193`, append(args, name, name)...)
+		AND LENGTH(l.resource_name) >= ? LIMIT 8193`, append(args, verifiedAncestorLength)...)
 	if err != nil {
 		return nil, err
 	}

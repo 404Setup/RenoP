@@ -15,15 +15,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	pkgdb "renop/pkg/db"
 )
 
 func TestClickHouseInsertKeysCoverEveryValuesRow(t *testing.T) {
-	keys, err := clickHouseInsertKeys("user_email_addresses", `INSERT INTO user_email_addresses
+	cols, ok := clickHouseKeyColumns("user_email_addresses")
+	require.True(t, ok)
+	keys, err := pkgdb.ClickHouseInsertKeys("user_email_addresses", cols, `INSERT INTO user_email_addresses
 		(email, user_id, retained) VALUES (?, concat('owner,', ?), 1), ('second@example.test', ?, ?), (?, ?, 0)`,
 		[]any{"first@example.test", "one", "two", 1, "third@example.test", "three"})
 	require.NoError(t, err)
-	require.Equal(t, []string{encodeClickHouseKey([]any{"first@example.test"}),
-		encodeClickHouseKey([]any{"second@example.test"}), encodeClickHouseKey([]any{"third@example.test"})}, keys)
+	require.Equal(t, []string{pkgdb.EncodeClickHouseKey([]any{"first@example.test"}),
+		pkgdb.EncodeClickHouseKey([]any{"second@example.test"}), pkgdb.EncodeClickHouseKey([]any{"third@example.test"})}, keys)
 }
 
 func TestClickHouseDialectUsesNativeMutationSyntax(t *testing.T) {
@@ -42,6 +46,16 @@ func TestClickHouseDialectUsesNativeMutationSyntax(t *testing.T) {
 	}
 	assert.Contains(t, dialect.UpsertTokenQuery(), "renop:upsert")
 	assert.NotContains(t, dialect.UpsertTokenQuery(), "ON CONFLICT")
+}
+
+func TestClickHouseDialectTranslatesEscapedLikePatterns(t *testing.T) {
+	dialect := &ClickHouseDialect{}
+	require.Equal(t, `SELECT path FROM native_artifacts WHERE like(path, replaceAll(replaceRegexpAll(replaceAll(?, char(92), concat(char(92), char(92))), '!(.)', concat(char(92), char(92), char(92), '1')), concat(char(92), '!'), '!'))`,
+		dialect.Rebind(`SELECT path FROM native_artifacts WHERE path LIKE ? ESCAPE '!'`))
+	require.Equal(t, `SELECT path FROM native_artifacts a WHERE NOT like(a.path, replaceAll(replaceRegexpAll(replaceAll(?, char(92), concat(char(92), char(92))), '!(.)', concat(char(92), char(92), char(92), '1')), concat(char(92), '!'), '!'))`,
+		dialect.Rebind(`SELECT path FROM native_artifacts a WHERE a.path NOT LIKE ? ESCAPE '!'`))
+	require.Equal(t, `SELECT name FROM tokens WHERE tokens_json LIKE ?`,
+		dialect.Rebind(`SELECT name FROM tokens WHERE tokens_json LIKE ? ESCAPE '\'`))
 }
 
 func TestClickHouseSchemaHasUniqueMutableTableContracts(t *testing.T) {
@@ -63,23 +77,25 @@ func TestClickHouseSchemaHasUniqueMutableTableContracts(t *testing.T) {
 }
 
 func TestClickHouseInsertKeyParserMatchesMaterializedEncoding(t *testing.T) {
-	keys, err := clickHouseInsertKeys("cargo_versions", `INSERT INTO cargo_versions
+	cols, ok := clickHouseKeyColumns("cargo_versions")
+	require.True(t, ok)
+	keys, err := pkgdb.ClickHouseInsertKeys("cargo_versions", cols, `INSERT INTO cargo_versions
 		(repository, normalized_name, version, description, created_at) VALUES (?, ?, ?, '', ?)`,
 		[]any{"cargo", "demo", "1.0.0", int64(1000)})
 	require.NoError(t, err)
 	require.Equal(t, []string{"S5:cargoS4:demoS5:1.0.0"}, keys)
-	assert.Equal(t, "NS2:\\N", encodeClickHouseKey([]any{nil, `\N`}))
-	where := findTopLevelSQLKeyword(`ALTER TABLE demo UPDATE value = if((SELECT count() FROM nested WHERE id = ?) > 0, ?, value)
+	assert.Equal(t, "NS2:\\N", pkgdb.EncodeClickHouseKey([]any{nil, `\N`}))
+	where := pkgdb.FindTopLevelSQLKeyword(`ALTER TABLE demo UPDATE value = if((SELECT count() FROM nested WHERE id = ?) > 0, ?, value)
 		WHERE repository = ? AND name = ?`, "WHERE")
 	require.Positive(t, where)
-	assert.Equal(t, 2, countSQLPlaceholders(`value = if((SELECT count() FROM nested WHERE id = ?) > 0, ?, value)`))
+	assert.Equal(t, 2, pkgdb.CountSQLPlaceholders(`value = if((SELECT count() FROM nested WHERE id = ?) > 0, ?, value)`))
 }
 
 func TestClickHousePortableValueConversion(t *testing.T) {
 	var integer int
-	require.NoError(t, assignClickHouseValue(&integer, uint64(42)))
+	require.NoError(t, pkgdb.AssignClickHouseValue(&integer, uint64(42)))
 	assert.Equal(t, 42, integer)
 	var bytes []byte
-	require.NoError(t, assignClickHouseValue(&bytes, "binary\x00value"))
+	require.NoError(t, pkgdb.AssignClickHouseValue(&bytes, "binary\x00value"))
 	assert.Equal(t, []byte("binary\x00value"), bytes)
 }

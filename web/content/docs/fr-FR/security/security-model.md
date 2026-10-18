@@ -75,7 +75,8 @@ des métadonnées privées non mises en cache. Les jetons API doivent aussi incl
 ## Transports d’identifiants
 
 - **Session navigateur** : cookie HttpOnly `renop_session`, exigé pour la sécurité privée et la gestion des Token.
-- **Basic** : nom plus mot de passe ou API Token, uniquement pour les protocoles de paquets.
+- **Basic** : nom d’utilisateur et jeton API, uniquement pour les protocoles de paquets ; les mots de passe de compte
+  sont refusés.
 - **Bearer API Token** : capacité et cible exacte pour l’automatisation.
 - **Docker Bearer** : jeton court limité par l’identifiant source et l’image.
 
@@ -86,6 +87,12 @@ Un `403` pendant la restauration de session ne déconnecte pas le navigateur : u
 concerner une session encore valide. Un `401` nécessite une nouvelle connexion.
 
 ## Défense en profondeur
+
+Les mutations authentifiées par Cookie refusent les origines étrangères ou mal formées avec `403` et
+`X-Renop-Error-Code: REQUEST_ORIGIN_DENIED`. Les origines de l’instance et celles autorisées par la configuration CORS
+restent valides. Les identifiants Authorization explicites ne dépendent pas de ce contrôle Cookie. Passkey vérifie
+aussi les origines configurées et ignore les hôtes transférés par des proxys non fiables. Une interface séparée exige
+une configuration explicite de son origine publique et des réseaux de proxys fiables.
 
 - Mots de passe et codes utilisent une vérification salée irréversible ; le secret API Token n’est pas persisté.
 - Les sessions expirent, sont révocables par appareil, et une récupération les révoque toutes atomiquement.

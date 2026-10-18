@@ -18,7 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 	"github.com/klauspost/compress/gzip"
 )
 

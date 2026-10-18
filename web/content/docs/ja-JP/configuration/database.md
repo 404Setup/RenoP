@@ -7,8 +7,9 @@ description: SQLite、MySQL、PostgreSQL、ClickHouse の接続と connection po
 
 # データベース設定
 
-RenoP はアカウント、RBAC、API Token、セッション、監査、チーム、メッセージをデータベースに永続化します。
-システム設定 の `database` を設定してください。マイグレーションは起動時に自動適用されます。
+アプリケーション用データベースにはアカウント、権限、API トークン、セッション、リポジトリ記録、監査記録、通知を保存します。管理者設定でドライバーと接続先を選びます。以下の
+YAML は保存項目の説明であり、設定ファイルを作る必要はありません。非公開の設定と鍵は、この選択とは別に `renop-settings.db`
+に保存されます。
 
 ## SQLite（既定）
 
@@ -28,7 +29,7 @@ database:
 
 ## MySQL 8.0+
 
-外部管理データベースには MySQL を利用できます。
+データベースを別のサービスで運用する場合は MySQL を選べます。この接続例は複数インスタンスの配備手順ではありません。
 
 ```yaml
 database:
@@ -67,8 +68,8 @@ database:
 
 ## ClickHouse 26.9+
 
-RenoP はセルフ管理 ClickHouse に `clickhouse-go/v2` のネイティブ `clickhouse.Open` API で接続し、
-`database/sql` 互換 API は使用しません。RenoP の起動前に専用 database を作成してください。
+RenoP は `clickhouse-go/v2` のネイティブな `clickhouse.Open` を使い、`database/sql`
+のアダプターは使いません。起動前にアプリケーション用データベースを作成してください。
 
 ```yaml
 database:
@@ -82,8 +83,8 @@ database:
 公式 build に `EmbeddedRocksDB` が必要です。RenoP は衝突しない複合キーを materialized column として持つ
 可変 key-value table を作成し、行更新を同期 native mutation に変換します。ClickHouse 26.9 には複数文の
 transaction がないため、書き込みを直列化し、行単位の永続 snapshot を journal に記録します。中断した
-transaction は次回起動時に復元されます。この保存モードは ClickHouse Cloud に対応しません。
-ClickHouse 26.9.1 と `clickhouse-go/v2` 2.48.0 で matrix test 済みです。
+transaction は次回起動時に復元されます。この保存モードは ClickHouse Cloud に対応しません。 Go ドライバーの版は `go.mod`
+で固定します。配備前に隔離したデータベースで、使用する ClickHouse の版の契約試験を実施してください。
 
 ## connection pool
 

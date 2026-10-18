@@ -28,10 +28,11 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/auth"
-	"renop/internal/testutil"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func messageTestState(t *testing.T) (*core.AppState, *database.DB) {

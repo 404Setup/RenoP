@@ -15,25 +15,28 @@ package message
 
 import (
 	"errors"
+	"renop/internal/pbconv"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
 	"renop/internal/service/captcha"
-	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
 	"renop/pkg/id"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 const (
@@ -58,7 +61,7 @@ func SetupRoutes(router fiber.Router, state *core.AppState) {
 	router.Get("/messages/unread-count", func(c fiber.Ctx) error { return unreadCount(c, state) })
 	router.Post("/messages/read-all", func(c fiber.Ctx) error { return markAllRead(c, state) })
 	router.Post("/messages/:id/read", func(c fiber.Ctx) error { return markRead(c, state) })
-	router.Delete("/messages", func(c fiber.Ctx) error { return clear(c, state) })
+	router.Delete("/messages", func(c fiber.Ctx) error { return flush(c, state) })
 	router.Delete("/messages/:id", func(c fiber.Ctx) error { return remove(c, state) })
 	router.Get("/messages/admin/sessions", func(c fiber.Ctx) error { return listRecipientSessions(c, state) })
 	router.Get("/messages/admin/users", func(c fiber.Ctx) error { return searchUsers(c, state) })
@@ -160,7 +163,7 @@ func listRecipientSessions(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return fiber.ErrInternalServerError
 	}
-	result := pb.FromSessionList(sessions)
+	result := pbconv.FromSessionList(sessions)
 	if len(sessions) == maxPageSize {
 		last := sessions[len(sessions)-1]
 		result.NextCursor = encodeCursor(last.CreatedAt, last.PublicID)
@@ -186,12 +189,29 @@ func list(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusServiceUnavailable).SendString("Message center is unavailable")
 	}
 	now := time.Now().UnixMilli()
-	messages, err := db.ListMessages(username, limit, beforeAt, beforeID, now, currentMessageSession(c, state))
-	if err != nil {
+	sessionID := currentMessageSession(c, state)
+	var (
+		messages []*core.UserMessage
+		listErr  error
+		unread   int
+		countErr error
+		wg       sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		messages, listErr = db.ListMessages(username, limit, beforeAt, beforeID, now, sessionID)
+	}()
+	go func() {
+		defer wg.Done()
+		unread, countErr = db.CountUnreadMessages(username, now, sessionID)
+	}()
+	wg.Wait()
+
+	if listErr != nil {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to list messages")
 	}
-	unread, err := db.CountUnreadMessages(username, now, currentMessageSession(c, state))
-	if err != nil {
+	if countErr != nil {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to count messages")
 	}
 	nextCursor := ""
@@ -200,7 +220,7 @@ func list(c fiber.Ctx, state *core.AppState) error {
 		nextCursor = encodeCursor(last.CreatedAt, last.ID)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return protohttp.Write(c, pb.FromUserMessageList(messages, unread, nextCursor))
+	return protohttp.Write(c, pbconv.FromUserMessageList(messages, unread, nextCursor))
 }
 
 func unreadCount(c fiber.Ctx, state *core.AppState) error {
@@ -217,7 +237,7 @@ func unreadCount(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to count messages")
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return protohttp.Write(c, pb.FromUnreadCount(count))
+	return protohttp.Write(c, pbconv.FromUnreadCount(count))
 }
 
 func markRead(c fiber.Ctx, state *core.AppState) error {
@@ -262,10 +282,10 @@ func markAllRead(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to update messages")
 	}
-	return protohttp.Write(c, pb.FromMarkAllRead(updated))
+	return protohttp.Write(c, pbconv.FromMarkAllRead(updated))
 }
 
-func clear(c fiber.Ctx, state *core.AppState) error {
+func flush(c fiber.Ctx, state *core.AppState) error {
 	username, err := authenticatedUsername(c)
 	if err != nil {
 		return c.Status(fiber.StatusUnauthorized).SendString("Unauthorized")
@@ -278,7 +298,7 @@ func clear(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to clear messages")
 	}
-	return protohttp.Write(c, pb.FromClearMessages(deleted))
+	return protohttp.Write(c, pbconv.FromClearMessages(deleted))
 }
 
 func remove(c fiber.Ctx, state *core.AppState) error {
@@ -314,7 +334,7 @@ func sendNotification(c fiber.Ctx, state *core.AppState) error {
 	if sender == nil || !sender.IsManager() {
 		return c.Status(fiber.StatusForbidden).SendString("Forbidden")
 	}
-	if _, err := utils.ReadRequestBodyLimited(c, maxRequestSize); err != nil {
+	if _, err := httpx.ReadRequestBodyLimited(c, maxRequestSize); err != nil {
 		return err
 	}
 	var protoReq pb.SendNotificationRequest
@@ -382,7 +402,7 @@ func sendNotification(c fiber.Ctx, state *core.AppState) error {
 		Details:    "Sent a notification to " + strconv.Itoa(len(messages)) + " user(s)",
 		AuthMethod: authMethod, SessionID: sessionID, IP: ip,
 	})
-	return protohttp.WriteStatus(c, fiber.StatusCreated, pb.FromSendNotification(int64(len(messages))))
+	return protohttp.WriteStatus(c, fiber.StatusCreated, pbconv.FromSendNotification(int64(len(messages))))
 }
 
 func searchUsers(c fiber.Ctx, state *core.AppState) error {
@@ -393,7 +413,7 @@ func searchUsers(c fiber.Ctx, state *core.AppState) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
 	query := strings.ToLower(strings.TrimSpace(c.Query("q")))
 	if query == "" {
-		return protohttp.Write(c, pb.FromUserSearch([]string{}))
+		return protohttp.Write(c, pbconv.FromUserSearch([]string{}))
 	}
 	if !validMessageText(query, 255, false) {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid user search")
@@ -406,7 +426,7 @@ func searchUsers(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to search users")
 	}
-	return protohttp.Write(c, pb.FromUserSearch(users))
+	return protohttp.Write(c, pbconv.FromUserSearch(users))
 }
 
 func resolveRecipients(state *core.AppState, request notificationRequest) ([]string, error) {

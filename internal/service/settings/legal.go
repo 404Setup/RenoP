@@ -18,9 +18,10 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func getLegalSettings(c fiber.Ctx, state *core.AppState) error {
@@ -51,10 +52,10 @@ func putLegalSettings(c fiber.Ctx, state *core.AppState) error {
 	current := state.Inner.Config.Load().Legal
 	now := time.Now().UTC()
 	if request.PrivacyPolicy != current.PrivacyPolicy {
-		request.PrivacyPolicy = config.UpdateLastUpdated(request.PrivacyPolicy, now, "en")
+		request.PrivacyPolicy = config.UpdateLastUpdated(request.PrivacyPolicy, now, "")
 	}
 	if request.TermsOfService != current.TermsOfService {
-		request.TermsOfService = config.UpdateLastUpdated(request.TermsOfService, now, "en")
+		request.TermsOfService = config.UpdateLastUpdated(request.TermsOfService, now, "")
 	}
 	if request.Translations != nil {
 		for lang, tr := range request.Translations {

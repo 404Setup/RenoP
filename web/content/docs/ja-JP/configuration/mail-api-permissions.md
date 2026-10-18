@@ -40,7 +40,8 @@ Email Routing 権限では外部への送信を許可できません。ドメイ
 `https://api.cloudflare.com/client/v4` の `POST /accounts/{account_id}/email/sending/send` を使用します。
 構造化したアドレスとテキスト/HTML を送信し、`message_id`、`delivered`、`permanent_bounces`、`queued`、`suppressed_recipients`
 を読み取ります。
-メッセージ単位の状態照会に対応しないサービスでは、送信要求の成功後に `accepted` として記録し、ポーリングを終了します。Cloudflare
+初回応答に明示的な配信結果がなく、メッセージ単位の状態照会に対応しないサービスでは、送信要求の成功後に `accepted`
+として記録し、ポーリングを終了します。Cloudflare
 と Alibaba Direct Mail が該当します。受理は配信完了を意味しません。既存の `queued_provider` は `accepted` と表示され、再送されません。
 [設定と権限](https://developers.cloudflare.com/email-service/get-started/send-emails/)
 および[送信仕様](https://developers.cloudflare.com/api/resources/email_sending/methods/send/)を参照してください。
@@ -139,7 +140,8 @@ RAM キーに `dm:SingleSendMail`、`dm:DescAccountSummary` を付与します�
 
 RenoP は署名付き RPC POST と Direct Mail バージョン `2015-11-23` を使用します。
 `SingleSendMail` は `EnvId`、`DescAccountSummary` は無料枠とアカウント状態を返します。
-メッセージ単位の状態照会に対応しないサービスでは、送信要求の成功後に `accepted` として記録し、ポーリングを終了します。Cloudflare
+初回応答に明示的な配信結果がなく、メッセージ単位の状態照会に対応しないサービスでは、送信要求の成功後に `accepted`
+として記録し、ポーリングを終了します。Cloudflare
 と Alibaba Direct Mail が該当します。受理は配信完了を意味しません。既存の `queued_provider` は `accepted` と表示され、再送されません。
 送信者表示名は 15 文字以内にします。課金エンドポイントは送信リージョンとは別に商用アカウントの地域に合わせ、料金通貨を応答通貨に合わせてください。
 

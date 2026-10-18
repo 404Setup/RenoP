@@ -20,6 +20,19 @@ Changing an account's role or package-team membership therefore takes effect wit
 
 ## Manage your API tokens
 
+Request and response bodies use binary protobuf with `application/x-protobuf`; JSON is not accepted.
+The JSON blocks below show decoded fields, not wire payloads. Creation and editing use `APITokenRequest`;
+creation, editing and rotation return `APITokenResult`. Lists use `APITokenList` or `APITokenScopes`, and
+state changes use `APITokenState`. Each target entry contains a `values` array.
+
+If the account enables a second factor, every token mutation requires fresh verification. A request without
+proof returns HTTP 428 with `SECURITY_VERIFICATION_REQUIRED`. Send `SecurityVerificationRequest` to
+`POST /api/auth/profile/security/verify`, binding `method`, `path` and the original raw bytes in `request_body`.
+Use a new TOTP code, or begin a secondary Passkey assertion through
+`POST /api/auth/profile/security/passkey/begin`. Send the returned `verification_id` in
+`X-Renop-Security-Verification` when retrying the original request. The proof expires after one minute and
+is valid once for that account, browser session, account-security snapshot and exact mutation.
+
 Token-management endpoints require the `renop_session` HttpOnly browser cookie. API tokens, passwords,
 `Authorization: Session`, and query-string credentials cannot manage token secrets.
 
@@ -50,7 +63,7 @@ The response is filtered by the current account. Administrator scopes are never 
   "name": "CI publishing",
   "scopes": ["repository:read", "repository:publish"],
   "targets": {
-    "repository:publish": ["releases"]
+    "repository:publish": {"values": ["releases"]}
   },
   "expires_at": 1798761600000
 }
@@ -65,7 +78,7 @@ omitted value creates a token without an expiration. Accounts may own at most 50
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing",
     "scopes": ["repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   },
@@ -86,7 +99,7 @@ The response contains non-secret metadata and the account limit. It never contai
       "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
       "name": "CI publishing",
       "scopes": ["repository:publish", "repository:read"],
-      "targets": {"repository:publish": ["releases"]},
+      "targets": {"repository:publish": {"values": ["releases"]}},
       "created_at": 1787731200000,
       "expires_at": 1798761600000,
       "disabled": false
@@ -107,7 +120,7 @@ Update an existing token's display name, scopes, or target restrictions without 
   "name": "CI publishing updated",
   "scopes": ["repository:read", "repository:publish", "package:metadata"],
   "targets": {
-    "repository:publish": ["releases"]
+    "repository:publish": {"values": ["releases"]}
   }
 }
 ```
@@ -120,7 +133,7 @@ The endpoint returns the updated token metadata:
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing updated",
     "scopes": ["package:metadata", "repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   }
@@ -140,7 +153,7 @@ working immediately.
     "id": "07cdcf2e-0828-4a29-9817-cf771cc9fb0a",
     "name": "CI publishing updated",
     "scopes": ["package:metadata", "repository:publish", "repository:read"],
-    "targets": {"repository:publish": ["releases"]},
+    "targets": {"repository:publish": {"values": ["releases"]}},
     "created_at": 1787731200000,
     "expires_at": 1798761600000
   },

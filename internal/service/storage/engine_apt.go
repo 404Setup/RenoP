@@ -25,10 +25,20 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func aptEngine() repositoryEngine {
-	engine := managedNativeEngine()
-	engine.handle = handleAPTIndex
-	return engine
+func aptProtocol() Protocol {
+	p := managedNativeBaseProtocol(config.RepositoryFormatAPT)
+	p.NativeParser = &NativePackageParser{
+		Accepts: func(name string) bool { return strings.HasSuffix(name, ".deb") },
+		Parse: func(reader io.ReaderAt, size int64, relative string) ([]byte, error) {
+			pkg, err := apt.ReadPackage(reader, size, relative)
+			if err != nil {
+				return nil, err
+			}
+			return json.MarshalOf(pkg)
+		},
+	}
+	p.Handle = handleAPTIndex
+	return p
 }
 
 func handleAPTIndex(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, relative string, concrete bool) (bool, error) {

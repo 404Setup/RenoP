@@ -24,10 +24,8 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
-	"renop/internal/service/npm"
 	"renop/internal/service/proxy"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
 )
 
@@ -55,16 +53,21 @@ func CheckIndexAndCacheConfig(repoName string, path string, repo *config.Reposit
 
 func LoadMetadataAndCheckTTL(state *core.AppState, localFilePath string, pathLossy string, isIndexed bool, exists bool, isDir bool, info index.FileInfo, anyPersist bool, baseMaxTTL uint64) (bool, index.FileInfo, bool) {
 	if isIndexed && !exists {
-		statInfo, err := os.Stat(localFilePath)
-		if err == nil {
-			isDir = statInfo.IsDir()
+		if dbInfo, ok := state.Inner.FileIndex.LookupFileInfo(pathLossy); ok {
 			exists = true
-			if !isDir {
-				info = index.FileInfo{
-					Size:    statInfo.Size(),
-					ModTime: statInfo.ModTime().UnixNano(),
+			info = dbInfo
+		} else {
+			statInfo, err := os.Stat(localFilePath)
+			if err == nil {
+				isDir = statInfo.IsDir()
+				exists = true
+				if !isDir {
+					info = index.FileInfo{
+						Size:    statInfo.Size(),
+						ModTime: statInfo.ModTime().UnixNano(),
+					}
+					state.Inner.FileIndex.InsertFile(pathLossy, info)
 				}
-				state.Inner.FileIndex.InsertFile(pathLossy, info)
 			}
 		}
 	}
@@ -110,22 +113,20 @@ func HandleGet(c fiber.Ctx, state *core.AppState, repo *config.Repository, stora
 	}
 	path = sanitized
 	var releaseRead func()
-	if repo.NormalizedFormat() == config.RepositoryFormatMaven && MavenReadLocks != nil {
-		releaseRead = repositorygate.AcquireMutation(repo.Name)
-		defer func() {
-			if releaseRead != nil {
-				releaseRead()
-			}
-		}()
-		if handled, err := MavenReadLocks(c, state, repo, storagePath, path); handled {
+	if proto, ok := LookupProtocolByRepo(repo); ok && proto.CheckReadLocks != nil {
+		var handled bool
+		var err error
+		releaseRead, handled, err = proto.CheckReadLocks(c, state, repo, storagePath, path)
+		if releaseRead != nil {
+			defer func() {
+				if releaseRead != nil {
+					releaseRead()
+				}
+			}()
+		}
+		if handled {
 			return err
 		}
-	}
-	if handled, err := cargoHandler.HandleReadLocks(c, state, repo, storagePath, path); handled {
-		return err
-	}
-	if handled, err := npm.HandleReadLocks(c, state, repo, path); handled {
-		return err
 	}
 
 	localFilePath := filepath.Join(storagePath, repoName, path)
@@ -236,18 +237,21 @@ func HandleHead(c fiber.Ctx, state *core.AppState, repo *config.Repository, stor
 		return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
 	}
 	path = sanitized
-	if repo.NormalizedFormat() == config.RepositoryFormatMaven && MavenReadLocks != nil {
-		releaseRead := repositorygate.AcquireMutation(repo.Name)
-		defer releaseRead()
-		if handled, err := MavenReadLocks(c, state, repo, storagePath, path); handled {
+	var releaseRead func()
+	if proto, ok := LookupProtocolByRepo(repo); ok && proto.CheckReadLocks != nil {
+		var handled bool
+		var err error
+		releaseRead, handled, err = proto.CheckReadLocks(c, state, repo, storagePath, path)
+		if releaseRead != nil {
+			defer func() {
+				if releaseRead != nil {
+					releaseRead()
+				}
+			}()
+		}
+		if handled {
 			return err
 		}
-	}
-	if handled, err := cargoHandler.HandleReadLocks(c, state, repo, storagePath, path); handled {
-		return err
-	}
-	if handled, err := npm.HandleReadLocks(c, state, repo, path); handled {
-		return err
 	}
 
 	localFilePath := filepath.Join(storagePath, repoName, path)
@@ -278,6 +282,7 @@ func HandleHead(c fiber.Ctx, state *core.AppState, repo *config.Repository, stor
 	}
 	if isIndexed && info.ModTime > 0 {
 		setArtifactContentType(c, path)
+		SetChecksumHeaders(c, localFilePath, state)
 		modified := time.Unix(0, info.ModTime)
 		etag := "W/\"" + strconv.FormatInt(info.Size, 16) + "-" + strconv.FormatInt(info.ModTime, 16) + "\""
 		lastModified := modified.UTC().Format(http.TimeFormat)

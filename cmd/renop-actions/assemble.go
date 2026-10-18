@@ -16,7 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
+	"renop/pkg/automation/inputs"
 	"strings"
 
 	"github.com/goccy/go-json"
@@ -37,6 +37,7 @@ func runAssemble(args []string) error {
 	prevCommit := fs.String("previous-commit", "", "Preceding commit SHA")
 	PreviousCommit := fs.String("PreviousCommit", "", "Alias for previous-commit")
 	targetsFile := fs.String("targets-file", "", "Optional path to build-targets.psd1")
+	requireSignatures := fs.Bool("require-signatures", false, "Require and validate each target signature")
 
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -138,6 +139,11 @@ func runAssemble(args []string) error {
 		}
 
 		descriptors = append(descriptors, desc)
+		if *requireSignatures {
+			if err := validateReleaseSignature(pkgPath, goos, goarch); err != nil {
+				return err
+			}
+		}
 	}
 
 	dDir, err = filepath.Abs(dDir)
@@ -189,47 +195,5 @@ func runAssemble(args []string) error {
 }
 
 func loadTargets(targetsFile string) ([]Target, error) {
-	if targetsFile != "" {
-		if data, err := os.ReadFile(targetsFile); err == nil {
-			if parsed := parsePsd1Targets(string(data)); len(parsed) > 0 {
-				return parsed, nil
-			}
-		}
-	}
-	for _, cand := range []string{"scripts/build-targets.psd1", "../../scripts/build-targets.psd1"} {
-		if data, err := os.ReadFile(cand); err == nil {
-			if parsed := parsePsd1Targets(string(data)); len(parsed) > 0 {
-				return parsed, nil
-			}
-		}
-	}
-	if dir, err := os.Getwd(); err == nil {
-		for range 5 {
-			cand := filepath.Join(dir, "scripts", "build-targets.psd1")
-			if data, err := os.ReadFile(cand); err == nil {
-				if parsed := parsePsd1Targets(string(data)); len(parsed) > 0 {
-					return parsed, nil
-				}
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
-		}
-	}
-	return defaultTargets, nil
-}
-
-func parsePsd1Targets(content string) []Target {
-	re := regexp.MustCompile(`GOOS\s*=\s*'([^']+)';\s*GOARCH\s*=\s*'([^']+)'`)
-	matches := re.FindAllStringSubmatch(content, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	targets := make([]Target, 0, len(matches))
-	for _, m := range matches {
-		targets = append(targets, Target{GOOS: m[1], GOARCH: m[2]})
-	}
-	return targets
+	return inputs.LoadTargets(targetsFile)
 }

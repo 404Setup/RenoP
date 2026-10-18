@@ -14,6 +14,11 @@ import (
 	"errors"
 	"strings"
 
+	"renop/internal/httpx/protohttp"
+	"renop/pkg/apksign"
+
+	"github.com/404Setup/RenoP/pkg/pb"
+
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -34,6 +39,8 @@ const (
 	APIErrorInvalidPackage = "invalid_package"
 	// APIErrorIncompatibleBinary indicates that the package targets another platform.
 	APIErrorIncompatibleBinary = "incompatible_binary"
+	// APIErrorSignatureFailed indicates that the extracted executable failed signature verification.
+	APIErrorSignatureFailed = "signature_verification_failed"
 	// APIErrorPackageTooLarge indicates that a package or executable exceeded its streaming limit.
 	APIErrorPackageTooLarge = "package_too_large"
 	// APIErrorPackageProcessing indicates an internal package staging failure.
@@ -49,7 +56,7 @@ const (
 // WriteAPIError sends a stable updater error code and a non-sensitive fallback message.
 func WriteAPIError(c fiber.Ctx, status int, code, message string) error {
 	c.Set(APIErrorCodeHeader, code)
-	return c.Status(status).JSON(fiber.Map{"error": message})
+	return protohttp.WriteStatus(c, status, &pb.ErrorMessage{Error: message})
 }
 
 // PackageAPIError classifies an offline package error without exposing filesystem details.
@@ -59,6 +66,9 @@ func PackageAPIError(err error) (status int, code, message string) {
 	}
 	if errors.Is(err, ErrIncompatibleBinary) {
 		return fiber.StatusBadRequest, APIErrorIncompatibleBinary, "Update package is incompatible with this server"
+	}
+	if errors.Is(err, apksign.ErrVerification) {
+		return fiber.StatusBadRequest, APIErrorSignatureFailed, "Update executable signature verification failed"
 	}
 	errorText := strings.ToLower(strings.TrimSpace(err.Error()))
 	switch {

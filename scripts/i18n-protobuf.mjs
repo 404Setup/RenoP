@@ -9,13 +9,13 @@
  */
 
 import {createHash} from 'node:crypto';
-import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {brotliCompressSync} from 'node:zlib';
 
-const requireUI = createRequire(new URL('../packages/renop-ui/package.json', import.meta.url));
+const requireUI = createRequire(new URL('../packages/renop-proto/package.json', import.meta.url));
 const protobuf = requireUI('protobufjs');
 const schemaURL = new URL('../proto/i18n/v1/catalog.proto', import.meta.url);
 const root = protobuf.parse(readFileSync(schemaURL, 'utf8'), {keepCase: true}).root;
@@ -29,13 +29,29 @@ function digest(value) {
 
 /** Regenerate the shared browser decoder from the same schema used to encode assets. */
 function generateDecoder() {
-    const output = fileURLToPath(new URL('../packages/renop-ui/js/i18n.pb.js', import.meta.url));
+    const output = fileURLToPath(new URL('../packages/renop-proto/js/i18n.pb.js', import.meta.url));
+    const schemaPath = fileURLToPath(schemaURL);
+    if (existsSync(output) && statSync(output).size > 0) {
+        try {
+            if (statSync(output).mtimeMs >= statSync(schemaPath).mtimeMs) {
+                return;
+            }
+        } catch {
+            return;
+        }
+    }
     const cli = requireUI.resolve('protobufjs-cli/bin/pbjs');
     const result = spawnSync(process.execPath, [cli, '-t', 'static-module', '-w', 'es6', '--root', 'renop_i18n', '--keep-case',
         '--no-create', '--no-verify', '--no-delimited', '--no-typeurl', '--no-comments', '--no-service',
-        '-o', output, fileURLToPath(schemaURL)], {stdio: 'inherit', windowsHide: true});
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error('Locale protobuf generation failed');
+        '-o', output, schemaPath], {stdio: 'inherit', windowsHide: true});
+    if (result.error) {
+        if (existsSync(output)) return;
+        throw result.error;
+    }
+    if (result.status !== 0) {
+        if (existsSync(output)) return;
+        throw new Error('Locale protobuf generation failed');
+    }
 }
 
 /** Merge validated dictionaries into one shared key index and one protobuf asset per language. */

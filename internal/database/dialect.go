@@ -116,6 +116,11 @@ func initAccountSecurityTables(db *sql.DB, mysql bool) error {
             security_updated_at BIGINT NOT NULL, attempts INT NOT NULL,
             created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL
         );`,
+		`CREATE TABLE IF NOT EXISTS user_email_logins (
+            email VARCHAR(254) PRIMARY KEY, user_id VARCHAR(36) NOT NULL,
+            code_hash CHAR(64) NOT NULL, attempts INT NOT NULL,
+            created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL
+        );`,
 		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS account_registrations (
 			id_hash CHAR(64) PRIMARY KEY, ip_hash CHAR(64) NOT NULL, provider_key VARCHAR(128) NOT NULL,
 			email VARCHAR(254) NOT NULL, code_hash VARCHAR(64) NOT NULL, profile_json %s NOT NULL, attempts INT NOT NULL,
@@ -138,7 +143,7 @@ func initAccountSecurityTables(db *sql.DB, mysql bool) error {
 			PRIMARY KEY (user_id, selector_hash)
 		);`,
 		`CREATE TABLE IF NOT EXISTS user_api_tokens (
-			id CHAR(36) PRIMARY KEY,
+			id VARCHAR(36) PRIMARY KEY,
 			user_id VARCHAR(36) NOT NULL,
 			name VARCHAR(80) NOT NULL,
 			secret_hash CHAR(64) NOT NULL UNIQUE,
@@ -158,7 +163,7 @@ func initAccountSecurityTables(db *sql.DB, mysql bool) error {
 }
 
 func initDownloadStatisticsTables(db *sql.DB) error {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS download_statistics (
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS download_statistics (
 		id CHAR(64) PRIMARY KEY,
 		user_id VARCHAR(36) NOT NULL,
 		username VARCHAR(255) NOT NULL,
@@ -170,6 +175,29 @@ func initDownloadStatisticsTables(db *sql.DB) error {
 		download_count BIGINT NOT NULL DEFAULT 0,
 		download_bytes BIGINT NOT NULL DEFAULT 0,
 		updated_at BIGINT NOT NULL
+	);`); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS download_statistics_daily (
+		id CHAR(64) PRIMARY KEY,
+		day_ts BIGINT NOT NULL,
+		user_id VARCHAR(36) NOT NULL,
+		username VARCHAR(255) NOT NULL,
+		repository VARCHAR(64) NOT NULL,
+		format VARCHAR(32) NOT NULL,
+		namespace VARCHAR(253) NOT NULL,
+		package_name VARCHAR(512) NOT NULL,
+		version VARCHAR(255) NOT NULL,
+		download_count BIGINT NOT NULL DEFAULT 0,
+		download_bytes BIGINT NOT NULL DEFAULT 0,
+		updated_at BIGINT NOT NULL
+	);`); err != nil {
+		return err
+	}
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS statistics_migrations (
+		id VARCHAR(64) PRIMARY KEY,
+		migrated_rows BIGINT NOT NULL DEFAULT 0,
+		migrated_at BIGINT NOT NULL DEFAULT 0
 	);`)
 	return err
 }
@@ -266,8 +294,15 @@ func initPublicationQuotaTables(db *sql.DB) error {
 	return nil
 }
 
-func initTrafficQuotaTables(db *sql.DB) error {
+func initTrafficQuotaTables(db *sql.DB, payloadTypes ...string) error {
+	payloadType := "TEXT"
+	if len(payloadTypes) > 0 {
+		payloadType = payloadTypes[0]
+	}
 	tables := [...]string{
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS traffic_subjects (subject VARCHAR(255) PRIMARY KEY, payload %s NOT NULL);`, payloadType),
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS traffic_reset_cards (id VARCHAR(64) PRIMARY KEY, code_hash VARCHAR(64) NOT NULL, owner_id VARCHAR(36) NOT NULL, payload %s NOT NULL, expires_at BIGINT NOT NULL, used_at BIGINT NOT NULL);`, payloadType),
+		fmt.Sprintf(`CREATE TABLE IF NOT EXISTS traffic_deduction_logs (id VARCHAR(64) PRIMARY KEY, payload %s NOT NULL, created_at BIGINT NOT NULL);`, payloadType),
 		`CREATE TABLE IF NOT EXISTS traffic_quota_user_overrides (
 			username VARCHAR(255) PRIMARY KEY,
 			hourly_limit_bytes BIGINT NOT NULL DEFAULT -1,
@@ -280,6 +315,29 @@ func initTrafficQuotaTables(db *sql.DB) error {
 			recovery_interval_s BIGINT NOT NULL DEFAULT -1,
 			unlimited INT NOT NULL DEFAULT 0,
 			updated_at BIGINT NOT NULL
+		);`,
+	}
+	for _, table := range tables {
+		if _, err := db.Exec(table); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func initIPQueryTables(db *sql.DB) error {
+	tables := [...]string{
+		`CREATE TABLE IF NOT EXISTS ip_query_cache (
+			vendor VARCHAR(64) NOT NULL,
+			ip VARCHAR(64) NOT NULL,
+			country VARCHAR(128) NOT NULL DEFAULT '',
+			country_code VARCHAR(16) NOT NULL DEFAULT '',
+			region VARCHAR(128) NOT NULL DEFAULT '',
+			city VARCHAR(128) NOT NULL DEFAULT '',
+			isp VARCHAR(255) NOT NULL DEFAULT '',
+			created_at BIGINT NOT NULL,
+			expires_at BIGINT NOT NULL,
+			PRIMARY KEY (vendor, ip)
 		);`,
 	}
 	for _, table := range tables {
@@ -315,9 +373,18 @@ func initNPMTables(db *sql.DB) error {
 			manifest_json TEXT NOT NULL,
 			publisher VARCHAR(255) NOT NULL,
 			tarball_path VARCHAR(1024) NOT NULL,
+			pnpr_path VARCHAR(1024) NOT NULL DEFAULT '',
 			shasum CHAR(40) NOT NULL,
 			integrity VARCHAR(255) NOT NULL,
 			size BIGINT NOT NULL DEFAULT 0,
+			tar_shasum CHAR(40) NOT NULL DEFAULT '',
+			tar_integrity VARCHAR(255) NOT NULL DEFAULT '',
+			tar_size BIGINT NOT NULL DEFAULT 0,
+			zst_size BIGINT NOT NULL DEFAULT 0,
+			pnpr_ready INT NOT NULL DEFAULT 0,
+			signed INT NOT NULL DEFAULT 0,
+			upstream_tarball VARCHAR(2048) NOT NULL DEFAULT '',
+			upstream_is_pnpr INT NOT NULL DEFAULT 0,
 			deprecated TEXT NOT NULL,
 			unpublished INT NOT NULL DEFAULT 0,
 			mirrored INT NOT NULL DEFAULT 0,
@@ -455,6 +522,31 @@ func initMavenTables(db *sql.DB, readmeColumnDefinition, versionColumnDefinition
 	return nil
 }
 
+func initNetworkTrafficTables(db *sql.DB) error {
+	tables := []string{
+		`CREATE TABLE IF NOT EXISTS network_traffic_totals (
+			id VARCHAR(32) PRIMARY KEY,
+			inbound_bytes BIGINT NOT NULL DEFAULT 0,
+			outbound_bytes BIGINT NOT NULL DEFAULT 0,
+			total_connections BIGINT NOT NULL DEFAULT 0,
+			updated_at BIGINT NOT NULL DEFAULT 0
+		);`,
+		`CREATE TABLE IF NOT EXISTS network_traffic_daily (
+			day_ts BIGINT PRIMARY KEY,
+			inbound_bytes BIGINT NOT NULL DEFAULT 0,
+			outbound_bytes BIGINT NOT NULL DEFAULT 0,
+			total_connections BIGINT NOT NULL DEFAULT 0,
+			updated_at BIGINT NOT NULL DEFAULT 0
+		);`,
+	}
+	for _, table := range tables {
+		if _, err := db.Exec(table); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type Dialect interface {
 	Name() string
 	InitTables(db *sql.DB) error
@@ -472,6 +564,9 @@ type SchemaMigration struct {
 }
 
 var sharedIndexMigrations = []SchemaMigration{
+	{Name: "idx_traffic_cards_code", Query: "CREATE INDEX IF NOT EXISTS idx_traffic_cards_code ON traffic_reset_cards(code_hash, owner_id);"},
+	{Name: "idx_traffic_cards_owner", Query: "CREATE INDEX IF NOT EXISTS idx_traffic_cards_owner ON traffic_reset_cards(owner_id, used_at, expires_at);"},
+	{Name: "idx_traffic_logs_created", Query: "CREATE INDEX IF NOT EXISTS idx_traffic_logs_created ON traffic_deduction_logs(created_at);"},
 	{Name: "idx_audit_logs_initiator_time", Query: "CREATE INDEX IF NOT EXISTS idx_audit_logs_initiator_time ON audit_logs(initiator, created_at);"},
 	{Name: "idx_audit_logs_kind_time", Query: "CREATE INDEX IF NOT EXISTS idx_audit_logs_kind_time ON audit_logs(kind, created_at, id);"},
 	{Name: "idx_audit_logs_action_time", Query: "CREATE INDEX IF NOT EXISTS idx_audit_logs_action_time ON audit_logs(action, created_at);"},
@@ -503,7 +598,10 @@ var sharedIndexMigrations = []SchemaMigration{
 	{Name: "idx_audit_logs_operator", Query: "CREATE INDEX IF NOT EXISTS idx_audit_logs_operator ON audit_logs(operator);"},
 	{Name: "idx_audit_logs_created_at", Query: "CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);"},
 	{Name: "idx_user_messages_recipient_time", Query: "CREATE INDEX IF NOT EXISTS idx_user_messages_recipient_time ON user_messages(recipient, created_at DESC, id DESC);"},
+	{Name: "idx_user_messages_recipient_session_time", Query: "CREATE INDEX IF NOT EXISTS idx_user_messages_recipient_session_time ON user_messages(recipient, session_id, created_at DESC, id DESC);"},
 	{Name: "idx_user_messages_unread", Query: "CREATE INDEX IF NOT EXISTS idx_user_messages_unread ON user_messages(recipient, read_at, expires_at);"},
+	{Name: "idx_user_messages_read_session", Query: "CREATE INDEX IF NOT EXISTS idx_user_messages_read_session ON user_messages(recipient, read_at, session_id, expires_at);"},
+	{Name: "idx_user_messages_recipient_session_unread", Query: "CREATE INDEX IF NOT EXISTS idx_user_messages_recipient_session_unread ON user_messages(recipient, session_id, read_at, expires_at);"},
 	{Name: "idx_user_messages_action", Query: "CREATE INDEX IF NOT EXISTS idx_user_messages_action ON user_messages(action_kind, action_status, expires_at);"},
 	{Name: "idx_cargo_packages_search", Query: "CREATE INDEX IF NOT EXISTS idx_cargo_packages_search ON cargo_packages(repository, archived, normalized_name);"},
 	{Name: "idx_cargo_versions_package", Query: "CREATE INDEX IF NOT EXISTS idx_cargo_versions_package ON cargo_versions(repository, normalized_name, created_at DESC);"},
@@ -525,6 +623,10 @@ var sharedIndexMigrations = []SchemaMigration{
 	{Name: "idx_download_statistics_repository", Query: "CREATE INDEX IF NOT EXISTS idx_download_statistics_repository ON download_statistics(repository, format);"},
 	{Name: "idx_download_statistics_namespace", Query: "CREATE INDEX IF NOT EXISTS idx_download_statistics_namespace ON download_statistics(repository, namespace);"},
 	{Name: "idx_download_statistics_package", Query: "CREATE INDEX IF NOT EXISTS idx_download_statistics_package ON download_statistics(repository, package_name);"},
+	{Name: "idx_dl_stats_daily_day", Query: "CREATE INDEX IF NOT EXISTS idx_dl_stats_daily_day ON download_statistics_daily(day_ts, repository);"},
+	{Name: "idx_dl_stats_daily_repo", Query: "CREATE INDEX IF NOT EXISTS idx_dl_stats_daily_repo ON download_statistics_daily(repository, format, day_ts);"},
+	{Name: "idx_dl_stats_daily_user", Query: "CREATE INDEX IF NOT EXISTS idx_dl_stats_daily_user ON download_statistics_daily(user_id, day_ts);"},
+	{Name: "idx_dl_stats_daily_pkg", Query: "CREATE INDEX IF NOT EXISTS idx_dl_stats_daily_pkg ON download_statistics_daily(repository, package_name, day_ts);"},
 	{Name: "idx_super_teams_creator", Query: "CREATE INDEX IF NOT EXISTS idx_super_teams_creator ON super_teams(created_by, prefix);"},
 	{Name: "idx_super_team_members_user", Query: "CREATE INDEX IF NOT EXISTS idx_super_team_members_user ON super_team_members(user_id, team_prefix);"},
 	{Name: "idx_super_team_invitations_recipient", Query: "CREATE INDEX IF NOT EXISTS idx_super_team_invitations_recipient ON super_team_invitations(recipient_id, expires_at);"},
@@ -564,6 +666,12 @@ func applySharedIndexMigrations(db *sql.DB) error {
 }
 
 var sharedColumnMigrations = []SchemaMigration{
+	{Name: "sessions.environment", Query: "ALTER TABLE sessions ADD COLUMN environment VARCHAR(64) NOT NULL DEFAULT '';"},
+	{Name: "ip_query_cache.security_json", Query: "ALTER TABLE ip_query_cache ADD COLUMN security_json TEXT;"},
+	{Name: "ip_query_cache.proxy", Query: "ALTER TABLE ip_query_cache ADD COLUMN proxy INT NOT NULL DEFAULT 0;"},
+	{Name: "ip_query_cache.abuse", Query: "ALTER TABLE ip_query_cache ADD COLUMN abuse INT NOT NULL DEFAULT 0;"},
+	{Name: "ip_query_cache.hosting", Query: "ALTER TABLE ip_query_cache ADD COLUMN hosting INT NOT NULL DEFAULT 0;"},
+	{Name: "ip_query_cache.network", Query: "ALTER TABLE ip_query_cache ADD COLUMN network VARCHAR(64) NOT NULL DEFAULT '';"},
 	{Name: "sessions.oauth_subject_hash", Query: "ALTER TABLE sessions ADD COLUMN oauth_subject_hash VARCHAR(64) NOT NULL DEFAULT '';"},
 	{Name: "sessions.oauth_sid_hash", Query: "ALTER TABLE sessions ADD COLUMN oauth_sid_hash VARCHAR(64) NOT NULL DEFAULT '';"},
 	{Name: "sessions.oauth_provider", Query: "ALTER TABLE sessions ADD COLUMN oauth_provider VARCHAR(32) NOT NULL DEFAULT '';"},
@@ -654,6 +762,25 @@ var sharedColumnMigrations = []SchemaMigration{
 	{Name: "docker_members.user_id", Query: "ALTER TABLE docker_members ADD COLUMN user_id VARCHAR(36) NULL;"},
 	{Name: "native_resources.archived", Query: "ALTER TABLE native_resources ADD COLUMN archived INT NOT NULL DEFAULT 0;"},
 	{Name: "docker_images.readme", Query: "ALTER TABLE docker_images ADD COLUMN readme TEXT NOT NULL DEFAULT '';", MySQLQuery: "ALTER TABLE docker_images ADD COLUMN readme MEDIUMTEXT;"},
+	{Name: "idx_user_messages_recipient_session_time", Query: "CREATE INDEX IF NOT EXISTS idx_user_messages_recipient_session_time ON user_messages(recipient, session_id, created_at DESC, id DESC);"},
+	{Name: "idx_user_messages_recipient_session_unread", Query: "CREATE INDEX IF NOT EXISTS idx_user_messages_recipient_session_unread ON user_messages(recipient, session_id, read_at, expires_at);"},
+	{Name: "sessions.os", Query: "ALTER TABLE sessions ADD COLUMN os VARCHAR(128) NOT NULL DEFAULT '';"},
+	{Name: "sessions.os_version", Query: "ALTER TABLE sessions ADD COLUMN os_version VARCHAR(128) NOT NULL DEFAULT '';"},
+	{Name: "sessions.browser", Query: "ALTER TABLE sessions ADD COLUMN browser VARCHAR(128) NOT NULL DEFAULT '';"},
+	{Name: "sessions.browser_version", Query: "ALTER TABLE sessions ADD COLUMN browser_version VARCHAR(128) NOT NULL DEFAULT '';"},
+	{Name: "sessions.device_model", Query: "ALTER TABLE sessions ADD COLUMN device_model VARCHAR(128) NOT NULL DEFAULT '';"},
+	{Name: "sessions.architecture", Query: "ALTER TABLE sessions ADD COLUMN architecture VARCHAR(64) NOT NULL DEFAULT '';"},
+	{Name: "idx_traffic_logs_created_id", Query: "CREATE INDEX IF NOT EXISTS idx_traffic_logs_created_id ON traffic_deduction_logs(created_at, id DESC);"},
+	{Name: "idx_traffic_cards_owner_id", Query: "CREATE INDEX IF NOT EXISTS idx_traffic_cards_owner_id ON traffic_reset_cards(owner_id, id DESC);"},
+	{Name: "npm_versions.pnpr_path", Query: "ALTER TABLE npm_versions ADD COLUMN pnpr_path VARCHAR(1024) NOT NULL DEFAULT '';"},
+	{Name: "npm_versions.tar_shasum", Query: "ALTER TABLE npm_versions ADD COLUMN tar_shasum CHAR(40) NOT NULL DEFAULT '';"},
+	{Name: "npm_versions.tar_integrity", Query: "ALTER TABLE npm_versions ADD COLUMN tar_integrity VARCHAR(255) NOT NULL DEFAULT '';"},
+	{Name: "npm_versions.tar_size", Query: "ALTER TABLE npm_versions ADD COLUMN tar_size BIGINT NOT NULL DEFAULT 0;"},
+	{Name: "npm_versions.zst_size", Query: "ALTER TABLE npm_versions ADD COLUMN zst_size BIGINT NOT NULL DEFAULT 0;"},
+	{Name: "npm_versions.pnpr_ready", Query: "ALTER TABLE npm_versions ADD COLUMN pnpr_ready INT NOT NULL DEFAULT 0;"},
+	{Name: "npm_versions.signed", Query: "ALTER TABLE npm_versions ADD COLUMN signed INT NOT NULL DEFAULT 0;"},
+	{Name: "npm_versions.upstream_tarball", Query: "ALTER TABLE npm_versions ADD COLUMN upstream_tarball VARCHAR(2048) NOT NULL DEFAULT '';"},
+	{Name: "npm_versions.upstream_is_pnpr", Query: "ALTER TABLE npm_versions ADD COLUMN upstream_is_pnpr INT NOT NULL DEFAULT 0;"},
 }
 
 func NewDialect(driver string) Dialect {

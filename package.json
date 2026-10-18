@@ -2,9 +2,10 @@
   "name": "renop",
   "private": true,
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=26.0.0"
   },
-  "packageManager": "pnpm@12.4.1",
+  "license": "MPL-2.0",
+  "packageManager": "pnpm@12.18.0",
   "description": "RenoP monorepo root (workspace for web, frontend, shared UI)",
   "scripts": {
     "build:web": "pnpm --filter renop-web build",
@@ -13,5 +14,8 @@
     "test:frontend": "pnpm --filter renop-html test",
     "check:i18n": "pnpm --filter renop-html check:i18n && pnpm --filter renop-web check:i18n",
     "build:ui-consumers": "pnpm --filter renop-web build && pnpm --filter renop-html build"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
   }
 }

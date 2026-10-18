@@ -16,8 +16,14 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"renop/internal/httpx/protohttp"
+	"renop/pkg/apksign"
+
+	"github.com/404Setup/RenoP/pkg/pb"
+
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestPackageAPIErrorsExposeStableNonSensitiveCodes(t *testing.T) {
@@ -28,6 +34,7 @@ func TestPackageAPIErrorsExposeStableNonSensitiveCodes(t *testing.T) {
 		wantCode   string
 	}{
 		{name: "incompatible", err: ErrIncompatibleBinary, wantStatus: fiber.StatusBadRequest, wantCode: APIErrorIncompatibleBinary},
+		{name: "signature failed", err: apksign.ErrSignatureMismatch, wantStatus: fiber.StatusBadRequest, wantCode: APIErrorSignatureFailed},
 		{name: "too large", err: errors.New("update package exceeds 10 bytes"), wantStatus: fiber.StatusRequestEntityTooLarge, wantCode: APIErrorPackageTooLarge},
 		{name: "invalid", err: errors.New("invalid zip file: private path"), wantStatus: fiber.StatusBadRequest, wantCode: APIErrorInvalidPackage},
 		{name: "internal", err: errors.New("failed to open C:\\private\\update.br"), wantStatus: fiber.StatusInternalServerError, wantCode: APIErrorPackageProcessing},
@@ -53,5 +60,9 @@ func TestWriteAPIErrorReturnsStableHeaderAndPublicBody(t *testing.T) {
 	body, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
 	require.Equal(t, APIErrorInvalidPackage, response.Header.Get(APIErrorCodeHeader))
+	require.Equal(t, protohttp.ContentType, response.Header.Get("Content-Type"))
+	var message pb.ErrorMessage
+	require.NoError(t, proto.Unmarshal(body, &message))
+	require.Equal(t, "Update package is invalid", message.Error)
 	require.NotContains(t, string(body), "private")
 }

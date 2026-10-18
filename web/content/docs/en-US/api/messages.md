@@ -7,8 +7,11 @@ description: Account notifications, unread counts, workflow actions, and adminis
 
 # Message Center API
 
-Message routes require authentication. Responses use protobuf by default and are never cached. An API token needs
+Message routes require authentication. Successful responses use binary protobuf and are never cached. An API token needs
 `messages:read`; administrator composition additionally needs `admin:notifications` and the account's manager role.
+
+Successful responses use `application/x-protobuf`. Send announcements as binary `SendNotificationRequest`;
+JSON examples below show decoded fields, not the wire format.
 
 ## List or clear messages
 

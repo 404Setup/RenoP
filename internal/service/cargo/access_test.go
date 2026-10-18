@@ -17,7 +17,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func TestPrivateCargoMembershipGrantsRegistryReadAccess(t *testing.T) {

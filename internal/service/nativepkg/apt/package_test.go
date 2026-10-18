@@ -29,6 +29,11 @@ import (
 
 func testDeb(t *testing.T, compression, control string) []byte {
 	t.Helper()
+	return testDebWithPayload(t, compression, control, "", make([]byte, 1024))
+}
+
+func testDebWithPayload(t *testing.T, compression, control, payloadExtension string, payload []byte) []byte {
+	t.Helper()
 	var raw bytes.Buffer
 	archive := tar.NewWriter(&raw)
 	if err := archive.WriteHeader(&tar.Header{Name: "./control", Mode: 0644, Size: int64(len(control))}); err != nil {
@@ -67,7 +72,7 @@ func testDeb(t *testing.T, compression, control string) []byte {
 	for _, member := range []struct {
 		name string
 		body []byte
-	}{{"debian-binary", []byte("2.0\n")}, {"control.tar" + compression, encoded.Bytes()}, {"data.tar", make([]byte, 1024)}} {
+	}{{"debian-binary", []byte("2.0\n")}, {"control.tar" + compression, encoded.Bytes()}, {"data.tar" + payloadExtension, payload}} {
 		fmt.Fprintf(&deb, "%-16s%-12d%-6d%-6d%-8o%-10d`\n", member.name, 0, 0, 0, 0644, len(member.body))
 		deb.Write(member.body)
 		if len(member.body)%2 != 0 {

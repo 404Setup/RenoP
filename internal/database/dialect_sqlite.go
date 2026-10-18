@@ -458,6 +458,12 @@ func (d *SQLiteDialect) InitTables(db *sql.DB) error {
 	if err := initDownloadStatisticsTables(db); err != nil {
 		return err
 	}
+	if err := initNetworkTrafficTables(db); err != nil {
+		return err
+	}
+	if err := initStorageFileTables(db, d.Name()); err != nil {
+		return err
+	}
 	if err := initSuperTeamTables(db); err != nil {
 		return err
 	}
@@ -465,6 +471,9 @@ func (d *SQLiteDialect) InitTables(db *sql.DB) error {
 		return err
 	}
 	if err := initTrafficQuotaTables(db); err != nil {
+		return err
+	}
+	if err := initIPQueryTables(db); err != nil {
 		return err
 	}
 	if err := initNativeResourceTables(db); err != nil {

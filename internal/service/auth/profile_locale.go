@@ -14,15 +14,12 @@ import (
 	"errors"
 
 	"renop/internal/core"
-	"renop/internal/locale"
+	"renop/internal/httpx/protohttp"
+	"renop/pkg/locale"
 
+	"github.com/404Setup/RenoP/pkg/pb"
 	"github.com/gofiber/fiber/v3"
 )
-
-type accountLocaleRequest struct {
-	UserID string `json:"user_id"`
-	Locale string `json:"locale"`
-}
 
 func accountLocale(c fiber.Ctx, state *core.AppState) error {
 	setPrivateResponseHeaders(c)
@@ -39,13 +36,17 @@ func accountLocale(c fiber.Ctx, state *core.AppState) error {
 		if err != nil {
 			return c.SendStatus(fiber.StatusServiceUnavailable)
 		}
-		return c.JSON(fiber.Map{"user_id": profile.UserID, "username": profile.Username, "locale": locale.Match(profile.Locale)})
+		return protohttp.Write(c, &pb.UserProfileLocaleResponse{
+			UserId:   profile.UserID,
+			Username: profile.Username,
+			Locale:   locale.Match(profile.Locale),
+		})
 	}
-	var request accountLocaleRequest
-	if err := readMFARequest(c, &request); err != nil {
+	var request pb.UpdateUserProfileLocaleRequest
+	if err := protohttp.Read(c, &request); err != nil {
 		return err
 	}
-	err = state.GetDB().SetUserLocale(user.Username, session, request.Locale, request.UserID)
+	err = state.GetDB().SetUserLocale(user.Username, session, request.Locale, request.UserId)
 	if errors.Is(err, core.ErrUserProfileNotFound) {
 		return c.SendStatus(fiber.StatusForbidden)
 	}
@@ -58,5 +59,19 @@ func accountLocale(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.SendStatus(fiber.StatusServiceUnavailable)
 	}
-	return c.JSON(fiber.Map{"user_id": request.UserID, "username": user.Username, "locale": locale.Match(request.Locale)})
+	if s := state.GetSession(session); s != nil {
+		newFingerprint := requestEnvironment(c, state)
+		s.BoundEnvironment.Store(&newFingerprint)
+		s.Environment = newFingerprint
+		if db, ok := state.GetDB().(interface {
+			UpdateSessionEnvironment(string, string) error
+		}); ok && !state.IsDemo() {
+			_ = db.UpdateSessionEnvironment(session, newFingerprint)
+		}
+	}
+	return protohttp.Write(c, &pb.UserProfileLocaleResponse{
+		UserId:   request.UserId,
+		Username: user.Username,
+		Locale:   locale.Match(request.Locale),
+	})
 }

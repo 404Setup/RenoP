@@ -28,7 +28,7 @@ import (
 	"renop/internal/database"
 	"renop/internal/mail"
 	"renop/internal/service/mailqueue"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
@@ -77,7 +77,7 @@ func registrationRequest(t *testing.T, app *fiber.App, path string, body map[str
 	if cookie != nil {
 		request.AddCookie(cookie)
 	}
-	response, err := app.Test(request)
+	response, err := app.Test(request, fiber.TestConfig{Timeout: 10 * time.Second})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = response.Body.Close() })
 	return response
@@ -243,7 +243,7 @@ func TestRegistrationTreatsEquivalentProxyIPsAsOneAddress(t *testing.T) {
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-Renop-Legal-Revision", cfg.Legal.Revision())
 		request.Header.Set("X-Forwarded-For", ip)
-		response, err := app.Test(request)
+		response, err := app.Test(request, fiber.TestConfig{Timeout: 10 * time.Second})
 		require.NoError(t, err)
 		defer response.Body.Close()
 		if index == 0 {

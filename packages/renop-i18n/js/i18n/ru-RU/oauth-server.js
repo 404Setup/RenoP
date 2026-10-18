@@ -1,0 +1,66 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+export default Object.freeze({
+    "oauthServer.title": "Приложения OAuth",
+    "oauthServer.name": "Название приложения",
+    "oauthServer.nameHint": "Отображаемое имя приложения при авторизации (до 144 символов).",
+    "oauthServer.description": "Описание",
+    "oauthServer.descriptionHint": "Краткое описание назначения приложения для проверки.",
+    "oauthServer.website": "URL сайта приложения",
+    "oauthServer.websiteHint": "Главная страница или документация приложения (требуется HTTPS).",
+    "oauthServer.privacy": "URL политики конфиденциальности",
+    "oauthServer.privacyHint": "Страница политики конфиденциальности для пользователей (требуется HTTPS).",
+    "oauthServer.redirects": "URI перенаправления",
+    "oauthServer.redirectsHint": "Точные URL обратного вызова после авторизации, по одному на строку (до 8). Без параметров и фрагментов.",
+    "oauthServer.publicClient": "Публичный клиент (без секрета клиента)",
+    "oauthServer.publicClientHint": "Для SPA, мобильных или CLI-приложений, не способных безопасно хранить секрет. Требует PKCE (S256). Нельзя изменить после создания.",
+    "oauthServer.scope.profile": "Передать имя пользователя и отображаемое имя",
+    "oauthServer.scope.email": "Передать подтверждённый адрес электронной почты",
+    "oauthServer.submit": "Отправить на одобрение",
+    "oauthServer.create": "Зарегистрировать приложение",
+    "oauthServer.edit": "Изменить заявку",
+    "oauthServer.settings": "Сервер авторизации OAuth",
+    "oauthServer.enable": "Включить сервер авторизации OAuth",
+    "oauthServer.settingsHint": "Разрешить сторонним приложениям авторизоваться через учетные записи RenoP.",
+    "oauthServer.issuerHint": "Публичный базовый origin сервера (например, https://renop.example.com). Требуется HTTPS (для localhost разрешён HTTP), без путей и параметров. Оставьте пустым для текущего хоста.",
+    "oauthServer.issuer": "Публичный базовый URL издателя (Issuer URL)",
+    "oauthServer.review": "Проверка приложений",
+    "oauthServer.empty": "Нет приложений",
+    "oauthServer.grants": "Авторизованные приложения",
+    "oauthServer.noGrants": "Нет действующих разрешений",
+    "oauthServer.pending": "Ожидает одобрения администратора",
+    "oauthServer.approved": "Одобрено",
+    "oauthServer.disabled": "Отключено",
+    "oauthServer.approve": "Одобрить",
+    "oauthServer.reject": "Отклонить",
+    "oauthServer.disable": "Отключить",
+    "oauthServer.delete": "Удалить",
+    "oauthServer.rotate": "Обновить секрет клиента",
+    "oauthServer.revoke": "Отозвать разрешение",
+    "oauthServer.secret": "Скопируйте секрет клиента сейчас. Он показывается только один раз. Не размещайте его в браузерных приложениях.",
+    "oauthServer.consent": "Приложение запрашивает перечисленные сведения. Одобрение не предоставляет доступ к репозиториям. Затем вы вернётесь по указанному точному адресу.",
+    "oauthServer.allow": "Разрешить",
+    "oauthServer.deny": "Отказать",
+    "oauthServer.failed": "Не удалось завершить операцию OAuth. Загрузите запрос заново и повторите попытку.",
+    "oauthServer.subtitle": "Регистрация и управление приложениями и авторизациями OAuth 2.0.",
+    "oauthServer.clientID": "Идентификатор клиента",
+    "oauthServer.clientSecret": "Секрет клиента",
+    "oauthServer.scopes": "Запрошенные разрешения",
+    "oauthServer.scopesHint": "Запрашиваемые у пользователя разрешения. Будут запрошены на экране согласия.",
+    "oauthServer.myApps": "Мои приложения",
+    "oauthServer.allApps": "Все приложения",
+    "oauthServer.applicant": "Заявитель",
+    "oauthServer.pendingUpdate": "Ожидает обновления",
+    "oauthServer.confidentialClient": "Конфиденциальный клиент",
+    "oauthServer.createdAt": "Создано",
+    "oauthServer.noPending": "Нет приложений, ожидающих одобрения",
+    "oauthServer.noAllApps": "На сервере нет зарегистрированных приложений",
+});

@@ -14,12 +14,12 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 	"github.com/goccy/go-json"
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/utils/secretcipher"
+	"renop/pkg/secretcipher"
 )
 
 // oauthSessionProof is server-owned material carried through MFA, then encrypted for one browser session.

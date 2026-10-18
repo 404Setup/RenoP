@@ -30,9 +30,10 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
-	"renop/internal/utils/protohttp"
-	renopPb "renop/pkg/pb"
+	"renop/internal/httpx/protohttp"
+	"renop/pkg/testutil"
+
+	renopPb "github.com/404Setup/RenoP/pkg/pb"
 )
 
 func dummyCtx(app *fiber.App) fiber.Ctx {
@@ -301,7 +302,7 @@ func TestTrafficRoutes_PublicAndUser(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
 	var ipStatus renopPb.TrafficQuotaStatus
-	err = json.NewDecoder(resp.Body).Decode(&ipStatus)
+	err = proto.Unmarshal(mustReadBody(t, resp), &ipStatus)
 	require.NoError(t, err)
 	assert.Equal(t, "ip", ipStatus.SubjectType)
 	assert.Equal(t, "192.168.1.100", ipStatus.SubjectKey)
@@ -318,7 +319,7 @@ func TestTrafficRoutes_PublicAndUser(t *testing.T) {
 	assert.Equal(t, http.StatusOK, respAuth.StatusCode)
 
 	var userStatus renopPb.TrafficQuotaStatus
-	err = json.NewDecoder(respAuth.Body).Decode(&userStatus)
+	err = proto.Unmarshal(mustReadBody(t, respAuth), &userStatus)
 	require.NoError(t, err)
 	assert.Equal(t, "user", userStatus.SubjectType)
 	assert.Equal(t, "bob", userStatus.SubjectKey)
@@ -374,9 +375,10 @@ func TestTrafficRoutes_AdminOverrideUserQuota(t *testing.T) {
 	overrideReq := renopPb.TrafficQuotaUserOverrideRequest{
 		HourlyLimitMb: new(10240.0), // 10GB
 	}
-	body, _ := json.MarshalOf(&overrideReq)
+	body, err := proto.Marshal(&overrideReq)
+	require.NoError(t, err)
 	reqBob := httptest.NewRequest(http.MethodPut, "/api/traffic-quota/users/alice", bytes.NewReader(body))
-	reqBob.Header.Set("Content-Type", "application/json")
+	reqBob.Header.Set("Content-Type", protohttp.ContentType)
 	reqBob.Header.Set("X-Test-User", "bob")
 	respBob, err := app.Test(reqBob)
 	require.NoError(t, err)
@@ -384,14 +386,14 @@ func TestTrafficRoutes_AdminOverrideUserQuota(t *testing.T) {
 
 	// Admin setting override -> 200
 	reqAdmin := httptest.NewRequest(http.MethodPut, "/api/traffic-quota/users/alice", bytes.NewReader(body))
-	reqAdmin.Header.Set("Content-Type", "application/json")
+	reqAdmin.Header.Set("Content-Type", protohttp.ContentType)
 	reqAdmin.Header.Set("X-Test-User", "admin")
 	respAdmin, err := app.Test(reqAdmin)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, respAdmin.StatusCode)
 
 	var updated renopPb.TrafficQuotaStatus
-	err = json.NewDecoder(respAdmin.Body).Decode(&updated)
+	err = proto.Unmarshal(mustReadBody(t, respAdmin), &updated)
 	require.NoError(t, err)
 	assert.InDelta(t, 10240.0, updated.Hourly.LimitMb, 0.001)
 
@@ -402,7 +404,7 @@ func TestTrafficRoutes_AdminOverrideUserQuota(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, respAlice.StatusCode)
 	var aliceStatus renopPb.TrafficQuotaStatus
-	require.NoError(t, json.NewDecoder(respAlice.Body).Decode(&aliceStatus))
+	require.NoError(t, proto.Unmarshal(mustReadBody(t, respAlice), &aliceStatus))
 	assert.InDelta(t, 10240.0, aliceStatus.Hourly.LimitMb, 0.001)
 }
 
@@ -424,4 +426,11 @@ func TestTrafficRoutes_ProtobufAccept(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(body, &status))
 	assert.Equal(t, "ip", status.SubjectType)
 	assert.Equal(t, "10.0.0.1", status.SubjectKey)
+}
+
+func mustReadBody(t *testing.T, response *http.Response) []byte {
+	t.Helper()
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	return body
 }

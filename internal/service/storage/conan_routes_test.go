@@ -30,7 +30,7 @@ import (
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/service/auth"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 	"renop/pkg/id"
 
 	"github.com/ProtonMail/go-crypto/openpgp"

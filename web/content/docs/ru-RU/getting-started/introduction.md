@@ -2,14 +2,14 @@
 title: Введение
 order: 1
 category: Начало работы
-description: RenoP как интегрированная self-hosted платформа публикации пакетов
+description: Пакетные клиенты, хранилище, базы данных и права
 ---
 
 # Введение в RenoP
 
-RenoP — интегрированный self-hosted сервер публикации и распространения пакетов. Его модель ближе к частному сервису
-класса Central, чем к Maven-only repository: один Go process включает UI, identity, команды, проверки, каталоги,
-зеркала, storage, аудит и обновления.
+RenoP обслуживает репозитории пакетов и файлы одним процессом Go. Интерфейс управления встроен; пакетные клиенты
+подключаются по собственным протоколам. Аккаунты, команды, проверка публикаций, хранилище и зеркала настраиваются на том
+же сервере.
 
 ## Поддерживаемые протоколы
 
@@ -19,12 +19,14 @@ RenoP — интегрированный self-hosted сервер публика
 - **npm**: явное резервирование, неизменяемые версии, scoped private packages, dist-tag, команды и зеркала.
 - **Docker / OCI**: Distribution v2, резервирование образов, private teams, chunked blobs, cross-repository mounts,
   multi-architecture manifests и зеркала.
+- **Conan / Conda**: публикация в нативных форматах, проверка метаданных, загрузки клиентами и контроль доступа.
+- **APK / apt / rpm-yum**: приём нативных пакетов, индексы и настраиваемая подпись репозиториев.
 - **Files**: неструктурированное заменяемое хранилище с зеркалами, без Maven metadata и signature workflow.
 
 ## Хранилище и базы
 
 - **Storage**: потоковый local Disk или S3-compatible backend для репозитория.
-- **Database**: встроенный SQLite по умолчанию, внешние MySQL и PostgreSQL.
+- **Database**: встроенный SQLite по умолчанию, внешние MySQL, PostgreSQL и нативный ClickHouse.
 - **Consistency**: repository gates координируют uploads, удаления, mirror commits, GPG и смену engine/storage без
   полного
   чтения крупных объектов в память.
@@ -44,7 +46,7 @@ RenoP — интегрированный self-hosted сервер публика
 
 - [Установка](./install.md) — Пакеты, платформы и source build
 - [Быстрый старт](./quickstart.md) — Первый запуск, администратор и создание репозиториев
-- [Архитектура](./architecture.md) — Модули, авторизация, storage и задачи
+- [Модель безопасности](../security/security-model.md) — Идентификация, авторизация и границы публикации
 - [Конфигурация](../configuration/overview.md) — Проверяемые настройки и переменные
 - [Maven и Gradle](../guides/maven-client.md) — Проверенные домены и JVM clients
 - [Cargo](../guides/cargo-registry.md) — Sparse registry и lifecycle crate

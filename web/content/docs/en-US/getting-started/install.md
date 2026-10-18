@@ -31,6 +31,10 @@ RenoP offers tiered x86-64 builds targeting specific CPU instruction sets:
 
 ## Verification & Execution
 
+For first installation, prefer the Download Center, which verifies signatures and fresh key status before saving.
+The commands below only check integrity; do not execute an unverified direct download. Use a verified download
+or build from trusted source instead.
+
 Every target in the channel `info.json` includes a SHA-256 digest. Verify the downloaded `.br` package before
 decompression:
 
@@ -70,7 +74,7 @@ See [System Service Management](../deployment/daemon.md) for details.
 To compile RenoP from source, ensure you have the following prerequisites:
 
 - **Go Compiler**: Must use the custom [404Setup/go](https://github.com/404Setup/go/releases) fork.
-- **Frontend Toolchain**: Node.js 24+ and pnpm.
+- **Frontend Toolchain**: Node.js 26+ and the pnpm version pinned in `package.json`.
 - **Scripting Environment**: PowerShell 7 (`pwsh`).
 - **Protobuf**: `protoc` and `protoc-gen-go`.
 
@@ -81,20 +85,24 @@ To compile RenoP from source, ensure you have the following prerequisites:
 $env:GOROOT = "D:\tools\go"
 $env:PATH = "$env:GOROOT\bin;$env:PATH"
 
-# 2. Install dependencies and compile frontend
+# 2. Install workspace dependencies
 pnpm install --frozen-lockfile
-pnpm run build:frontend
 
-# 3. Compile binary
+# 3. Generate shared inputs and compile
 pwsh ./build.ps1 c nb    # Current OS only, unzipped binary output
 pwsh ./build.ps1 c       # Current OS packaged as a raw Brotli stream
 pwsh ./build.ps1 s       # Mainstream platforms (Linux/Windows amd64/amd64v4/arm64)
 pwsh ./build.ps1         # Full cross-compilation matrix
 ```
 
-Both HTML entries contain metadata and an application mount point. `js/shell.js` creates the navigation, pages, and
-dialogs from `js/views/` components using shared DOM helpers. The frontend `js/bootstrap.js` mounts the shell before
-loading behavior modules, which query existing controls during initialization. Branding values arrive through escaped
-HTML data attributes and become DOM text or properties. Edit the owning JS component, then run `pnpm run build:frontend`
-or `pnpm run build:web`; frontend i18n validation includes the view modules. Saved manager tabs apply only at `/`,
-preserving direct repository and public resource links.
+The build script generates protobuf bindings and frontend assets before compilation; a separate frontend build is
+not needed for the commands above. Compilation and compression use independent bounded worker pools.
+
+Online updates accept only official sources and require an intact, trusted official signature. Offline installation
+warns about missing, invalid, unknown or revoked signatures and requires explicit confirmation before proceeding.
+SHA-256 alone verifies integrity, not publisher identity. The Download Center verifies signed `.br` and ZIP
+downloads against build-pinned Ed25519 keys, the selected OS/architecture and both package/executable hashes
+before saving a file. Missing or invalid signatures are rejected, including unsigned historical ZIPs.
+Online updates and website downloads also require fresh, independently signed key status; observed revocations
+cannot be removed by replaying older status. Keep the signature sidecar with an offline package; the server
+checks it again before installation. Browser verification requires Web Crypto Ed25519, Web Locks and local storage.

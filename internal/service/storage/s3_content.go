@@ -18,11 +18,11 @@ import (
 	"strings"
 	"time"
 
-	"renop/internal/artifactstore"
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/artifactstore"
+	"renop/internal/storage/index"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
 )
 

@@ -17,34 +17,29 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/repositorycapacity"
-	"renop/internal/service/cargo"
-	"renop/internal/service/npm"
-	"renop/internal/service/proxy"
+	"renop/internal/storage/repositorycapacity"
 	"renop/internal/utils"
 )
 
-func init() {
-	proxy.ReserveMirrorCapacity = func(state *core.AppState, repo *config.Repository, path string, size int64) (func(bool), error) {
-		capacity, err := reserveRepositoryCapacity(state, repositorycapacity.Object{Path: path, Size: size})
-		if err != nil {
-			return nil, err
-		}
-		return func(success bool) {
-			if success {
-				capacity.Commit()
-			} else {
-				capacity.Release()
-			}
-		}, nil
+func reserveMirrorCapacity(state *core.AppState, repo *config.Repository, path string, size int64) (func(bool), error) {
+	capacity, err := reserveRepositoryCapacity(state, repositorycapacity.Object{Path: path, Size: size})
+	if err != nil {
+		return nil, err
 	}
-	proxy.OnMirrorArtifactStored = recordMirroredArtifact
-	proxy.AuthorizeMirrorWrite = func(state *core.AppState, repo *config.Repository, path string) error {
-		if repo != nil && repo.NormalizedFormat() == config.RepositoryFormatMaven && MavenMutationGuard != nil {
-			return MavenMutationGuard(state, repo, path)
+	return func(success bool) {
+		if success {
+			capacity.Commit()
+		} else {
+			capacity.Release()
 		}
-		return npm.EnsureMirrorPathMutable(state, repo, path)
+	}, nil
+}
+
+func authorizeMirrorWrite(state *core.AppState, repo *config.Repository, path string) error {
+	if proto, ok := LookupProtocolByRepo(repo); ok && proto.AuthorizeMirrorWrite != nil {
+		return proto.AuthorizeMirrorWrite(state, repo, path)
 	}
+	return nil
 }
 
 func recordMirroredArtifact(state *core.AppState, repo *config.Repository, localPath string, size, modTime int64) {
@@ -61,15 +56,8 @@ func recordMirroredArtifact(state *core.AppState, repo *config.Repository, local
 		return
 	}
 	path := filepath.ToSlash(relative)
-	switch repo.NormalizedFormat() {
-	case config.RepositoryFormatCargo:
-		err = cargo.RecordMirroredPath(state, repo, path, size, modTime)
-	case config.RepositoryFormatMaven:
-		if MavenMirrorRecorder != nil {
-			err = MavenMirrorRecorder(state, repo.Name, path, size, modTime)
-		}
-	case config.RepositoryFormatNPM:
-		err = npm.RecordMirroredPath(state, repo, path, size)
+	if proto, ok := LookupProtocolByRepo(repo); ok && proto.RecordMirroredArtifact != nil {
+		err = proto.RecordMirroredArtifact(state, repo, path, size, modTime)
 	}
 	if err != nil {
 		log.Printf("failed to record mirrored artifact %s/%s: %v", repo.Name, path, err)

@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"renop/internal/cache"
 	"renop/internal/config"
+	"renop/pkg/cache"
 )
 
 // UseRemoteCache offloads serialized values while keeping revocation indexes in this process.

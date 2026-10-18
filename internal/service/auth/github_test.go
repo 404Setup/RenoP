@@ -16,11 +16,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
-	"renop/pkg/pb"
 	"testing"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/404Setup/RenoP/pkg/pb"
+
+	"github.com/MoeForge/moego/base64"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/goccy/go-json"
@@ -32,7 +33,7 @@ import (
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/service/token"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func TestGitHubOAuthExistingAccountAndSingleUseSession(t *testing.T) {

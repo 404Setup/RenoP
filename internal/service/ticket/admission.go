@@ -18,8 +18,8 @@ import (
 	"golang.org/x/time/rate"
 
 	"renop/internal/core"
-	"renop/internal/utils"
-	"renop/internal/utils/ratelimit"
+	"renop/internal/httpx"
+	"renop/pkg/ratelimit"
 )
 
 // ticketAdmission bounds repeated reads and rejected writes before they reach the database.
@@ -33,7 +33,7 @@ func ticketAdmission(state *core.AppState) fiber.Handler {
 		if err != nil {
 			return reviewError(c, err)
 		}
-		ip := utils.ExtractIP(c, &state.Inner.Config.Load().Server)
+		ip := httpx.ExtractIP(c, &state.Inner.Config.Load().Server)
 		delay := network.Allow(ratelimit.NetworkKey(ip))
 		if delay == 0 {
 			gate := writes

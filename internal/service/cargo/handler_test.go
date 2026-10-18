@@ -36,9 +36,9 @@ import (
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/service/auth"
-	"renop/internal/service/index"
-	"renop/internal/testutil"
-	"renop/internal/testutil/tickettest"
+	"renop/internal/service/ticket/tickettest"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
 )
 
 type memoryStore struct {
@@ -311,6 +311,18 @@ func TestCargoPublishEnforcesPublicationQuotaBeforeStorageCommit(t *testing.T) {
 	defer response.Body.Close()
 	assert.Equal(t, fiber.StatusTooManyRequests, response.StatusCode)
 	assert.Equal(t, "publication_file_quota", response.Header.Get("X-Renop-Error-Code"))
+	corrupt := bytes.Clone(crate)
+	corrupt[len(corrupt)-8] ^= 1
+	for _, archive := range [][]byte{corrupt, crate[:len(crate)-4], append(bytes.Clone(crate), crate...)} {
+		body := makePublishBody(t, PublishMetadata{
+			Name: "demo", Version: "1.0.0", Deps: []PublishDependency{}, Features: map[string][]string{},
+		}, archive)
+		request := httptest.NewRequest(http.MethodPut, "/cargo/api/v1/crates/new", bytes.NewReader(body))
+		response, err := app.Test(request)
+		require.NoError(t, err)
+		assert.Equal(t, fiber.StatusBadRequest, response.StatusCode, "archive validation must precede quota admission")
+		require.NoError(t, response.Body.Close())
+	}
 	store.mu.Lock()
 	assert.Empty(t, store.files)
 	store.mu.Unlock()

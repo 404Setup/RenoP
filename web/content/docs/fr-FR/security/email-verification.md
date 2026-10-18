@@ -135,7 +135,7 @@ notifications automatiques et les e-mails de réinitialisation utilisent la pré
 un alias identifie le compte. Sans préférence, ils utilisent l’en-tête `Accept-Language` de la page d’origine, puis
 `en-US`. Les messages en file conservent la langue choisie lors de leur ajout.
 
-Les identifiants disponibles sont `en-US`, `zh-CN`, `zh-HK`, `zh-TW`, `zh-YUE`, `ko-KR`, `ja-JP`, `de-DE`, `fr-FR`,
+Les identifiants disponibles sont `en-US`, `zh-Hans`, `zh-Hant`, `ko-KR`, `ja-JP`, `de-DE`, `fr-FR`,
 `ru-RU`, `es-ES` et `pt-PT`.
 
 | Méthode | Chemin                     | Requête ou réponse                                                                                                      |

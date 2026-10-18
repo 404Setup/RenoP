@@ -18,50 +18,46 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
-	"renop/internal/utils"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
-
-type captchaSettingsRequest struct {
-	config.CaptchaConfig
-	ClearSecret      bool `json:"clear_secret"`
-	SecretConfigured bool `json:"secret_configured"`
-}
-
-func captchaSettings(value config.CaptchaConfig) fiber.Map {
-	return fiber.Map{"provider": value.Provider, "site_key": value.SiteKey, "secret_key": "",
-		"secret_configured": value.SecretKey != "", "min_score": value.MinScore,
-		"scopes": value.Scopes, "friendly_region": value.FriendlyRegion}
-}
 
 func getCaptchaSettings(c fiber.Ctx, state *core.AppState) error {
 	if !isManager(c) {
 		return fiber.ErrForbidden
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(captchaSettings(state.Inner.Config.Load().Captcha))
+	return protohttp.Write(c, pbconv.FromCaptchaSettings(state.Inner.Config.Load().Captcha))
 }
 
 func putCaptchaSettings(c fiber.Ctx, state *core.AppState) error {
 	if !isManager(c) {
 		return fiber.ErrForbidden
 	}
-	if !c.Is("json") {
-		return fiber.ErrUnsupportedMediaType
-	}
-	request := captchaSettingsRequest{CaptchaConfig: config.DefaultCaptchaConfig()}
-	if err := utils.ReadJSONLimited(c, &request, 16<<10); err != nil {
+	var request pb.CaptchaSettings
+	if err := protohttp.ReadLimit(c, &request, 16<<10); err != nil {
 		if errors.Is(err, fiber.ErrRequestEntityTooLarge) {
 			return err
 		}
-		return cacheSettingsError(c, 400, "captcha_settings_invalid")
+		c.Set("X-Renop-Error-Code", "captcha_settings_invalid")
+		return c.Status(400).SendString("Invalid CAPTCHA settings")
 	}
 	state.Inner.ConfigWriteLock.Lock()
 	defer state.Inner.ConfigWriteLock.Unlock()
 	current := state.Inner.Config.Load()
-	nextCaptcha := request.CaptchaConfig
-	nextCaptcha.Provider, nextCaptcha.SiteKey = strings.TrimSpace(nextCaptcha.Provider), strings.TrimSpace(nextCaptcha.SiteKey)
-	nextCaptcha.SecretKey = strings.TrimSpace(nextCaptcha.SecretKey)
+	nextCaptcha := config.DefaultCaptchaConfig()
+	nextCaptcha.Provider = strings.TrimSpace(request.Provider)
+	nextCaptcha.SiteKey = strings.TrimSpace(request.SiteKey)
+	nextCaptcha.SecretKey = strings.TrimSpace(request.SecretKey)
+	nextCaptcha.MinScore = request.MinScore
+	if request.Scopes != nil {
+		nextCaptcha.Scopes = pbconv.ToCaptchaScopes(request.Scopes)
+	}
+	nextCaptcha.FriendlyRegion = strings.TrimSpace(request.FriendlyRegion)
+
 	if request.ClearSecret {
 		nextCaptcha.SecretKey = ""
 	} else if nextCaptcha.SecretKey == "" &&
@@ -69,17 +65,19 @@ func putCaptchaSettings(c fiber.Ctx, state *core.AppState) error {
 		nextCaptcha.SecretKey = current.Captcha.SecretKey
 	}
 	if nextCaptcha.Normalize() != nil {
-		return cacheSettingsError(c, 400, "captcha_settings_invalid")
+		c.Set("X-Renop-Error-Code", "captcha_settings_invalid")
+		return c.Status(400).SendString("Invalid CAPTCHA settings")
 	}
 	next := current.DeepCopy()
 	next.Captcha = nextCaptcha.DeepCopy()
 	if persistConfigSnapshot(next) != nil {
-		return cacheSettingsError(c, 500, "captcha_settings_save_failed")
+		c.Set("X-Renop-Error-Code", "captcha_settings_save_failed")
+		return c.Status(500).SendString("Failed to save CAPTCHA settings")
 	}
 	state.Inner.Config.Store(next)
 	username, operator, method, sessionID, ip := audit.ExtractAuthDetails(c, state)
 	audit.Log(state, &core.AuditLogEntry{Username: username, Operator: operator, AuthMethod: method,
 		SessionID: sessionID, IP: ip, Action: audit.ActionSettingsUpdate, Details: "Updated CAPTCHA settings"})
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(captchaSettings(next.Captcha))
+	return protohttp.Write(c, pbconv.FromCaptchaSettings(next.Captcha))
 }

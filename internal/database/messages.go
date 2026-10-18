@@ -265,6 +265,13 @@ func validateMessageSessionTx(tx *Tx, message *core.UserMessage) error {
 	return nil
 }
 
+func messageSessionFilter(sessionID string) (string, []any) {
+	if sessionID == "" {
+		return "session_id = ''", nil
+	}
+	return "session_id IN ('', ?)", []any{sessionID}
+}
+
 // ListMessages returns account-wide messages plus those addressed to sessionID.
 // Empty sessionID grants access only to account-wide messages. Expired messages are
 // excluded without requiring a cleanup job on the request path.
@@ -276,9 +283,13 @@ func (db *DB) ListMessages(username string, limit int, beforeCreatedAt int64, be
 	if limit < 1 || limit > 100 {
 		limit = 30
 	}
+	sessionClause, sessionArgs := messageSessionFilter(sessionID)
 	query := `SELECT ` + scopedMessageColumns + ` FROM user_messages
-		WHERE recipient = ? AND (session_id = '' OR session_id = ?) AND (expires_at = 0 OR expires_at > ?)`
-	args := []any{username, sessionID, now}
+		WHERE recipient = ? AND ` + sessionClause + ` AND (expires_at = 0 OR expires_at > ?)`
+	args := make([]any, 0, 6)
+	args = append(args, username)
+	args = append(args, sessionArgs...)
+	args = append(args, now)
 	if beforeCreatedAt > 0 && beforeID != "" {
 		query += ` AND (created_at < ? OR (created_at = ? AND id < ?))`
 		args = append(args, beforeCreatedAt, beforeCreatedAt, beforeID)
@@ -309,9 +320,14 @@ func (db *DB) CountUnreadMessages(username string, now int64, sessionID string) 
 		return 0, nil
 	}
 	username = strings.ToLower(SanitizeInputString(strings.TrimSpace(username), maxTokenNameLen))
+	sessionClause, sessionArgs := messageSessionFilter(sessionID)
+	args := make([]any, 0, 3)
+	args = append(args, username)
+	args = append(args, sessionArgs...)
+	args = append(args, now)
 	var count int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM user_messages
-		WHERE recipient = ? AND (session_id = '' OR session_id = ?) AND read_at = 0 AND (expires_at = 0 OR expires_at > ?)`, username, sessionID, now).Scan(&count); err != nil {
+		WHERE recipient = ? AND read_at = 0 AND `+sessionClause+` AND (expires_at = 0 OR expires_at > ?)`, args...).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count unread messages: %w", err)
 	}
 	return count, nil
@@ -322,8 +338,13 @@ func (db *DB) GetUserMessage(id, username string, now int64, sessionID string) (
 		return nil, nil
 	}
 	username = strings.ToLower(SanitizeInputString(strings.TrimSpace(username), maxTokenNameLen))
+	sessionClause, sessionArgs := messageSessionFilter(sessionID)
+	args := make([]any, 0, 4)
+	args = append(args, id, username)
+	args = append(args, sessionArgs...)
+	args = append(args, now)
 	message, err := scanMessage(db.QueryRow(`SELECT `+scopedMessageColumns+` FROM user_messages
-		WHERE id = ? AND recipient = ? AND (session_id = '' OR session_id = ?) AND (expires_at = 0 OR expires_at > ?)`, id, username, sessionID, now))
+		WHERE id = ? AND recipient = ? AND `+sessionClause+` AND (expires_at = 0 OR expires_at > ?)`, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -338,7 +359,12 @@ func (db *DB) MarkMessageRead(id, username string, readAt int64, sessionID strin
 		return false, nil
 	}
 	username = strings.ToLower(SanitizeInputString(strings.TrimSpace(username), maxTokenNameLen))
-	result, err := db.Exec(`UPDATE user_messages SET read_at = ? WHERE id = ? AND recipient = ? AND (session_id = '' OR session_id = ?) AND read_at = 0 AND (expires_at = 0 OR expires_at > ?)`, readAt, id, username, sessionID, readAt)
+	sessionClause, sessionArgs := messageSessionFilter(sessionID)
+	args := make([]any, 0, 5)
+	args = append(args, readAt, id, username)
+	args = append(args, sessionArgs...)
+	args = append(args, readAt)
+	result, err := db.Exec(`UPDATE user_messages SET read_at = ? WHERE id = ? AND recipient = ? AND read_at = 0 AND `+sessionClause+` AND (expires_at = 0 OR expires_at > ?)`, args...)
 	if err != nil {
 		return false, fmt.Errorf("mark message read: %w", err)
 	}
@@ -351,7 +377,12 @@ func (db *DB) MarkAllMessagesRead(username string, readAt int64, sessionID strin
 		return 0, nil
 	}
 	username = strings.ToLower(SanitizeInputString(strings.TrimSpace(username), maxTokenNameLen))
-	result, err := db.Exec(`UPDATE user_messages SET read_at = ? WHERE recipient = ? AND (session_id = '' OR session_id = ?) AND read_at = 0 AND (expires_at = 0 OR expires_at > ?)`, readAt, username, sessionID, readAt)
+	sessionClause, sessionArgs := messageSessionFilter(sessionID)
+	args := make([]any, 0, 4)
+	args = append(args, readAt, username)
+	args = append(args, sessionArgs...)
+	args = append(args, readAt)
+	result, err := db.Exec(`UPDATE user_messages SET read_at = ? WHERE recipient = ? AND read_at = 0 AND `+sessionClause+` AND (expires_at = 0 OR expires_at > ?)`, args...)
 	if err != nil {
 		return 0, fmt.Errorf("mark all messages read: %w", err)
 	}

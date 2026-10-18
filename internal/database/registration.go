@@ -23,8 +23,8 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/locale"
 	"renop/internal/mail"
+	"renop/pkg/locale"
 )
 
 const registrationColumns = "id_hash, ip_hash, provider_key, email, code_hash, profile_json, attempts, created_at, expires_at, cooldown_until"

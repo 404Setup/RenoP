@@ -23,17 +23,18 @@ $env:RENOP_DEFAULT_ADMIN_PASSWORD='your-admin-password'
 Sans variable, RenoP génère un mot de passe et l’affiche une fois sur stdout. Conservez-le puis ouvrez
 `http://localhost:3000`. L’écoute par défaut est `0.0.0.0:3000`; en production, utilisez TLS ou un reverse proxy fiable.
 
-## Dépôts par défaut et nouveaux dépôts
+## Créer des dépôts
 
-Une nouvelle base contient trois dépôts Maven de compatibilité :
+Une nouvelle installation démarre sans dépôt. Connectez-vous comme administrateur et créez chaque dépôt
+explicitement dans la gestion des dépôts. Choisissez son nom, son protocole, sa visibilité, son stockage et sa politique
+de publication avant de configurer les clients. `releases`, `snapshots` et `private` sont des exemples, pas des chemins
+créés automatiquement. Maven, npm, Cargo, Docker, Conan, Conda, APK, apt, rpm/yum et `files` suivent cette procédure.
 
-| Chemin       | Visibilité | Politique                       |
-|:-------------|:-----------|:--------------------------------|
-| `/releases`  | `PUBLIC`   | Maven, redéploiement interdit   |
-| `/snapshots` | `PUBLIC`   | Maven, redéploiement autorisé   |
-| `/private`   | `PRIVATE`  | Maven, authentification requise |
+Les définitions sont conservées dans la base applicative. Un fichier `repositories.yaml` existant est importé seulement
+si cette base ne contient aucun paramètre de dépôt enregistré, puis archivé. Un ensemble vide enregistré reste vide
+après redémarrage. Modifier le YAML archivé ne change pas la configuration active.
 
-Créez explicitement les dépôts npm, Cargo, Docker ou `files`. Les images Docker et paquets npm doivent être réservés
+Les images Docker et paquets npm doivent être réservés
 depuis leur dépôt avant le push. Les noms Cargo exigent le contrôle amont. Maven exige aussi un domaine vérifié.
 
 ## Vérifier la santé

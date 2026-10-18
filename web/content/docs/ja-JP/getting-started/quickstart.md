@@ -24,17 +24,18 @@ $env:RENOP_DEFAULT_ADMIN_PASSWORD='your-admin-password'
 `http://localhost:3000` を開きます。既定バインドは `0.0.0.0:3000` です。本番環境では TLS または信頼プロキシを
 使用してください。
 
-## 既定と新規リポジトリ
+## リポジトリの作成
 
-新しいデータベースには互換用 Maven リポジトリが 3 件作成されます。
+新規導入時のリポジトリ一覧は空です。管理者としてログインし、管理画面で各リポジトリを明示的に作成してください。
+クライアントを設定する前に、名前、プロトコル、公開範囲、保存先、公開方針を選びます。
+`releases`、`snapshots`、`private` は名前の例であり、自動作成されるパスではありません。
+Maven、npm、Cargo、Docker、Conan、Conda、APK、apt、rpm/yum、`files` はいずれもこの手順で作成します。
 
-| Path         | Visibility | Policy                |
-|:-------------|:-----------|:----------------------|
-| `/releases`  | `PUBLIC`   | Maven、再デプロイ無効 |
-| `/snapshots` | `PUBLIC`   | Maven、再デプロイ有効 |
-| `/private`   | `PRIVATE`  | Maven、認証必須       |
+定義はアプリケーション用データベースに保存されます。既存の `repositories.yaml` は保存済みのリポジトリ設定が
+ない場合にだけ読み込まれ、その後アーカイブされます。空の一覧を保存した場合、再起動しても空のままです。
+アーカイブ済みの YAML を編集しても実行中の設定は変わりません。
 
-npm、Cargo、Docker、`files` は管理画面から明示的に作成します。Docker イメージと npm パッケージは各リポジトリ
+Docker イメージと npm パッケージは各リポジトリ
 画面で予約後に push できます。Cargo パッケージ名は上流確認後に作成します。Maven 公開には検証済みドメインが必要です。
 
 ## 稼働確認

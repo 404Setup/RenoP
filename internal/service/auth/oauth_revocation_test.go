@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/golang-jwt/jwt/v5"
@@ -36,9 +36,10 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/utils/protohttp"
+	"renop/internal/httpx/protohttp"
 	"renop/pkg/hex"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func revocationTestState(t *testing.T, endpoint string) (*core.AppState, config.OAuthProviderConfig) {
@@ -79,8 +80,11 @@ func saveRevocationSession(t *testing.T, state *core.AppState, p config.OAuthPro
 }
 
 func TestProviderLogoutKeepsLocalRevocationOnUpstreamFailure(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(map[bool]string{false: "success", true: "failure"}[fail], func(t *testing.T) {
+	for _, scenario := range []struct {
+		action string
+		fail   bool
+	}{{"revoke", false}, {"revoke", true}, {"logout", false}, {"logout", true}} {
+		t.Run(scenario.action+"-"+map[bool]string{false: "success", true: "failure"}[scenario.fail], func(t *testing.T) {
 			var state *core.AppState
 			var secret string
 			var tokens []string
@@ -92,7 +96,7 @@ func TestProviderLogoutKeepsLocalRevocationOnUpstreamFailure(t *testing.T) {
 				require.Equal(t, "client", r.Form.Get("client_id"))
 				require.Equal(t, "client-secret", r.Form.Get("client_secret"))
 				tokens = append(tokens, r.Form.Get("token"))
-				if fail {
+				if scenario.fail {
 					w.WriteHeader(http.StatusServiceUnavailable)
 				} else {
 					w.WriteHeader(http.StatusOK)
@@ -105,7 +109,7 @@ func TestProviderLogoutKeepsLocalRevocationOnUpstreamFailure(t *testing.T) {
 			app := fiber.New()
 			app.Use(AuthMiddleware(state))
 			setupOAuthRoutes(app.Group("/api/auth"), state)
-			req := httptest.NewRequest(http.MethodPost, "/api/auth/oauth/demo/revoke", nil)
+			req := httptest.NewRequest(http.MethodPost, "/api/auth/oauth/demo/"+scenario.action, nil)
 			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: secret})
 			resp, err := app.Test(req)
 			require.NoError(t, err)
@@ -117,7 +121,7 @@ func TestProviderLogoutKeepsLocalRevocationOnUpstreamFailure(t *testing.T) {
 			require.NoError(t, proto.Unmarshal(body, &result))
 			require.True(t, result.LocalRevoked)
 			require.Equal(t, "demo", result.Provider)
-			if fail {
+			if scenario.fail {
 				require.Equal(t, "failed", result.ProviderStatus)
 				require.Len(t, tokens, 1)
 			} else {
@@ -152,7 +156,7 @@ func TestSignedProviderRevocationScopesSessionsAndRejectsReplay(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/api/auth/oauth/demo/revoked", bytes.NewReader(body))
 		req.Header.Set(fiber.HeaderContentType, protohttp.ContentType)
 		req.Header.Set("X-Renop-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-		resp, err := app.Test(req)
+		resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		return resp.StatusCode
@@ -210,7 +214,7 @@ func TestOIDCBackchannelLogoutValidatesClaimsAndScope(t *testing.T) {
 		require.NoError(t, err)
 		req := httptest.NewRequest(http.MethodPost, "/api/auth/oauth/demo/backchannel-logout", strings.NewReader(url.Values{"logout_token": {raw}}.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		resp, err := app.Test(req)
+		resp, err := app.Test(req, fiber.TestConfig{Timeout: 10 * time.Second})
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		return resp.StatusCode

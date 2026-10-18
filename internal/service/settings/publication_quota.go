@@ -17,7 +17,11 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func validGlobalPublicationQuota(request config.PublicationQuotaConfig) bool {
@@ -32,7 +36,7 @@ func getPublicationQuotaSettings(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusForbidden).SendString("Forbidden")
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(state.Inner.Config.Load().PublicationQuota)
+	return protohttp.Write(c, pbconv.FromPublicationQuotaConfig(state.Inner.Config.Load().PublicationQuota))
 }
 
 func putPublicationQuotaSettings(c fiber.Ctx, state *core.AppState) error {
@@ -42,8 +46,17 @@ func putPublicationQuotaSettings(c fiber.Ctx, state *core.AppState) error {
 	if len(c.Body()) > 2048 {
 		return c.SendStatus(fiber.StatusRequestEntityTooLarge)
 	}
-	var request config.PublicationQuotaConfig
-	if err := c.Bind().Body(&request); err != nil || !validGlobalPublicationQuota(request) {
+	var msg pb.PublicationQuotaConfig
+	if err := protohttp.Read(c, &msg); err != nil {
+		return c.Status(fiber.StatusBadRequest).SendString("Invalid publication quota settings")
+	}
+	request := config.PublicationQuotaConfig{
+		FileLimit:        msg.FileLimit,
+		ByteLimit:        msg.ByteLimit,
+		PublicationLimit: msg.PublicationLimit,
+		Period:           msg.Period,
+	}
+	if !validGlobalPublicationQuota(request) {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid publication quota settings")
 	}
 
@@ -67,5 +80,5 @@ func putPublicationQuotaSettings(c fiber.Ctx, state *core.AppState) error {
 		CreatedAt: time.Now().UnixMilli(),
 	})
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(next.PublicationQuota)
+	return protohttp.Write(c, pbconv.FromPublicationQuotaConfig(next.PublicationQuota))
 }

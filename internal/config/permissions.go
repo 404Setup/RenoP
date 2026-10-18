@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"renop/internal/cache"
+	"renop/pkg/cache"
 )
 
 func (u *User) initPermissions() {

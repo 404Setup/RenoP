@@ -52,7 +52,7 @@ type Receipt struct {
 
 // Enqueue validates live identity, recipient policy, and routing before durable insertion.
 func Enqueue(state *core.AppState, request Request) (Receipt, error) {
-	if state == nil || state.GetDB() == nil {
+	if state == nil || state.Inner == nil || state.Inner.Config == nil || state.Inner.Config.Load() == nil || state.GetDB() == nil {
 		return Receipt{}, core.ErrDatabaseUnavailable
 	}
 	cfg := state.Inner.Config.Load().Mail

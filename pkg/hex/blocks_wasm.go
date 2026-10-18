@@ -21,15 +21,15 @@ func encodeBlocks(dst, src []byte) int {
 	}
 	table := archsimd.LoadUint8x16([]byte("0123456789abcdef")).BitsToInt8()
 	mask := archsimd.BroadcastUint8x16(15)
-	hiLo := archsimd.LoadInt8x16([]int8{0, -1, 1, -1, 2, -1, 3, -1, 4, -1, 5, -1, 6, -1, 7, -1})
-	loLo := archsimd.LoadInt8x16([]int8{-1, 0, -1, 1, -1, 2, -1, 3, -1, 4, -1, 5, -1, 6, -1, 7})
-	hiHi := archsimd.LoadInt8x16([]int8{8, -1, 9, -1, 10, -1, 11, -1, 12, -1, 13, -1, 14, -1, 15, -1})
-	loHi := archsimd.LoadInt8x16([]int8{-1, 8, -1, 9, -1, 10, -1, 11, -1, 12, -1, 13, -1, 14, -1, 15})
+	hiLo := archsimd.LoadUint8x16([]byte{0, 0xff, 1, 0xff, 2, 0xff, 3, 0xff, 4, 0xff, 5, 0xff, 6, 0xff, 7, 0xff})
+	loLo := archsimd.LoadUint8x16([]byte{0xff, 0, 0xff, 1, 0xff, 2, 0xff, 3, 0xff, 4, 0xff, 5, 0xff, 6, 0xff, 7})
+	hiHi := archsimd.LoadUint8x16([]byte{8, 0xff, 9, 0xff, 10, 0xff, 11, 0xff, 12, 0xff, 13, 0xff, 14, 0xff, 15, 0xff})
+	loHi := archsimd.LoadUint8x16([]byte{0xff, 8, 0xff, 9, 0xff, 10, 0xff, 11, 0xff, 12, 0xff, 13, 0xff, 14, 0xff, 15})
 	n := 0
 	for len(src) >= 16 && len(dst) >= 32 {
 		x := archsimd.LoadUint8x16(src)
-		hi := table.LookupOrZero(x.ShiftAllRight(4).BitsToInt8())
-		lo := table.LookupOrZero(x.And(mask).BitsToInt8())
+		hi := table.LookupOrZero(x.ShiftAllRight(4))
+		lo := table.LookupOrZero(x.And(mask))
 		hi.LookupOrZero(hiLo).Or(lo.LookupOrZero(loLo)).ToBits().Store(dst)
 		hi.LookupOrZero(hiHi).Or(lo.LookupOrZero(loHi)).ToBits().Store(dst[16:])
 		src, dst = src[16:], dst[32:]
@@ -46,7 +46,7 @@ func decodeBlocks(dst, src []byte) int {
 	letter, five := archsimd.BroadcastUint8x16('a'), archsimd.BroadcastUint8x16(5)
 	caseBit, ten := archsimd.BroadcastUint8x16(0x20), archsimd.BroadcastUint8x16(10)
 	mask := archsimd.BroadcastUint16x8(0xf0)
-	pack := archsimd.LoadInt8x16([]int8{0, 2, 4, 6, 8, 10, 12, 14, -1, -1, -1, -1, -1, -1, -1, -1})
+	pack := archsimd.LoadUint8x16([]byte{0, 2, 4, 6, 8, 10, 12, 14, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
 	n := 0
 	for len(src) >= 16 && len(dst) >= 8 {
 		x := archsimd.LoadUint8x16(src)

@@ -11,7 +11,6 @@
 package auth
 
 import (
-	"fmt"
 	"io"
 	"net/http/httptest"
 	"path/filepath"
@@ -22,10 +21,13 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/internal/httpx/protohttp"
+	"renop/pkg/testutil"
 
+	"github.com/404Setup/RenoP/pkg/pb"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestAccountLocaleRequiresItsBrowserSession(t *testing.T) {
@@ -38,11 +40,9 @@ func TestAccountLocaleRequiresItsBrowserSession(t *testing.T) {
 	require.NoError(t, db.SaveToken(&core.AccessToken{Name: "alice", EncryptedSecret: "password", Permissions: []string{"base"}, Tokens: []string{"locale-api-token"}}))
 	profile, err := db.GetUserProfile("alice")
 	require.NoError(t, err)
-	payload := func(language string) string {
-		return fmt.Sprintf(`{"user_id":%q,"locale":%q}`, profile.UserID, language)
-	}
-	result := func(language string) string {
-		return fmt.Sprintf(`{"user_id":%q,"username":"alice","locale":%q}`, profile.UserID, language)
+	pbPayload := func(userID, language string) []byte {
+		bytes, _ := proto.Marshal(&pb.UpdateUserProfileLocaleRequest{UserId: userID, Locale: language})
+		return bytes
 	}
 	now := time.Now().UnixMilli()
 	session := &core.Session{PublicID: "locale", Username: "alice", CreatedAt: now, LoginMethod: "password"}
@@ -51,10 +51,14 @@ func TestAccountLocaleRequiresItsBrowserSession(t *testing.T) {
 	app := fiber.New()
 	app.Use(AuthMiddleware(state))
 	SetupAuthRoutes(app.Group("/api"), state, nil)
-	request := func(method, path, body, cookie, authorization string, status int) string {
+	request := func(method, path string, body []byte, cookie, authorization string, status int) []byte {
 		t.Helper()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
+		var reader io.Reader
+		if len(body) > 0 {
+			reader = strings.NewReader(string(body))
+		}
+		req := httptest.NewRequest(method, path, reader)
+		req.Header.Set("Content-Type", protohttp.ContentType)
 		req.Header.Set("Cookie", cookie)
 		req.Header.Set("Authorization", authorization)
 		response, err := app.Test(req)
@@ -66,21 +70,32 @@ func TestAccountLocaleRequiresItsBrowserSession(t *testing.T) {
 		if status == 200 && strings.HasSuffix(path, "/locale") {
 			require.Equal(t, "no-store", response.Header.Get("Cache-Control"))
 		}
-		return string(data)
+		return data
 	}
 	const endpoint = "/api/auth/profile/locale"
 	const cookie = sessionCookieName + "=locale-session"
-	request("GET", endpoint, "", "", "", 401)
-	request("PUT", endpoint, payload("fr-FR"), "", "Session locale-session", 401)
-	request("PUT", endpoint, payload("fr-FR"), "", "Bearer locale-api-token", 403)
-	require.JSONEq(t, result(""), request("GET", endpoint, "", cookie, "", 200))
-	request("PUT", endpoint, payload("invalid/value"), cookie, "", 400)
-	request("PUT", endpoint, `{"user_id":"another-account","locale":"fr-FR"}`, cookie, "", 403)
-	require.JSONEq(t, result("ja-JP"), request("PUT", endpoint, payload("ja-JP"), cookie, "", 200))
-	require.JSONEq(t, result("ja-JP"), request("GET", endpoint, "", cookie, "", 200))
-	public := request("GET", "/api/users/alice/profile", "", "", "", 200)
-	require.NotContains(t, public, "locale")
+	request("GET", endpoint, nil, "", "", 401)
+	request("PUT", endpoint, pbPayload(profile.UserID, "fr-FR"), "", "Session locale-session", 401)
+	request("PUT", endpoint, pbPayload(profile.UserID, "fr-FR"), "", "Bearer locale-api-token", 403)
+
+	var res pb.UserProfileLocaleResponse
+	require.NoError(t, proto.Unmarshal(request("GET", endpoint, nil, cookie, "", 200), &res))
+	require.Equal(t, profile.UserID, res.UserId)
+	require.Equal(t, "alice", res.Username)
+	require.Equal(t, "", res.Locale)
+
+	request("PUT", endpoint, pbPayload(profile.UserID, "invalid/value"), cookie, "", 400)
+	request("PUT", endpoint, pbPayload("another-account", "fr-FR"), cookie, "", 403)
+
+	require.NoError(t, proto.Unmarshal(request("PUT", endpoint, pbPayload(profile.UserID, "ja-JP"), cookie, "", 200), &res))
+	require.Equal(t, "ja-JP", res.Locale)
+
+	require.NoError(t, proto.Unmarshal(request("GET", endpoint, nil, cookie, "", 200), &res))
+	require.Equal(t, "ja-JP", res.Locale)
+
+	public := request("GET", "/api/users/alice/profile", nil, "", "", 200)
+	require.NotContains(t, string(public), "locale")
 	_, err = state.RevokeSession("locale-session")
 	require.NoError(t, err)
-	request("PUT", endpoint, payload("fr-FR"), cookie, "", 401)
+	request("PUT", endpoint, pbPayload(profile.UserID, "fr-FR"), cookie, "", 401)
 }

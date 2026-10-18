@@ -7,8 +7,9 @@ description: Nginx et Caddy avec terminaison TLS, streaming et IP cliente fiable
 
 # Reverse proxy
 
-En production, placez RenoP derrière Nginx, Caddy ou un load balancer pour TLS, routage et protection réseau. Le proxy
-doit diffuser les gros uploads et blobs sans les charger intégralement en mémoire ou sur disque.
+Un proxy inverse peut terminer HTTPS et transmettre les requêtes à RenoP. Les exemples Nginx et Caddy ci-dessous
+préservent les envois en flux. Ne faites confiance aux en-têtes d’adresse IP transmis que depuis les adresses de proxy
+configurées.
 
 ## Nginx
 

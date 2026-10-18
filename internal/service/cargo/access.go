@@ -18,8 +18,8 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/auth"
-	"renop/internal/utils"
 )
 
 func authenticatedUser(c fiber.Ctx) (*config.User, error) {
@@ -103,8 +103,8 @@ func authorizePackageMutation(c fiber.Ctx, state *core.AppState, repository, cra
 }
 
 func cargoError(c fiber.Ctx, err error) error {
-	if utils.HasUploadBody(c) {
-		utils.RejectUploadEarly(c)
+	if httpx.HasUploadBody(c) {
+		httpx.RejectUploadEarly(c)
 	}
 	switch {
 	case errors.Is(err, core.ErrResourceLocked):

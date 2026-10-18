@@ -308,7 +308,7 @@ func ensureRootIndexHTML(tempDir, crateName string) error {
 
 	// Create root redirect index.html
 	redirectHTML := fmt.Sprintf(`<!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
     <meta charset="UTF-8">
     <meta http-equiv="refresh" content="0; url=./%s">
@@ -437,10 +437,11 @@ func findDocArchive(state *core.AppState, repoName, crateName, version string) (
 	}
 	candidates := candidateDocArchivePaths(storagePath, repoName, crateName, version)
 
+	hooks := currentS3Hooks()
 	for _, cand := range candidates {
 		isS3 := false
-		if IsS3Enabled != nil {
-			isS3 = IsS3Enabled(cand)
+		if hooks.IsS3Enabled != nil {
+			isS3 = hooks.IsS3Enabled(cand)
 		}
 		if isS3 {
 			if state.Inner != nil && state.Inner.FileIndex != nil && state.Inner.FileIndex.HasFile(cand) {
@@ -496,8 +497,8 @@ func EnsureCargodocExtractedBlocking(state *core.AppState, repoName, crateName, 
 		}()
 
 		var copyErr error
-		if DownloadFromS3 != nil {
-			rc, info, downloadErr := DownloadFromS3(s3Key)
+		if hooks := currentS3Hooks(); hooks.DownloadFromS3 != nil {
+			rc, info, downloadErr := hooks.DownloadFromS3(s3Key)
 			if downloadErr != nil {
 				_ = tempFile.Close()
 				return "", downloadErr

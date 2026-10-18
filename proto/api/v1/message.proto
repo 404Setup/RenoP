@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+message UserMessageDto {
+  string id = 1;
+  string recipient = 2;
+  string sender = 3;
+  string kind = 4;
+  string severity = 5;
+  string title = 6;
+  string body = 7;
+  string payload = 8;
+  string action_kind = 9;
+  string action_status = 10;
+  int64 created_at = 11;
+  int64 read_at = 12;
+  int64 acted_at = 13;
+  int64 expires_at = 14;
+}
+
+message UserMessageList {
+  repeated UserMessageDto messages = 1;
+  int32 unread_count = 2;
+  string next_cursor = 3;
+}
+
+message UnreadCountResponse {
+  int32 unread_count = 1;
+}
+
+message MarkAllReadResponse {
+  bool ok = 1;
+  int64 updated = 2;
+}
+
+message ClearMessagesResponse {
+  bool ok = 1;
+  int64 deleted = 2;
+}

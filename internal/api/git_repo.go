@@ -21,45 +21,14 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
 	"renop/internal/service/storage"
-	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
-
-type updateGitRepoPolicyRequest struct {
-	Mode                      string `json:"mode"`
-	MaxVersionSizeBytes       *int64 `json:"max_version_size_bytes"`
-	MaxDailyTrafficBytes      *int64 `json:"max_daily_traffic_bytes"`
-	RetainLatestWorkflowRuns  *bool  `json:"retain_latest_workflow_runs"`
-	RetainLatestReleases      *bool  `json:"retain_latest_releases"`
-	QuotaRequestCooldownHours *int   `json:"quota_request_cooldown_hours"`
-	SuperTeamPrefix           string `json:"super_team_prefix"`
-	Owner                     string `json:"owner"`
-}
-
-type gitRepoRegistrationRequest struct {
-	TargetRepo string `json:"target_repo"`
-}
-
-type gitRepoQuotaRequest struct {
-	TargetRepo               string `json:"target_repo"`
-	MaxVersionSizeBytes      int64  `json:"max_version_size_bytes"`
-	MaxDailyTrafficBytes     int64  `json:"max_daily_traffic_bytes"`
-	RetainLatestWorkflowRuns bool   `json:"retain_latest_workflow_runs"`
-	RetainLatestReleases     bool   `json:"retain_latest_releases"`
-	Reason                   string `json:"reason"`
-}
-
-type gitRepoLockRequest struct {
-	TargetRepo string `json:"target_repo"`
-	Version    string `json:"version"`
-	Mode       string `json:"mode"`
-	Reason     string `json:"reason"`
-	ReasonText string `json:"reason_text"`
-}
 
 func setupGitRepoRoutes(router fiber.Router, state *core.AppState) {
 	router.Get("/git-repo/repositories/:repo_name/policy", func(c fiber.Ctx) error {
@@ -97,7 +66,8 @@ func getGitRepoPolicyAPI(c fiber.Ctx, state *core.AppState) error {
 	}
 
 	user := auth.GetUser(c)
-	if !strings.EqualFold(repo.Visibility, "PUBLIC") && (user == nil || !user.CheckReadPermission(repoName, "", repo.Visibility, true)) {
+	if !strings.EqualFold(repo.Visibility, "PUBLIC") && !strings.EqualFold(repo.Visibility, "HIDDEN") &&
+		(user == nil || !user.CheckReadPermission(repoName, "", repo.Visibility, true)) {
 		return c.Status(fiber.StatusForbidden).SendString("Forbidden")
 	}
 
@@ -177,8 +147,8 @@ func putGitRepoPolicyAPI(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusForbidden).SendString("Only administrators and regional moderators may adjust repository quotas and policy")
 	}
 
-	var req updateGitRepoPolicyRequest
-	if err := utils.ReadJSONLimited(c, &req, 16<<10); err != nil {
+	var req pb.GitRepoSetPolicyRequest
+	if err := protohttp.Read(c, &req); err != nil {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid policy payload")
 	}
 
@@ -212,7 +182,7 @@ func putGitRepoPolicyAPI(c fiber.Ctx, state *core.AppState) error {
 		repo.GitRepo.RetainLatestReleases = req.RetainLatestReleases
 	}
 	if req.QuotaRequestCooldownHours != nil {
-		repo.GitRepo.QuotaRequestCooldownHours = *req.QuotaRequestCooldownHours
+		repo.GitRepo.QuotaRequestCooldownHours = int(*req.QuotaRequestCooldownHours)
 	}
 	if req.SuperTeamPrefix != "" {
 		return c.Status(fiber.StatusBadRequest).SendString("Global teams are not allowed for Git repositories")
@@ -257,8 +227,8 @@ func registerGitRepoAPI(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusNotFound).SendString("Git repository was not found")
 	}
 
-	var req gitRepoRegistrationRequest
-	if err := utils.ReadJSONLimited(c, &req, 4096); err != nil {
+	var req pb.GitRepoRegisterRequest
+	if err := protohttp.Read(c, &req); err != nil {
 		c.Set("X-Renop-Error-Code", "git_repo_invalid_payload")
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid registration payload")
 	}
@@ -271,40 +241,44 @@ func registerGitRepoAPI(c fiber.Ctx, state *core.AppState) error {
 	}
 	owner := parts[0]
 	upstreamRepo := parts[1]
+	policy := repo.EffectiveGitPolicy()
+	skipOAuthVerification := policy.EffectiveMode() == config.GitRepoModeLax && (user.IsManager() || user.CheckModeratePermission(repoName))
 
-	// Verify OAuth and ownership
-	if repo.NormalizedFormat() == config.RepositoryFormatGithub {
-		if !cfg.Server.IsGitHubOAuthEnabled() {
-			c.Set("X-Renop-Error-Code", "git_repo_oauth_required")
-			return c.Status(fiber.StatusBadRequest).SendString("GitHub OAuth must be enabled on the server to register GitHub repositories")
-		}
-		principal, err := state.GetDB().GetRecentGitHubPrincipal(user.Username, owner, 0)
-		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).SendString("Failed to verify GitHub identity")
-		}
-		if principal == nil {
-			c.Set("X-Renop-Error-Code", "git_repo_ownership_required")
-			return c.Status(fiber.StatusForbidden).SendString("You must own this repository or have administrative permissions in the organization")
-		}
-	} else if repo.NormalizedFormat() == config.RepositoryFormatGitLab {
-		if !cfg.Server.IsGitLabOAuthEnabled() {
-			c.Set("X-Renop-Error-Code", "git_repo_oauth_required")
-			return c.Status(fiber.StatusBadRequest).SendString("GitLab OAuth must be enabled on the server to register GitLab repositories")
-		}
-		identities, err := state.GetDB().GetOAuthIdentities(user.Username)
-		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).SendString("Failed to verify GitLab identity")
-		}
-		authorized := false
-		for _, identity := range identities {
-			if slices.Contains(identity.Namespaces, strings.ToLower(owner)) {
-				authorized = true
-				break
+	// Verify OAuth and ownership unless an admin/moderator adds a repository under lax mode
+	if !skipOAuthVerification {
+		if repo.NormalizedFormat() == config.RepositoryFormatGithub {
+			if !cfg.Server.IsGitHubOAuthEnabled() {
+				c.Set("X-Renop-Error-Code", "git_repo_oauth_required")
+				return c.Status(fiber.StatusBadRequest).SendString("GitHub OAuth must be enabled on the server to register GitHub repositories")
 			}
-		}
-		if !authorized {
-			c.Set("X-Renop-Error-Code", "git_repo_ownership_required")
-			return c.Status(fiber.StatusForbidden).SendString("You must own this repository or be an owner of the GitLab group")
+			principal, err := state.GetDB().GetRecentGitHubPrincipal(user.Username, owner, 0)
+			if err != nil {
+				return c.Status(fiber.StatusInternalServerError).SendString("Failed to verify GitHub identity")
+			}
+			if principal == nil {
+				c.Set("X-Renop-Error-Code", "git_repo_ownership_required")
+				return c.Status(fiber.StatusForbidden).SendString("You must own this repository or have administrative permissions in the organization")
+			}
+		} else if repo.NormalizedFormat() == config.RepositoryFormatGitLab {
+			if !cfg.Server.IsGitLabOAuthEnabled() {
+				c.Set("X-Renop-Error-Code", "git_repo_oauth_required")
+				return c.Status(fiber.StatusBadRequest).SendString("GitLab OAuth must be enabled on the server to register GitLab repositories")
+			}
+			identities, err := state.GetDB().GetOAuthIdentities(user.Username)
+			if err != nil {
+				return c.Status(fiber.StatusInternalServerError).SendString("Failed to verify GitLab identity")
+			}
+			authorized := false
+			for _, identity := range identities {
+				if slices.Contains(identity.Namespaces, strings.ToLower(owner)) {
+					authorized = true
+					break
+				}
+			}
+			if !authorized {
+				c.Set("X-Renop-Error-Code", "git_repo_ownership_required")
+				return c.Status(fiber.StatusForbidden).SendString("You must own this repository or be an owner of the GitLab group")
+			}
 		}
 	}
 
@@ -323,7 +297,6 @@ func registerGitRepoAPI(c fiber.Ctx, state *core.AppState) error {
 		}
 	}
 
-	policy := repo.EffectiveGitPolicy()
 	if policy.IsRepoRegistered(targetRepo) {
 		c.Set("X-Renop-Error-Code", "git_repo_already_registered")
 		return c.Status(fiber.StatusConflict).SendString("Repository is already registered")
@@ -339,7 +312,7 @@ func registerGitRepoAPI(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to submit registration application: " + err.Error())
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(task)
+	return protohttp.WriteStatus(c, fiber.StatusCreated, pbconv.FromReviewTask(task))
 }
 
 func unregisterGitRepoAPI(c fiber.Ctx, state *core.AppState) error {
@@ -382,7 +355,7 @@ func unregisterGitRepoAPI(c fiber.Ctx, state *core.AppState) error {
 	}
 	state.Inner.Config.Store(cfg)
 
-	return c.JSON(fiber.Map{"ok": true, "removed": targetRepo})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }
 
 func quotaRequestGitRepoAPI(c fiber.Ctx, state *core.AppState) error {
@@ -415,8 +388,8 @@ func quotaRequestGitRepoAPI(c fiber.Ctx, state *core.AppState) error {
 		}
 	}
 
-	var req gitRepoQuotaRequest
-	if err := utils.ReadJSONLimited(c, &req, 4096); err != nil {
+	var req pb.GitRepoQuotaRequest
+	if err := protohttp.Read(c, &req); err != nil {
 		c.Set("X-Renop-Error-Code", "git_repo_invalid_payload")
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid quota request payload")
 	}
@@ -446,7 +419,14 @@ func quotaRequestGitRepoAPI(c fiber.Ctx, state *core.AppState) error {
 		state.Inner.ConfigWriteLock.Unlock()
 	}
 
-	payloadBytes, err := json.MarshalOf(req)
+	payloadBytes, err := json.MarshalOf(map[string]any{
+		"target_repo":                 req.TargetRepo,
+		"max_version_size_bytes":      req.MaxVersionSizeBytes,
+		"max_daily_traffic_bytes":     req.MaxDailyTrafficBytes,
+		"retain_latest_workflow_runs": req.RetainLatestWorkflowRuns,
+		"retain_latest_releases":      req.RetainLatestReleases,
+		"reason":                      req.Reason,
+	})
 	if err != nil {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to serialize quota request payload")
 	}
@@ -465,7 +445,7 @@ func quotaRequestGitRepoAPI(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to submit quota request: " + err.Error())
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(task)
+	return protohttp.WriteStatus(c, fiber.StatusCreated, pbconv.FromReviewTask(task))
 }
 
 func setGitRepoLockAPI(c fiber.Ctx, state *core.AppState) error {
@@ -482,8 +462,8 @@ func setGitRepoLockAPI(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusNotFound).SendString("Git repository was not found")
 	}
 
-	var req gitRepoLockRequest
-	if err := utils.ReadJSONLimited(c, &req, 4096); err != nil {
+	var req pb.GitRepoSetLockRequest
+	if err := protohttp.Read(c, &req); err != nil {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid lock payload")
 	}
 
@@ -502,9 +482,9 @@ func setGitRepoLockAPI(c fiber.Ctx, state *core.AppState) error {
 	lock := &core.ResourceLock{
 		ResourceLockTarget: target,
 		Source:             core.ResourceLockManual,
-		Mode:               req.Mode,
+		Mode:               core.ResourceLockWrite,
 		Reason:             req.Reason,
-		ReasonText:         req.ReasonText,
+		ReasonText:         "",
 		LockedAt:           time.Now().UnixMilli(),
 	}
 
@@ -526,7 +506,7 @@ func setGitRepoLockAPI(c fiber.Ctx, state *core.AppState) error {
 		IP:       c.IP(),
 	})
 
-	return c.JSON(fiber.Map{"ok": true})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }
 
 func deleteGitRepoLockAPI(c fiber.Ctx, state *core.AppState) error {
@@ -571,5 +551,5 @@ func deleteGitRepoLockAPI(c fiber.Ctx, state *core.AppState) error {
 		IP:       c.IP(),
 	})
 
-	return c.JSON(fiber.Map{"ok": true})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"renop/internal/storage/artifactpolicy"
 	"renop/pkg/hex"
 	"strings"
 
@@ -42,8 +43,7 @@ type Package struct {
 	Record   map[string]json.RawMessage
 }
 
-// ReadPackage supports both .tar.bz2 and .conda containers. Only the metadata
-// member is decoded; package data is streamed solely to calculate wire hashes.
+// ReadPackage supports .tar.bz2 and .conda containers without extracting their contents.
 func ReadPackage(reader io.ReaderAt, size int64, filename string) (*Package, error) {
 	if size <= 0 || size > MaxPackageBytes || path.Base(filename) != filename {
 		return nil, ErrInvalidPackage
@@ -52,7 +52,7 @@ func ReadPackage(reader io.ReaderAt, size int64, filename string) (*Package, err
 	var err error
 	switch {
 	case strings.HasSuffix(filename, ".tar.bz2"):
-		data, err = readIndex(bzip2.NewReader(io.NewSectionReader(reader, 0, size)))
+		data, err = readIndex(bzip2.NewReader(io.NewSectionReader(reader, 0, size)), MaxPackageBytes, 100000)
 	case strings.HasSuffix(filename, ".conda"):
 		data, err = readCondaIndex(reader, size)
 	default:
@@ -103,45 +103,99 @@ func readCondaIndex(reader io.ReaderAt, size int64) ([]byte, error) {
 	if err != nil || len(archive.File) > 16 {
 		return nil, ErrInvalidPackage
 	}
-	var info *zip.File
+	var index []byte
+	infoFound, payloadFound, metadataFound := false, false, false
+	seen := make(map[string]bool, len(archive.File))
+	remaining := uint64(MaxPackageBytes)
 	for _, file := range archive.File {
-		if strings.HasPrefix(file.Name, "info-") && strings.HasSuffix(file.Name, ".tar.zst") && path.Base(file.Name) == file.Name {
-			if info != nil || file.UncompressedSize64 > maxMetadataArchiveBytes {
-				return nil, ErrInvalidPackage
+		if file.Name == "" || file.Name == "." || file.Name == ".." || path.Base(file.Name) != file.Name || strings.ContainsAny(file.Name, ":\\\x00\r\n") || seen[file.Name] || file.UncompressedSize64 > remaining {
+			return nil, ErrInvalidPackage
+		}
+		remaining -= file.UncompressedSize64
+		seen[file.Name] = true
+		compressed, err := file.Open()
+		if err != nil {
+			return nil, err
+		}
+		inspectErr := func() error {
+			switch {
+			case file.Name == "metadata.json":
+				if metadataFound || file.UncompressedSize64 > maxMetadataBytes {
+					return ErrInvalidPackage
+				}
+				metadata, err := io.ReadAll(io.LimitReader(compressed, maxMetadataBytes+1))
+				var format struct {
+					Version int `json:"conda_pkg_format_version"`
+				}
+				if err != nil || len(metadata) > maxMetadataBytes || json.UnmarshalOf(metadata, &format) != nil || format.Version != 2 {
+					return ErrInvalidPackage
+				}
+				metadataFound = true
+			case strings.HasPrefix(file.Name, "info-") && strings.HasSuffix(file.Name, ".tar.zst"):
+				if infoFound || file.UncompressedSize64 > maxMetadataArchiveBytes {
+					return ErrInvalidPackage
+				}
+				infoFound = true
+				index, err = readZstdTar(compressed, maxMetadataArchiveBytes, true)
+				if err != nil {
+					return err
+				}
+			case strings.HasPrefix(file.Name, "pkg-") && strings.HasSuffix(file.Name, ".tar.zst"):
+				if payloadFound {
+					return ErrInvalidPackage
+				}
+				payloadFound = true
+				if _, err := readZstdTar(compressed, MaxPackageBytes, false); err != nil {
+					return err
+				}
+			default:
+				if _, err := io.Copy(io.Discard, io.LimitReader(compressed, MaxPackageBytes+1)); err != nil {
+					return err
+				}
 			}
-			info = file
+			_, err := io.Copy(io.Discard, compressed)
+			return err
+		}()
+		if err := errors.Join(inspectErr, compressed.Close()); err != nil {
+			return nil, err
 		}
 	}
-	if info == nil {
+	if !infoFound || !payloadFound || !metadataFound {
 		return nil, ErrInvalidPackage
 	}
-	compressed, err := info.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer compressed.Close()
-	decoder, err := zstd.NewReader(io.LimitReader(compressed, maxMetadataArchiveBytes+1), zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxMetadataArchiveBytes))
+	return index, nil
+}
+
+func readZstdTar(reader io.Reader, byteLimit int64, metadata bool) ([]byte, error) {
+	decoder, err := zstd.NewReader(reader, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(maxMetadataArchiveBytes))
 	if err != nil {
 		return nil, err
 	}
 	defer decoder.Close()
-	return readIndex(decoder)
+	if metadata {
+		return readIndex(decoder, byteLimit, 4096)
+	}
+	return nil, artifactpolicy.InspectTarArchive(decoder, byteLimit, 100000, nil)
 }
 
-func readIndex(reader io.Reader) ([]byte, error) {
-	archive := tar.NewReader(io.LimitReader(reader, maxMetadataArchiveBytes+1))
-	for range 4096 {
-		header, err := archive.Next()
-		if err != nil {
-			return nil, err
+func readIndex(reader io.Reader, byteLimit int64, entryLimit int) ([]byte, error) {
+	var index []byte
+	err := artifactpolicy.InspectTarArchive(reader, byteLimit, entryLimit, func(header *tar.Header, archive *tar.Reader) error {
+		if strings.TrimPrefix(header.Name, "./") == "info/index.json" {
+			if index != nil || !header.FileInfo().Mode().IsRegular() || header.Size <= 0 || header.Size > maxMetadataBytes {
+				return ErrInvalidPackage
+			}
+			var err error
+			index, err = io.ReadAll(archive)
+			return err
 		}
-		if strings.TrimPrefix(header.Name, "./") != "info/index.json" {
-			continue
-		}
-		if !header.FileInfo().Mode().IsRegular() || header.Size <= 0 || header.Size > maxMetadataBytes {
-			return nil, ErrInvalidPackage
-		}
-		return io.ReadAll(io.LimitReader(archive, maxMetadataBytes+1))
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return nil, ErrInvalidPackage
+	if index == nil {
+		return nil, ErrInvalidPackage
+	}
+	return index, nil
 }

@@ -9,7 +9,7 @@
   -->
 
 <!DOCTYPE html>
-<html data-font-preset="{{RENOP.FONT_PRESET}}" lang="en">
+<html data-font-preset="{{RENOP.FONT_PRESET}}" lang="{{RENOP.LOCALE}}">
 <head>
     <meta charset="UTF-8"/>
     <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
@@ -17,10 +17,13 @@
     <meta content="{{RENOP.DESCRIPTION}}" name="description">
     <meta content="{{RENOP.BACKGROUND_URL}}" name="renop-background-url">
     <meta content="{{RENOP.FONT_URL}}" name="renop-font-url">
+    <link href="/" rel="preconnect">
+    <link href="/" rel="dns-prefetch">
     <link href="/svg/logo.svg" rel="icon" type="image/svg+xml">
     <link as="style" href="/css/style.css?v={{RENOP.HASH}}" rel="preload">
-    <link href="/css/style.css?v={{RENOP.HASH}}" rel="stylesheet">
-    <link href="/js/main.js?v={{RENOP.HASH}}" rel="modulepreload">
+    <link fetchpriority="high" href="/css/style.css?v={{RENOP.HASH}}" rel="stylesheet">
+    <link fetchpriority="high" href="/js/main.js?v={{RENOP.HASH}}" rel="modulepreload">
+    <link as="image" href="/svg/logo.svg" rel="prefetch">
     <style id="renop-font-css">{
     {
     RENOP.FONT_CSS

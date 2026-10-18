@@ -24,7 +24,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func newMavenDB(t *testing.T) *database.DB {

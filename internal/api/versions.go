@@ -23,12 +23,13 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/auth"
-	"renop/internal/service/repositorygate"
 	"renop/internal/service/storage"
 	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func FindVersions(c fiber.Ctx, state *core.AppState) error {
@@ -351,19 +352,9 @@ func LatestFile(c fiber.Ctx, state *core.AppState) error {
 		return handleResolveLatestError(c, err)
 	}
 
-	if repo.NormalizedFormat() == config.RepositoryFormatMaven {
-		release := repositorygate.AcquireMutation(repoName)
-		defer release()
-		relative, err := filepath.Rel(filepath.Join(cfg.StoragePath, repoName), localFilePath)
-		if err != nil {
-			return fiber.ErrBadRequest
-		}
-		locks, err := state.GetDB().GetMavenPathLocks(repoName, filepath.ToSlash(relative), false)
-		if err != nil {
-			return fiber.ErrServiceUnavailable
-		}
-		if core.ReadLocked(locks) {
-			return fiber.ErrNotFound
+	if protoAPI, ok := lookupProtocolAPI(repo); ok && protoAPI.CheckLatestFileLock != nil {
+		if err := protoAPI.CheckLatestFileLock(state, cfg, repo, localFilePath); err != nil {
+			return err
 		}
 	}
 	if isDir {
@@ -386,7 +377,7 @@ func LatestFile(c fiber.Ctx, state *core.AppState) error {
 		s3Key = strings.TrimPrefix(s3Key, "./")
 		s3Key = strings.TrimPrefix(s3Key, "/")
 		if reqRange := c.Get(fiber.HeaderRange); reqRange != "" {
-			start, end, ok := utils.ParseRange(reqRange, uint64(fileInfo.Size))
+			start, end, ok := httpx.ParseRange(reqRange, uint64(fileInfo.Size))
 			if !ok {
 				c.Set(fiber.HeaderContentRange, "bytes */"+strconv.FormatInt(fileInfo.Size, 10))
 				return c.Status(fiber.StatusRequestedRangeNotSatisfiable).SendString("")

@@ -20,14 +20,15 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
-	"renop/pkg/pb"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/404Setup/RenoP/pkg/pb"
+
 	"google.golang.org/protobuf/proto"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"renop/internal/config"
 	"renop/internal/core"
@@ -157,6 +158,7 @@ func TestOAuthRegistrationAndMFALogin(t *testing.T) {
 		require.NoError(t, err)
 		challenge = u.Query().Get("code_challenge")
 		request := httptest.NewRequest(http.MethodGet, "/api/auth/oauth/demo/callback?code=code&state="+url.QueryEscape(u.Query().Get("state")), nil)
+		request.Header.Set("Accept-Language", "fr-FR")
 		request.AddCookie(sessionCookie)
 		request.AddCookie(start.Cookies()[0])
 		result, err := app.Test(request)

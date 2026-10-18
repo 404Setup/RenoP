@@ -27,9 +27,14 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/storage"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestMavenVersionDeletionRejectsCoordinatePathAliases(t *testing.T) {
@@ -98,11 +103,24 @@ func TestMavenLocksSeparateMetadataFromBytesAndRejectFrozenWrites(t *testing.T) 
 	})
 	SetupRoutes(app.Group("/api"), state)
 	storage.SetupRoutes(app, state)
+	lockPayload := func(version, mode, reason string) string {
+		data, err := proto.Marshal(&pb.ResourceLockRequest{
+			Version: version,
+			Mode:    mode,
+			Reason:  reason,
+		})
+		require.NoError(t, err)
+		return string(data)
+	}
 	request := func(method, url, user, body string, cookie bool) (int, []byte) {
 		t.Helper()
 		req := httptest.NewRequest(method, url, strings.NewReader(body))
 		req.Header.Set("X-Test-User", user)
-		req.Header.Set("Content-Type", "application/json")
+		if strings.Contains(url, "/locks") {
+			req.Header.Set("Content-Type", protohttp.ContentType)
+		} else {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		if cookie {
 			req.AddCookie(&http.Cookie{Name: "renop_session", Value: user + "-session"})
 		}
@@ -114,7 +132,7 @@ func TestMavenLocksSeparateMetadataFromBytesAndRejectFrozenWrites(t *testing.T) 
 		return res.StatusCode, data
 	}
 	for _, version := range []string{"1.0-SNAPSHOT", "2.0"} {
-		status, body := request(http.MethodPut, "/releases/com/example/demo/"+version+"/demo-"+version+".jar", "alice", "artifact", true)
+		status, body := request(http.MethodPut, "/releases/com/example/demo/"+version+"/demo-"+version+".jar", "alice", string(testutil.ZIP(t, "artifact.txt", []byte("artifact"))), true)
 		require.Equal(t, http.StatusCreated, status, string(body))
 	}
 	metadata := `<metadata><groupId>com.example</groupId><artifactId>demo</artifactId><versioning><latest>2.0</latest><release>2.0</release><versions><version>1.0-SNAPSHOT</version><version>2.0</version></versions></versioning></metadata>`
@@ -124,12 +142,12 @@ func TestMavenLocksSeparateMetadataFromBytesAndRejectFrozenWrites(t *testing.T) 
 	const lockURL = "/api/maven/repositories/releases/package/locks?group=com.example&artifact=demo"
 	const detailURL = "/api/maven/repositories/releases/package?group=com.example&artifact=demo"
 	for _, user := range []string{"alice", "bob", "writer", "guest"} {
-		status, _ := request(http.MethodPut, lockURL, user, `{"version":"2.0","mode":"read","reason":"trojan"}`, true)
+		status, _ := request(http.MethodPut, lockURL, user, lockPayload("2.0", "read", "trojan"), true)
 		require.Equal(t, http.StatusForbidden, status)
 	}
-	status, _ := request(http.MethodPut, lockURL, "staff", `{"version":"2.0","mode":"read","reason":"trojan"}`, false)
+	status, _ := request(http.MethodPut, lockURL, "staff", lockPayload("2.0", "read", "trojan"), false)
 	require.Equal(t, http.StatusForbidden, status)
-	status, body := request(http.MethodPut, lockURL, "staff", `{"version":"2.0","mode":"read","reason":"trojan"}`, true)
+	status, body := request(http.MethodPut, lockURL, "staff", lockPayload("2.0", "read", "trojan"), true)
 	require.Equal(t, http.StatusOK, status, string(body))
 	for _, user := range []string{"guest", "writer", "alice", "bob", "staff", "admin"} {
 		status, body = request(http.MethodGet, detailURL, user, "", true)
@@ -166,7 +184,7 @@ func TestMavenLocksSeparateMetadataFromBytesAndRejectFrozenWrites(t *testing.T) 
 	}
 	status, body = request(http.MethodDelete, "/api/maven/repositories/releases/versions?group=com.example&artifact=demo&version=2.0", "alice", "", true)
 	require.Equal(t, http.StatusLocked, status, string(body))
-	status, body = request(http.MethodPut, lockURL, "staff", `{"mode":"read","reason":"abuse"}`, true)
+	status, body = request(http.MethodPut, lockURL, "staff", lockPayload("", "read", "abuse"), true)
 	require.Equal(t, http.StatusOK, status, string(body))
 	for _, user := range []string{"guest", "writer"} {
 		status, _ = request(http.MethodGet, detailURL, user, "", true)
@@ -174,9 +192,9 @@ func TestMavenLocksSeparateMetadataFromBytesAndRejectFrozenWrites(t *testing.T) 
 		status, _ = request(http.MethodGet, "/releases/com/example/demo/maven-metadata.xml", user, "", true)
 		require.Equal(t, http.StatusNotFound, status)
 	}
-	status, body = request(http.MethodDelete, lockURL, "staff", `{}`, true)
+	status, body = request(http.MethodDelete, lockURL, "staff", lockPayload("", "", ""), true)
 	require.Equal(t, http.StatusOK, status, string(body))
-	status, body = request(http.MethodDelete, lockURL, "staff", `{"version":"2.0"}`, true)
+	status, body = request(http.MethodDelete, lockURL, "staff", lockPayload("2.0", "", ""), true)
 	require.Equal(t, http.StatusOK, status, string(body))
 	status, _ = request(http.MethodGet, "/releases/com/example/demo/2.0/demo-2.0.jar", "guest", "", false)
 	require.Equal(t, http.StatusOK, status)
@@ -242,7 +260,7 @@ func TestMavenLocksSeparateMetadataFromBytesAndRejectFrozenWrites(t *testing.T) 
 	})
 	t.Run("manual domain locks require live global authority and preserve system restrictions", func(t *testing.T) {
 		const url = "/api/maven/domains/com.example/locks"
-		const body = `{"mode":"read","reason":"quality"}`
+		body := lockPayload("", "read", "quality")
 		for _, viewer := range []string{"guest", "alice", "bob", "writer", "staff", "scoped"} {
 			status, _ := request(http.MethodPut, url, viewer, body, true)
 			require.Equal(t, http.StatusForbidden, status, viewer)
@@ -250,7 +268,7 @@ func TestMavenLocksSeparateMetadataFromBytesAndRejectFrozenWrites(t *testing.T) 
 		status, _ := request(http.MethodPut, url, "global", body, false)
 		require.Equal(t, http.StatusForbidden, status)
 		status, data := request(http.MethodPut, url, "global", body, true)
-		require.Equal(t, http.StatusNoContent, status, string(data))
+		require.Equal(t, http.StatusOK, status, string(data))
 		status, data = request(http.MethodPost, "/api/maven/domains", "alice", `{"domain":"com.example.bypass"}`, true)
 		require.Equal(t, http.StatusLocked, status, "A locked publishing namespace cannot be subdivided: "+string(data))
 		for _, viewer := range []string{"alice", "bob", "global", "admin", "guest", "scoped"} {
@@ -280,8 +298,8 @@ func TestMavenLocksSeparateMetadataFromBytesAndRejectFrozenWrites(t *testing.T) 
 		target := core.ResourceLockTarget{Format: "maven-domain", Name: domain.Domain}
 		require.NoError(t, db.SetResourceLock(&core.ResourceLock{ResourceLockTarget: target, Source: core.ResourceLockSystem,
 			Mode: core.ResourceLockWrite, Reason: "hold", LockedAt: now}, "", ""))
-		status, _ = request(http.MethodDelete, url, "global", `{}`, true)
-		require.Equal(t, http.StatusNoContent, status)
+		status, _ = request(http.MethodDelete, url, "global", lockPayload("", "", ""), true)
+		require.Equal(t, http.StatusOK, status)
 		locks, err = db.GetResourceLocks(target, false)
 		require.NoError(t, err)
 		require.Len(t, locks, 1)
@@ -290,14 +308,14 @@ func TestMavenLocksSeparateMetadataFromBytesAndRejectFrozenWrites(t *testing.T) 
 		status, _ = request(http.MethodGet, "/releases/com/example/uncatalogued/file.bin", "guest", "", false)
 		require.Equal(t, http.StatusOK, status)
 		status, _ = request(http.MethodPut, url, "global", body, true)
-		require.Equal(t, http.StatusNoContent, status)
+		require.Equal(t, http.StatusOK, status)
 		require.NoError(t, db.DeleteResourceLock(target, core.ResourceLockSystem, "", ""))
 		require.ErrorIs(t, db.EnsureResourceMutable(target, false), core.ErrResourceLocked)
 		require.NoError(t, db.DeleteSession("global-session"))
-		status, _ = request(http.MethodDelete, url, "global", `{}`, true)
+		status, _ = request(http.MethodDelete, url, "global", lockPayload("", "", ""), true)
 		require.Equal(t, http.StatusForbidden, status)
-		status, _ = request(http.MethodDelete, url, "admin", `{}`, true)
-		require.Equal(t, http.StatusNoContent, status)
+		status, _ = request(http.MethodDelete, url, "admin", lockPayload("", "", ""), true)
+		require.Equal(t, http.StatusOK, status)
 		require.NoError(t, db.EnsureResourceMutable(target, false))
 	})
 }

@@ -1,15 +1,16 @@
 /*
- * Copyright (c) 2026 404Setup. All rights reserved.
+ * Copyright (C) 2026  404Setup.
  *
- * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
  *
- * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
  *
- * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ * You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypeScriptTypes} from 'node:module';
 import test from 'node:test';
 import vm from 'node:vm';
 import {renderHTML} from '../../scripts/render-shell-test.mjs';
@@ -19,7 +20,8 @@ test('JS shell components retain unique mount points and native SVG attributes',
     const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
     assert.equal(new Set(ids).size, ids.length);
     for (const id of ['app', 'page-root', 'language-modal', 'footer-copyright']) assert.ok(ids.includes(id), id);
-    const source = readFileSync(new URL('../../packages/renop-ui/js/dom.js', import.meta.url), 'utf8')
+    const raw = readFileSync(new URL('../../packages/renop-ui/src/dom.ts', import.meta.url), 'utf8');
+    const source = stripTypeScriptTypes(raw)
         .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
     const context = vm.createContext({
         document: {

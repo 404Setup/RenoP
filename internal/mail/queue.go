@@ -15,9 +15,9 @@ import (
 	"crypto/rand"
 	"errors"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
-	"renop/internal/utils/secretcipher"
+	"renop/pkg/secretcipher"
 
 	"github.com/goccy/go-json"
 )

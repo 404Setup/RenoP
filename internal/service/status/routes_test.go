@@ -20,7 +20,8 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func TestGetInstanceStatusIncludesUpdateState(t *testing.T) {
@@ -72,6 +73,9 @@ func TestGetInstanceStatusGuestReturnsTrimmed(t *testing.T) {
 	app := fiber.New()
 	state := core.NewAppState()
 
+	app.Get("/api/status", func(c fiber.Ctx) error {
+		return GetInstanceStatus(c, state)
+	})
 	app.Get("/api/status/instance", func(c fiber.Ctx) error {
 		return GetInstanceStatus(c, state)
 	})
@@ -103,6 +107,20 @@ func TestGetInstanceStatusGuestReturnsTrimmed(t *testing.T) {
 	}
 	if statusResp.GetDiskTotal() == 0 {
 		t.Fatalf("expected disk_total to be non-zero for guest, got 0")
+	}
+
+	statusReq := httptest.NewRequest("GET", "/api/status", nil)
+	statusRespHttp, err := app.Test(statusReq)
+	if err != nil || statusRespHttp.StatusCode != 200 {
+		t.Fatalf("expected /api/status to return 200, got %v (err=%v)", statusRespHttp.StatusCode, err)
+	}
+	bodyStatus, _ := io.ReadAll(statusRespHttp.Body)
+	var respFromStatus pb.InstanceStatus
+	if err := proto.Unmarshal(bodyStatus, &respFromStatus); err != nil {
+		t.Fatalf("failed to unmarshal /api/status response: %v", err)
+	}
+	if respFromStatus.GetDiskTotal() == 0 {
+		t.Fatalf("expected disk_total to be non-zero from /api/status")
 	}
 }
 

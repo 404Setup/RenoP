@@ -24,7 +24,7 @@ import (
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/service/token"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func newTestAuthDB(t *testing.T) *database.DB {
@@ -326,9 +326,9 @@ func TestRevokedSessionCannotAuthenticate(t *testing.T) {
 		Name:        "admin",
 		Permissions: []string{"admin"},
 	})
-	session := &core.Session{Username: "admin"}
+	session := &core.Session{Username: "admin", PublicID: "live-public"}
 	session.LastActive.Store(time.Now().UnixMilli())
-	state.SaveSession(session, "live-token")
+	require.NoError(t, state.SaveSession(session, "live-token"))
 
 	app := fiber.New()
 	app.Use(AuthMiddleware(state))
@@ -388,9 +388,9 @@ func TestSessionRevocationIsObservedImmediately(t *testing.T) {
 		Name:        "admin",
 		Permissions: []string{"admin"},
 	})
-	session := &core.Session{Username: "admin"}
+	session := &core.Session{Username: "admin", PublicID: "revocable-public"}
 	session.LastActive.Store(time.Now().UnixMilli())
-	state.SaveSession(session, "revocable")
+	require.NoError(t, state.SaveSession(session, "revocable"))
 
 	app := fiber.New()
 	app.Use(AuthMiddleware(state))
@@ -462,7 +462,7 @@ func TestExpiredTokenSessionIsRejected(t *testing.T) {
 		Permissions: []string{"canview:releases"},
 		ExpiresAt:   &expiresAt,
 	})
-	session := &core.Session{Username: "session-expiring"}
+	session := &core.Session{Username: "session-expiring", PublicID: "expiring-public"}
 	session.LastActive.Store(time.Now().UnixMilli())
 	require.NoError(t, state.SaveSession(session, "expiring-session"))
 

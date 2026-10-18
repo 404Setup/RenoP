@@ -13,6 +13,7 @@ package auth
 
 import (
 	"errors"
+	"renop/internal/pbconv"
 	"strings"
 	"time"
 
@@ -21,13 +22,15 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/captcha"
 	"renop/internal/service/legal"
 	"renop/internal/service/token"
-	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/pkg/locale"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 const sessionCookieName = "renop_session"
@@ -40,7 +43,7 @@ var invalidPasswordHash = func() []byte {
 	return hash
 }()
 
-func isSecure(c fiber.Ctx) bool { return utils.IsHTTPSRequest(c) }
+func isSecure(c fiber.Ctx) bool { return httpx.IsHTTPSRequest(c) }
 
 func setSessionCookie(c fiber.Ctx, value string, maxAge int) {
 	secure := isSecure(c)
@@ -75,16 +78,21 @@ func setSessionCookie(c fiber.Ctx, value string, maxAge int) {
 }
 
 func SetupAuthRoutes(app fiber.Router, state *core.AppState, opChan chan<- token.TokenOp) {
+	app.Use(securityMutationMiddleware(state))
 	app.Get("/users/profiles", func(c fiber.Ctx) error { return publicUserProfiles(c, state) })
 	app.Get("/users/:username/profile", func(c fiber.Ctx) error { return publicUserProfile(c, state) })
 	app.Get("/users/:username/avatar", func(c fiber.Ctx) error { return getPublicAvatar(c, state) })
 	app.Get("/users/:username/memberships", func(c fiber.Ctx) error { return publicUserMemberships(c, state) })
 	app.Get("/users/:username/super-teams", func(c fiber.Ctx) error { return publicUserSuperTeams(c, state) })
 	auth := app.Group("/auth")
+	setupSecurityVerificationRoutes(auth, state)
+	setupLoginSecurityRoutes(auth, state)
+	setupEmailLoginRoutes(auth, state)
 	auth.Get("/mail/:id", func(c fiber.Ctx) error { return getMailJobStatus(c, state) })
+	auth.Get("/login/public-key", func(c fiber.Ctx) error { return getLoginPublicKey(c) })
 	auth.Post("/login", func(c fiber.Ctx) error { return PostAuthLogin(c, state, opChan) })
 	auth.Post("/logout", func(c fiber.Ctx) error { return PostAuthLogout(c, state) })
-	auth.Get("/me", func(c fiber.Ctx) error { return GetAuthMe(c) })
+	auth.Get("/me", func(c fiber.Ctx) error { return GetAuthMeForState(c, state) })
 	auth.Get("/profile", func(c fiber.Ctx) error { return ownUserProfile(c, state) })
 	auth.Put("/profile", func(c fiber.Ctx) error { return updateOwnUserProfile(c, state, opChan) })
 	auth.Get("/profile/locale", func(c fiber.Ctx) error { return accountLocale(c, state) })
@@ -114,6 +122,10 @@ func SetupAuthRoutes(app fiber.Router, state *core.AppState, opChan chan<- token
 }
 
 func CreateSessionDetails(user *config.User, sessionToken string) core.SessionDetails {
+	return CreateSessionDetailsForState(nil, user, sessionToken, "")
+}
+
+func CreateSessionDetailsForState(state *core.AppState, user *config.User, sessionToken, currentSessionToken string) core.SessionDetails {
 	permissions := make([]core.AccessTokenPermission, 0, len(user.Roles)+1)
 	routes := make([]core.Route, 0, len(user.ReadPermissions)+len(user.WritePermissions)+2)
 
@@ -186,12 +198,36 @@ func CreateSessionDetails(user *config.User, sessionToken string) core.SessionDe
 		Tokens:      []string{},
 	}
 
-	return core.SessionDetails{
+	details := core.SessionDetails{
 		AccessToken:  accessToken,
 		Permissions:  permissions,
 		Routes:       routes,
 		SessionToken: sessionToken,
 	}
+	if state != nil && user != nil && user.Username != "" && !strings.EqualFold(user.Username, "guest") {
+		if db := state.GetDB(); db != nil {
+			if profile, err := db.GetUserProfile(user.Username); err == nil && profile != nil {
+				details.Profile = profile
+				details.UserID = profile.UserID
+				details.Locale = locale.Match(profile.Locale)
+			}
+			messageSessionID := ""
+			lookupToken := currentSessionToken
+			if lookupToken == "" {
+				lookupToken = sessionToken
+			}
+			if session := state.GetSession(lookupToken); session != nil &&
+				strings.EqualFold(session.Username, user.Username) &&
+				session.LastActive.Load()+core.SessionIdleTimeoutMillis > time.Now().UnixMilli() {
+				messageSessionID = session.PublicID
+			}
+			if count, err := db.CountUnreadMessages(strings.ToLower(user.Username), time.Now().UnixMilli(), messageSessionID); err == nil {
+				unread := int64(count)
+				details.UnreadCount = &unread
+			}
+		}
+	}
+	return details
 }
 
 func AuthenticateUser(state *core.AppState, body *core.LoginRequest, opChan chan<- token.TokenOp) (*config.User, error) {
@@ -263,8 +299,16 @@ func PostAuthLogin(c fiber.Ctx, state *core.AppState, opChan chan<- token.TokenO
 		return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
 	}
 	body := core.LoginRequest{
-		Name:   req.GetName(),
-		Secret: req.GetSecret(),
+		Name: req.GetName(),
+	}
+	if req.GetEncryptedSecret() != "" {
+		decrypted, err := DecryptLoginSecret(req.GetEncryptedSecret())
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).SendString("Invalid encrypted credential")
+		}
+		body.Secret = decrypted
+	} else {
+		body.Secret = req.GetSecret()
 	}
 
 	user, err := AuthenticateUser(state, &body, opChan)
@@ -284,6 +328,9 @@ func PostAuthLogin(c fiber.Ctx, state *core.AppState, opChan chan<- token.TokenO
 
 	if user != nil {
 		if err := issueBrowserSession(c, state, user, "password"); err != nil {
+			if errors.Is(err, errLoginApprovalRequired) {
+				return c.SendStatus(fiber.StatusForbidden)
+			}
 			if errors.Is(err, legal.ErrConsentRequired) {
 				return err
 			}
@@ -297,14 +344,18 @@ func PostAuthLogin(c fiber.Ctx, state *core.AppState, opChan chan<- token.TokenO
 			}
 			return c.Status(fiber.StatusInternalServerError).SendString("Failed to create session")
 		}
-		details := CreateSessionDetails(user, "")
-		return protohttp.Write(c, pb.FromSessionDetails(details))
+		details := CreateSessionDetailsForState(state, user, "", CurrentSessionToken(c))
+		return protohttp.Write(c, pbconv.FromSessionDetails(details))
 	}
 
 	return c.Status(fiber.StatusUnauthorized).SendString("Unauthorized")
 }
 
 func GetAuthMe(c fiber.Ctx) error {
+	return GetAuthMeForState(c, nil)
+}
+
+func GetAuthMeForState(c fiber.Ctx, state *core.AppState) error {
 	userInt := c.Locals("user")
 	var user *config.User
 	if userInt != nil {
@@ -323,13 +374,13 @@ func GetAuthMe(c fiber.Ctx) error {
 		sessionToken = ""
 	}
 
-	details := CreateSessionDetails(user, sessionToken)
+	details := CreateSessionDetailsForState(state, user, sessionToken, CurrentSessionToken(c))
 	if currentSession, ok := c.Locals("current_session_id").(string); ok && currentSession != "" {
 		if c.Cookies(sessionCookieName) != currentSession {
 			setSessionCookie(c, currentSession, int(core.SessionIdleTimeoutMillis/1000))
 		}
 	}
-	return protohttp.Write(c, pb.FromSessionDetails(details))
+	return protohttp.Write(c, pbconv.FromSessionDetails(details))
 }
 
 func resolveLogoutSessionToken(c fiber.Ctx) string {

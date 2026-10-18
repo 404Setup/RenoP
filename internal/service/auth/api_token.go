@@ -12,6 +12,7 @@ package auth
 
 import (
 	"errors"
+	"renop/internal/security"
 	"slices"
 	"strings"
 	"time"
@@ -102,6 +103,8 @@ var apiTokenScopeDefinitions = []apiTokenScopeDefinition{
 
 // VerifiedCredential is an authenticated non-session account credential.
 type VerifiedCredential struct {
+	Binding   string
+	IPPolicy  *security.IPPolicy
 	Account   *core.AccessToken
 	Kind      string
 	TokenID   string
@@ -330,8 +333,10 @@ func VerifyAccountCredential(state *core.AppState, account *core.AccessToken, se
 		}
 		return &VerifiedCredential{
 			Account: credential.Account, Kind: credentialKindAPIToken, TokenID: credential.Token.ID,
-			Scopes:  append([]string(nil), credential.Token.Scopes...),
-			Targets: core.CloneAPITokenTargets(credential.Token.Targets), ExpiresAt: expiresAt,
+			Binding:  credential.Token.CredentialBinding,
+			IPPolicy: credential.Token.IPPolicy,
+			Scopes:   append([]string(nil), credential.Token.Scopes...),
+			Targets:  core.CloneAPITokenTargets(credential.Token.Targets), ExpiresAt: expiresAt,
 		}, nil
 	}
 	for _, legacySecret := range account.Tokens {
@@ -381,8 +386,10 @@ func VerifyBearerCredential(state *core.AppState, secret string) (*VerifiedCrede
 		}
 		return &VerifiedCredential{
 			Account: credential.Account, Kind: credentialKindAPIToken, TokenID: credential.Token.ID,
-			Scopes:  append([]string(nil), credential.Token.Scopes...),
-			Targets: core.CloneAPITokenTargets(credential.Token.Targets), ExpiresAt: expiresAt,
+			Binding:  credential.Token.CredentialBinding,
+			IPPolicy: credential.Token.IPPolicy,
+			Scopes:   append([]string(nil), credential.Token.Scopes...),
+			Targets:  core.CloneAPITokenTargets(credential.Token.Targets), ExpiresAt: expiresAt,
 		}, nil
 	}
 	legacyAccount := state.GetTokenBySecret(secret)
@@ -399,6 +406,7 @@ func setCredentialLocals(c fiber.Ctx, result *authResult) {
 	c.Locals(credentialKindLocal, result.Kind)
 	c.Locals(authSchemeLocal, result.Scheme)
 	c.Locals(apiTokenIDLocal, result.TokenID)
+	c.Locals("auth_api_token_binding", result.Binding)
 	c.Locals(apiTokenScopesLocal, append([]string(nil), result.Scopes...))
 	c.Locals(apiTokenTargetsLocal, core.CloneAPITokenTargets(result.Targets))
 }
@@ -412,6 +420,16 @@ func CurrentCredentialKind(c fiber.Ctx) string {
 // CurrentCredentialIsAPIToken reports whether the request uses a revocable API token.
 func CurrentCredentialIsAPIToken(c fiber.Ctx) bool {
 	return CurrentCredentialKind(c) == credentialKindAPIToken
+}
+
+func CurrentAPITokenID(c fiber.Ctx) string {
+	value, _ := c.Locals(apiTokenIDLocal).(string)
+	return value
+}
+
+func CurrentAPITokenBinding(c fiber.Ctx) string {
+	value, _ := c.Locals("auth_api_token_binding").(string)
+	return value
 }
 
 // CurrentCredentialHasScope reports whether a request is not API-token-authenticated or carries scope.

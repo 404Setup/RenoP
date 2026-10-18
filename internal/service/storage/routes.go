@@ -15,22 +15,46 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/auth"
 	"renop/internal/service/statistics"
 	"renop/internal/utils"
 )
 
-// HTMLFallback serves the SPA shell for browser GETs that miss an artifact.
-// Wired from main to avoid a storage → frontend import cycle.
-var HTMLFallback func(c fiber.Ctx, state *core.AppState) error
+// HTMLFallbackFunc serves the SPA shell for browser GETs that miss an artifact.
+type HTMLFallbackFunc func(c fiber.Ctx, state *core.AppState) error
+
+var htmlFallbackHandler atomic.Pointer[HTMLFallbackFunc]
+
+// SetHTMLFallback configures the SPA shell fallback handler and returns the previous one.
+func SetHTMLFallback(fn HTMLFallbackFunc) HTMLFallbackFunc {
+	prev := htmlFallbackHandler.Load()
+	if fn == nil {
+		htmlFallbackHandler.Store(nil)
+	} else {
+		htmlFallbackHandler.Store(&fn)
+	}
+	if prev == nil {
+		return nil
+	}
+	return *prev
+}
+
+func currentHTMLFallback() HTMLFallbackFunc {
+	if fn := htmlFallbackHandler.Load(); fn != nil {
+		return *fn
+	}
+	return nil
+}
 
 func mavenMutationError(c fiber.Ctx, err error) error {
-	if utils.HasUploadBody(c) {
-		utils.RejectUploadEarly(c)
+	if httpx.HasUploadBody(c) {
+		httpx.RejectUploadEarly(c)
 	}
 	if errors.Is(err, core.ErrResourceLocked) {
 		c.Set("X-Renop-Error-Code", "resource_locked")
@@ -55,6 +79,7 @@ func mavenMutationError(c fiber.Ctx, err error) error {
 
 func SetupRoutes(app fiber.Router, state *core.AppState) {
 	BindS3Index(state.Inner.FileIndex)
+	WireHooks(state.Inner.FileIndex)
 	handler := func(c fiber.Ctx) error {
 		return HandleRepository(c, state)
 	}
@@ -75,8 +100,8 @@ func HandleRepository(c fiber.Ctx, state *core.AppState) error {
 	cfg := state.Inner.Config.Load()
 	repo, exists := cfg.Maven.Repositories[repoName]
 	if !exists {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
 		}
 		if c.Method() == fiber.MethodGet {
 			accept := c.Get(fiber.HeaderAccept)
@@ -88,15 +113,15 @@ func HandleRepository(c fiber.Ctx, state *core.AppState) error {
 	}
 
 	user := auth.GetUser(c)
-	engine, supported := repositoryEngines[repo.NormalizedFormat()]
+	proto, supported := LookupProtocolByRepo(repo)
 	if !supported {
 		return c.Status(fiber.StatusNotFound).SendString("Unsupported repository engine")
 	}
 	isRead := isRepositoryRead(c)
-	if engine.prepare != nil {
+	if proto.Prepare != nil {
 		var handled bool
 		var err error
-		path, handled, err = engine.prepare(c, state, repo, cfg.StoragePath, path)
+		path, handled, err = proto.Prepare(c, state, repo, cfg.StoragePath, path)
 		if handled || err != nil {
 			return err
 		}
@@ -120,19 +145,26 @@ func HandleRepository(c fiber.Ctx, state *core.AppState) error {
 
 	if isRead {
 		isRoot := strings.HasSuffix(path, "/") || path == "" || isDirOnDisk
-		canRead, err := engine.read(state, user, repo, sanitized, isRoot)
+		canRead := false
+		var err error
+		if proto.Read != nil {
+			canRead, err = proto.Read(state, user, repo, sanitized, isRoot)
+		} else {
+			canRead, err = readRepositoryFiles(state, user, repo, sanitized, isRoot)
+		}
+		if err == nil && !canRead && strings.EqualFold(repo.Visibility, "HIDDEN") {
+			canRead = true
+		}
 		if err != nil {
 			return c.Status(fiber.StatusServiceUnavailable).SendString("Repository metadata is unavailable")
 		}
 		if !canRead {
-			if engine.deniedRead != nil {
-				if handled, err := engine.deniedRead(c, user, repo, sanitized); handled {
-					return err
-				}
+			if handled, fallbackErr := TryHTMLFallback(state, c); handled {
+				return fallbackErr
 			}
-			if !isConcreteArtifact {
-				if handled, fallbackErr := TryHTMLFallback(state, c); handled {
-					return fallbackErr
+			if proto.DeniedRead != nil {
+				if handled, err := proto.DeniedRead(c, user, repo, sanitized); handled {
+					return err
 				}
 			}
 			return c.Status(fiber.StatusNotFound).SendString("Not found")
@@ -142,15 +174,19 @@ func HandleRepository(c fiber.Ctx, state *core.AppState) error {
 				return fallbackErr
 			}
 		}
-	} else if engine.authorizeWrite != nil {
-		if handled, err := engine.authorizeWrite(c, state, user, repo, sanitized); handled {
+	} else if proto.AuthorizeWrite != nil {
+		if handled, err := proto.AuthorizeWrite(c, state, user, repo, sanitized); handled {
 			return err
 		}
 	}
 
 	path = sanitized
-	if engine.handle != nil {
-		if handled, err := engine.handle(c, state, repo, cfg.StoragePath, path, isConcreteArtifact); handled {
+	if proto.Handle != nil {
+		if handled, err := proto.Handle(c, state, repo, cfg.StoragePath, path, isConcreteArtifact); handled {
+			if err == nil && c.Method() == fiber.MethodGet &&
+				c.Response().StatusCode() >= 200 && c.Response().StatusCode() < 300 {
+				statistics.RecordRepositoryDownload(c, state, repo, path)
+			}
 			return err
 		}
 	}
@@ -179,11 +215,13 @@ func HandleRepository(c fiber.Ctx, state *core.AppState) error {
 	case fiber.MethodHead:
 		return HandleHead(c, state, repo, cfg.StoragePath)
 	case fiber.MethodPut, fiber.MethodPost:
-		if err := RequireMavenUploadCaptcha(c, state, repo, sanitized); err != nil {
-			if utils.HasUploadBody(c) {
-				utils.RejectUploadEarly(c)
+		if proto.UploadChallenge != nil {
+			if err := proto.UploadChallenge(c, state, repo, sanitized); err != nil {
+				if httpx.HasUploadBody(c) {
+					httpx.RejectUploadEarly(c)
+				}
+				return err
 			}
-			return err
 		}
 		return HandlePut(c, state, repo, localFilePath)
 	case fiber.MethodDelete:
@@ -194,7 +232,8 @@ func HandleRepository(c fiber.Ctx, state *core.AppState) error {
 }
 
 func TryHTMLFallback(state *core.AppState, c fiber.Ctx) (bool, error) {
-	if HTMLFallback == nil {
+	fallback := currentHTMLFallback()
+	if fallback == nil {
 		return false, nil
 	}
 	if c.Method() != fiber.MethodGet && c.Method() != fiber.MethodHead {
@@ -203,12 +242,12 @@ func TryHTMLFallback(state *core.AppState, c fiber.Ctx) (bool, error) {
 	if !strings.Contains(c.Get(fiber.HeaderAccept), "text/html") {
 		return false, nil
 	}
-	return true, HTMLFallback(c, state)
+	return true, fallback(c, state)
 }
 
 func serveHTMLFallback(c fiber.Ctx, state *core.AppState) error {
-	if HTMLFallback != nil {
-		return HTMLFallback(c, state)
+	if fallback := currentHTMLFallback(); fallback != nil {
+		return fallback(c, state)
 	}
 	return c.Status(fiber.StatusNotFound).SendString("Not found")
 }

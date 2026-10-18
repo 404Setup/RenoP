@@ -11,7 +11,6 @@
 package npm
 
 import (
-	"path"
 	"strings"
 	"time"
 
@@ -19,10 +18,12 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
-	"renop/internal/service/repositorygate"
-	"renop/internal/utils"
+	"renop/internal/storage/repositorygate"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func npmLockTarget(repository, name, version string) core.ResourceLockTarget {
@@ -34,15 +35,11 @@ func npmPathResource(value string) (name, version string) {
 	if !valid {
 		return "", ""
 	}
+	if pkgName, pkgVer, _, ok := classifyTarballPathCase(decoded, true); ok {
+		return pkgName, pkgVer
+	}
 	if name, valid = packageFromTarballPath(decoded); valid {
-		filename, prefix := path.Base(decoded), path.Base(name)+"-"
-		if len(filename) > len(prefix)+4 && strings.EqualFold(filename[:len(prefix)], prefix) && strings.EqualFold(filename[len(filename)-4:], ".tgz") {
-			candidate := filename[len(prefix) : len(filename)-4]
-			if validNPMVersion(candidate) {
-				version = candidate
-			}
-		}
-		return
+		return name, ""
 	}
 	name, _ = NormalizePackageName(strings.TrimSuffix(decoded, "/-"))
 	return name, ""
@@ -139,8 +136,8 @@ func setResourceLockAPI(c fiber.Ctx, state *core.AppState) error {
 	if user == nil || !user.CheckModeratePermission(repo.Name) || auth.CurrentCredentialKind(c) != "session" || session == "" || c.Cookies("renop_session") != session {
 		return npmManagementError(c, core.ErrResourceLockPermission)
 	}
-	var request core.ResourceLockRequest
-	if utils.ReadJSONLimited(c, &request, 4096) != nil || request.Version != "" && (!validNPMVersion(request.Version) || strings.TrimSpace(request.Version) != request.Version) {
+	var request pb.ResourceLockRequest
+	if err := protohttp.Read(c, &request); err != nil || request.Version != "" && (!validNPMVersion(request.Version) || strings.TrimSpace(request.Version) != request.Version) {
 		return npmManagementError(c, core.ErrResourceLockInvalid)
 	}
 	release := repositorygate.AcquireMigration(repo.Name)
@@ -175,7 +172,7 @@ func setResourceLockAPI(c fiber.Ctx, state *core.AppState) error {
 	}
 	logNPMAudit(c, state, action, "Repository: "+repo.Name+", package: "+name+", version: "+request.Version+", reason: "+request.Reason)
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(operationResponse{OK: true, ID: name})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }
 
 // HandleReadLocks runs before storage conditionals, cached bytes, and mirror fills.

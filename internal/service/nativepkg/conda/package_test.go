@@ -17,16 +17,17 @@ import (
 	"renop/pkg/hex"
 	"testing"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 	"github.com/klauspost/compress/zip"
 
 	"github.com/goccy/go-json"
 	"github.com/klauspost/compress/zstd"
+
+	"renop/pkg/testutil"
 )
 
 func TestLegacyBzip2Repodata(t *testing.T) {
-	const fixture = "QlpoOTFBWSZTWWxEXQcAAI5bhMyAUAXvkCAK//ffagQACAggAJINRqaaaMppp6RkwQxNGh6ZIJRJqeSek0PUGmRtQAAeocYflUECbRAQr7ZaSNWF6AgoKpw+WG7HvxHjQjpqw0pUsZ+dWAS11MWiEmBJYNcuui2UnueIyG2yjrW5uzphZ6cIlanSjbhG8k9/zBrDKTs8cZKGiJCzk58640qIiOvnBi1BomgiVu+9xjGA/i7kinChINiIug4="
-	body, err := base64.StdEncoding.DecodeString(fixture)
+	body, err := base64.StdEncoding.DecodeString(testutil.Bzip2TARFixture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +77,28 @@ func testPackage(t *testing.T, metadata string) []byte {
 		t.Fatal(err)
 	}
 	if _, err := member.Write(info.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	member, err = zipWriter.Create("metadata.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := member.Write([]byte(`{"conda_pkg_format_version":2}`)); err != nil {
+		t.Fatal(err)
+	}
+	member, err = zipWriter.CreateHeader(&zip.FileHeader{Name: "pkg-example-1.0-0.tar.zst", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloadEncoder, err := zstd.NewWriter(member, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := tar.NewWriter(payloadEncoder)
+	if err := payload.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := payloadEncoder.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := zipWriter.Close(); err != nil {

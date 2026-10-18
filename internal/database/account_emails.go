@@ -113,6 +113,11 @@ func reserveAccountEmailsTx(tx *Tx, userID string, proofs []core.ProviderEmail, 
 	return len(values) > 0 || len(promote) > 1, nil
 }
 
+// MigrateAccountEmails backfills owned account email rows from legacy token metadata.
+func (db *DB) MigrateAccountEmails() error {
+	return db.migrateAccountEmails()
+}
+
 func (db *DB) migrateAccountEmails() error {
 	var conflicts int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM user_account_security security

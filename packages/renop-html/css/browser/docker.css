@@ -1,0 +1,342 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+/* Docker protocol specific styles (shell, hero, catalog, versions, commands, team unified in protocol.css) */
+
+.docker-tag-digest {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.18rem 0.5rem;
+    border-radius: 0.35rem;
+    background: color-mix(in srgb, var(--text-color) 4.5%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+    font-family: var(--font-mono, monospace);
+    font-size: 0.72rem;
+    color: var(--text-color);
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.docker-tag-digest:hover {
+    background: color-mix(in srgb, var(--text-color) 9%, transparent);
+    border-color: var(--border-color);
+}
+
+.docker-tag-digest.copied {
+    border-color: color-mix(in srgb, #10b981 48%, var(--border-color));
+    background: color-mix(in srgb, #10b981 10%, var(--card-bg));
+    color: #059669;
+}
+
+.docker-readme-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.5rem 0;
+}
+
+.docker-readme-editor textarea {
+    width: 100%;
+    min-height: 280px;
+    padding: 0.75rem 0.9rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--border-color);
+    background: var(--input-bg, var(--card-bg));
+    color: var(--text-color);
+    font-family: var(--font-mono, monospace);
+    font-size: 0.85rem;
+    line-height: 1.5;
+    resize: vertical;
+    box-sizing: border-box;
+}
+
+.docker-readme-editor textarea:focus {
+    outline: none;
+    border-color: var(--link-hover-color);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--link-hover-color) 25%, transparent);
+}
+
+.docker-manifest-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    max-height: 70vh;
+    overflow-y: auto;
+}
+
+.docker-raw-json-block {
+    margin: 0;
+    padding: 0.75rem 0.9rem;
+    border-radius: 0.55rem;
+    background: color-mix(in srgb, var(--text-color) 4%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+    font-family: var(--font-mono, monospace);
+    font-size: 0.75rem;
+    line-height: 1.45;
+    max-height: 300px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.docker-create-image-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 0.5rem 0;
+}
+
+.docker-create-image-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.docker-create-image-field span {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text-color);
+}
+
+.docker-create-image-field small {
+    font-size: 0.74rem;
+    color: color-mix(in srgb, var(--text-color) 60%, transparent);
+}
+
+.docker-create-image-input {
+    padding: 0.55rem 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--border-color);
+    background: var(--input-bg, var(--card-bg));
+    color: var(--text-color);
+    font-size: 0.86rem;
+    box-sizing: border-box;
+}
+
+.docker-create-image-input:focus {
+    outline: none;
+    border-color: var(--link-hover-color);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--link-hover-color) 25%, transparent);
+}
+
+.docker-create-private-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.65rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 0.55rem;
+    background: color-mix(in srgb, var(--text-color) 2.5%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+    cursor: pointer;
+}
+
+.docker-create-private-option input {
+    margin-top: 0.2rem;
+    cursor: pointer;
+}
+
+.docker-create-private-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.docker-create-private-copy strong {
+    font-size: 0.84rem;
+    color: var(--text-color);
+}
+
+.docker-create-private-copy span {
+    font-size: 0.75rem;
+    color: color-mix(in srgb, var(--text-color) 65%, transparent);
+}
+
+.docker-create-first-hint {
+    font-size: 0.82rem;
+    color: color-mix(in srgb, var(--text-color) 60%, transparent);
+    margin-top: 0.5rem;
+}
+
+.docker-page-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.65rem;
+}
+
+.docker-catalog-header {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.docker-catalog-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: min(260px, 100%);
+    flex: 1 1 240px;
+}
+
+.docker-catalog-search-icon {
+    position: absolute;
+    left: 0.75rem;
+    color: color-mix(in srgb, var(--text-color) 52%, transparent);
+    pointer-events: none;
+}
+
+.docker-catalog-search-input {
+    width: 100%;
+    padding: 0.45rem 2rem 0.45rem 2.15rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--border-color);
+    background: var(--bg-color);
+    color: var(--text-color);
+    font-size: 0.85rem;
+    font-family: inherit;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.docker-catalog-search-input:focus {
+    outline: none;
+    border-color: var(--text-color);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--text-color) 12%, transparent);
+}
+
+.docker-catalog-search-clear {
+    position: absolute;
+    right: 0.4rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border: none;
+    border-radius: 9999px;
+    background: transparent;
+    color: color-mix(in srgb, var(--text-color) 55%, transparent);
+    cursor: pointer;
+}
+
+.docker-catalog-search-clear:hover {
+    color: var(--text-color);
+    background: color-mix(in srgb, var(--text-color) 8%, transparent);
+}
+
+.docker-awaiting-notice {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.7rem 0.95rem;
+    border-radius: 0.65rem;
+    border: 1px solid color-mix(in srgb, var(--border-color) 90%, transparent);
+    background: color-mix(in srgb, var(--text-color) 4%, var(--card-bg));
+    color: color-mix(in srgb, var(--text-color) 82%, transparent);
+    font-size: 0.85rem;
+    line-height: 1.45;
+}
+
+.docker-overview-description-fallback {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.6;
+    color: color-mix(in srgb, var(--text-color) 82%, transparent);
+}
+
+.docker-manifest-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-top: 0.85rem;
+}
+
+.docker-manifest-section-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+    color: var(--text-color);
+}
+
+.docker-manifest-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+
+.docker-manifest-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.55rem 0.7rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--border-color);
+    background: color-mix(in srgb, var(--text-color) 3%, var(--bg-color));
+}
+
+.docker-manifest-row-main,
+.docker-manifest-row-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.docker-manifest-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.45rem;
+    border-radius: 0.35rem;
+    font-size: 0.76rem;
+    font-weight: 600;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    background: color-mix(in srgb, var(--text-color) 8%, transparent);
+    color: var(--text-color);
+}
+
+.docker-manifest-mediatype {
+    font-size: 0.78rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color: color-mix(in srgb, var(--text-color) 68%, transparent);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.docker-manifest-size {
+    font-size: 0.78rem;
+    color: color-mix(in srgb, var(--text-color) 65%, transparent);
+    font-variant-numeric: tabular-nums;
+}
+
+.docker-raw-manifest-details {
+    margin-top: 0.85rem;
+}
+
+.docker-raw-manifest-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    padding: 0.45rem 0;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-color);
+    user-select: none;
+}
+
+@media (max-width: 640px) {
+    .docker-catalog-search {
+        width: 100%;
+    }
+}

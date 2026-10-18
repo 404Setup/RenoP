@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"renop/pkg/hex"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -27,11 +28,17 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/proxy/outbound"
 	"renop/internal/utils"
-	"renop/internal/utils/ratelimit"
+	"renop/pkg/ratelimit"
+	"renop/pkg/securenet"
+
 	"renop/pkg/id"
-	"sync"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"golang.org/x/time/rate"
 )
@@ -67,9 +74,19 @@ type captchaVerifyResult struct {
 	Data     captchaDataPayload `json:"data"`
 }
 
-var verifySlots = make(chan struct{}, 16)
-var errInvalid = errors.New("invalid CAPTCHA response")
-var errUnavailable = errors.New("CAPTCHA provider unavailable")
+type captchaClientCacheKey struct {
+	proxyURL string
+	username string
+	password string
+}
+
+var (
+	verifySlots       = make(chan struct{}, 16)
+	errInvalid        = errors.New("invalid CAPTCHA response")
+	errUnavailable    = errors.New("CAPTCHA provider unavailable")
+	captchaClientsMu  sync.Mutex
+	captchaClientsMap = make(map[captchaClientCacheKey]*http.Client)
+)
 
 type verifyFailureRecord struct {
 	count    int
@@ -81,6 +98,39 @@ var (
 	verifyFailuresMu  sync.Mutex
 	verifyFailuresMap = make(map[string]verifyFailureRecord)
 )
+
+func cachedCaptchaClient(selected *config.OutboundProxy) (*http.Client, error) {
+	var key captchaClientCacheKey
+	if selected != nil {
+		key = captchaClientCacheKey{
+			proxyURL: strings.TrimSpace(selected.URL),
+			username: selected.Username,
+			password: selected.Password,
+		}
+	}
+	captchaClientsMu.Lock()
+	defer captchaClientsMu.Unlock()
+	if client, ok := captchaClientsMap[key]; ok {
+		return client, nil
+	}
+	transport := utils.DefaultTransport.Clone()
+	if err := outboundproxy.ConfigureTransport(transport, selected); err != nil {
+		return nil, err
+	}
+	securenet.HardenTransport(transport)
+	client := &http.Client{
+		Transport: transport,
+		Timeout:   10 * time.Second,
+		CheckRedirect: securenet.WrapCheckRedirect(func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}),
+	}
+	if len(captchaClientsMap) >= 16 {
+		clear(captchaClientsMap)
+	}
+	captchaClientsMap[key] = client
+	return client, nil
+}
 
 func isVerifyRateLimited(key string) bool {
 	if verifyGate.Allow(key) > 0 {
@@ -183,11 +233,16 @@ func SetupRoutes(router fiber.Router, state *core.AppState) {
 		value := state.Inner.Config.Load().Captcha
 		if value.Provider != "disabled" && id.Validate(c.Cookies(nonceCookie)) != nil {
 			c.Cookie(&fiber.Cookie{Name: nonceCookie, Value: id.New(), Path: "/", MaxAge: 600,
-				HTTPOnly: true, Secure: utils.IsHTTPSRequest(c), SameSite: "Lax"})
+				HTTPOnly: true, Secure: httpx.IsHTTPSRequest(c), SameSite: "Lax"})
 		}
 		c.Set(fiber.HeaderCacheControl, "no-store")
-		return c.JSON(fiber.Map{"provider": value.Provider, "site_key": value.SiteKey,
-			"scopes": value.Scopes, "friendly_region": value.FriendlyRegion})
+		return protohttp.Write(c, &pb.CaptchaConfigResponse{
+			Provider:       value.Provider,
+			SiteKey:        value.SiteKey,
+			Scopes:         pbconv.FromCaptchaScopes(value.Scopes),
+			FriendlyRegion: value.FriendlyRegion,
+			Enabled:        value.Provider != "disabled",
+		})
 	})
 	router.Post("/captcha/verify", func(c fiber.Ctx) error { return verifyBrowser(c, state, nil) })
 	router.Get("/captcha/widget", serveWidget)
@@ -195,11 +250,8 @@ func SetupRoutes(router fiber.Router, state *core.AppState) {
 
 func verifyBrowser(c fiber.Ctx, state *core.AppState, client *http.Client) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	var input captchaVerifyInput
-	if !c.Is("json") {
-		return failure(c, 415, "captcha_invalid", "")
-	}
-	if err := utils.ReadJSONLimited(c, &input, 32<<10); err != nil || len(input.Response) == 0 || len(input.Response) > maxResponseToken {
+	var input pb.CaptchaVerifyRequest
+	if err := protohttp.ReadLimit(c, &input, 32<<10); err != nil || len(input.Response) == 0 || len(input.Response) > maxResponseToken {
 		return failure(c, 400, "captcha_invalid", "")
 	}
 	cfg := state.Inner.Config.Load()
@@ -211,7 +263,7 @@ func verifyBrowser(c fiber.Ctx, state *core.AppState, client *http.Client) error
 	if binding == "" {
 		return failure(c, 400, "captcha_cookies_required", "")
 	}
-	ip := utils.ExtractIP(c, &cfg.Server)
+	ip := httpx.ExtractIP(c, &cfg.Server)
 	netKey := ratelimit.NetworkKey(ip)
 	if isVerifyRateLimited(netKey) {
 		return failure(c, fiber.StatusTooManyRequests, "captcha_rate_limited", "")
@@ -227,13 +279,10 @@ func verifyBrowser(c fiber.Ctx, state *core.AppState, client *http.Client) error
 		if err != nil {
 			return failure(c, fiber.StatusServiceUnavailable, "captcha_unavailable", "")
 		}
-		transport := utils.DefaultTransport.Clone()
-		if err := outboundproxy.ConfigureTransport(transport, selected); err != nil {
+		client, err = cachedCaptchaClient(selected)
+		if err != nil {
 			return failure(c, fiber.StatusServiceUnavailable, "captcha_unavailable", "")
 		}
-		client = &http.Client{Transport: transport, Timeout: 10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		defer client.CloseIdleConnections()
 	}
 	err := verifyToken(c.Context(), client, policy, cfg.Server.Domains, input.Scope, input.Response, ip)
 	if err != nil {
@@ -253,7 +302,7 @@ func verifyBrowser(c fiber.Ctx, state *core.AppState, client *http.Client) error
 		SessionHash: binding, ConfigHash: policy.PolicyHash(), ExpiresAt: now + approvalLifetime.Milliseconds()}, now) {
 		return failure(c, fiber.StatusServiceUnavailable, "captcha_unavailable", "")
 	}
-	return c.JSON(fiber.Map{"proof": proof, "expires_in": int(approvalLifetime.Seconds())})
+	return protohttp.Write(c, &pb.CaptchaVerifyResponse{Proof: proof, ExpiresIn: int32(approvalLifetime.Seconds())})
 }
 
 func verifyToken(ctx context.Context, client *http.Client, cfg config.CaptchaConfig, domains []string, scope, response, ip string) error {

@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
@@ -32,9 +32,10 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/mail"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 const passwordTestTOTP = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
@@ -95,7 +96,7 @@ func putTestPassword(t *testing.T, app *fiber.App, session string, payload *pb.U
 	if session != "" {
 		request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session})
 	}
-	response, err := app.Test(request)
+	response, err := app.Test(request, fiber.TestConfig{Timeout: 10 * time.Second})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = response.Body.Close() })
 	return response

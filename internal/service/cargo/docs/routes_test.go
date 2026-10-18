@@ -31,7 +31,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func writeTestTarGzDoc(t *testing.T, entries map[string]string) string {

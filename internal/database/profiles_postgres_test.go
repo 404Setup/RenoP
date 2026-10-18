@@ -29,6 +29,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
+	"renop/internal/database/drivercheck"
 )
 
 func newPostgresTestSchema(t *testing.T, prefix string) (string, *sql.DB, string) {
@@ -463,9 +464,9 @@ func TestPostgresDriverContract(t *testing.T) {
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	results, err := database.RunDriverCheck(context.Background(), db)
+	results, err := drivercheck.Run(context.Background(), db)
 	require.NoError(t, err)
-	require.Len(t, results, 19)
+	require.Len(t, results, 27)
 }
 
 func TestPostgresAccountRetirementCannotRestoreConcurrentCredentials(t *testing.T) {
@@ -530,4 +531,30 @@ func TestPostgresLegacyAuditMigration(t *testing.T) {
 	require.Equal(t, "preserved log", entries[0].Details)
 	require.Equal(t, "audit", entries[0].Kind)
 	require.Equal(t, "unknown", entries[0].Trigger)
+}
+
+func TestPostgresLegacyIdentifierPaddingMigration(t *testing.T) {
+	dsn, _, _ := newPostgresTestSchema(t, "renop_identifier_test")
+	db, err := database.InitDB(config.DatabaseConfig{Driver: "postgres", Dsn: dsn, MaxOpenConns: 2})
+	require.NoError(t, err)
+	require.NoError(t, db.SaveToken(&core.AccessToken{Name: "legacyid", Permissions: []string{"base"}}))
+	secret, err := core.GenerateAPITokenSecret()
+	require.NoError(t, err)
+	tokenID := id.New()
+	apiToken := &core.APIToken{ID: tokenID, Name: "legacy", Scopes: []string{core.APITokenScopeRepositoryRead}, CreatedAt: time.Now().UnixMilli()}
+	require.NoError(t, db.CreateAPIToken("legacyid", apiToken, core.HashAPITokenSecret(secret)))
+	_, err = db.Exec(`ALTER TABLE user_api_tokens ALTER COLUMN id TYPE CHAR(36)`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+	db, err = database.InitDB(config.DatabaseConfig{Driver: "postgres", Dsn: dsn, MaxOpenConns: 2})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	credential, err := db.GetAPITokenByHash(core.HashAPITokenSecret(secret), "legacyid")
+	require.NoError(t, err)
+	require.NotNil(t, credential)
+	require.Equal(t, tokenID, credential.Token.ID)
+	var columnType string
+	require.NoError(t, db.QueryRow(`SELECT data_type FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'user_api_tokens' AND column_name = 'id'`).Scan(&columnType))
+	require.Equal(t, "character varying", columnType)
 }

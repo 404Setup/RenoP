@@ -13,19 +13,20 @@ package auth
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/audit"
 	"renop/internal/utils"
-	"renop/internal/utils/secretcipher"
+	"renop/pkg/secretcipher"
+	"renop/pkg/securenet"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -59,7 +60,7 @@ func fetchOAuthAvatar(ctx context.Context, state *core.AppState, p config.OAuthP
 	u, _ := url.Parse(target)
 	userinfo, _ := url.Parse(p.UserInfoURL)
 	trustedOrigin := (p.Type == "custom" || p.Type == "gitlab") && u.Scheme == userinfo.Scheme && u.Host == userinfo.Host
-	addresses, err := net.DefaultResolver.LookupIP(ctx, "ip", u.Hostname())
+	addresses, err := securenet.LookupIP(ctx, u.Hostname())
 	if err != nil || len(addresses) == 0 || len(addresses) > 32 {
 		return nil, invalid
 	}
@@ -76,24 +77,11 @@ func fetchOAuthAvatar(ctx context.Context, state *core.AppState, p config.OAuthP
 	if err != nil {
 		return nil, invalid
 	}
-	defer client.CloseIdleConnections()
-	transport := client.Transport.(*http.Transport)
-	transport.TLSClientConfig.ServerName = u.Hostname()
-	port := u.Port()
-	if port == "" {
-		port = "443"
-		if u.Scheme == "http" {
-			port = "80"
-		}
-	}
-	host := u.Host
-	// Pin the destination for direct and proxied requests while retaining the original Host and TLS name.
-	u.Host = net.JoinHostPort(chosen.String(), port)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	pinnedCtx := securenet.WithPinnedIPs(ctx, u.Hostname(), chosen)
+	req, err := http.NewRequestWithContext(pinnedCtx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, invalid
 	}
-	req.Host = host
 	if oauthAvatarUsesToken(p, target) {
 		if token == "" || len(token) > 16384 || strings.ContainsAny(token, "\r\n\x00") {
 			return nil, invalid
@@ -152,7 +140,7 @@ func importRegistrationOAuthAvatar(c fiber.Ctx, state *core.AppState, profile *c
 		return false
 	}
 	audit.Log(state, &core.AuditLogEntry{Username: profile.Username, Operator: profile.Username, Action: audit.ActionProfileUpdate,
-		Details: "Updated profile avatar from OAuth provider " + p.ID, AuthMethod: "Registration", IP: utils.ExtractIP(c, &state.Inner.Config.Load().Server)})
+		Details: "Updated profile avatar from OAuth provider " + p.ID, AuthMethod: "Registration", IP: httpx.ExtractIP(c, &state.Inner.Config.Load().Server)})
 	return true
 }
 

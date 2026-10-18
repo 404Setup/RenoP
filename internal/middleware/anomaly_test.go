@@ -24,8 +24,8 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
-	"renop/internal/utils/ratelimit"
+	"renop/pkg/ratelimit"
+	"renop/pkg/testutil"
 
 	"github.com/stretchr/testify/require"
 )
@@ -153,7 +153,12 @@ func TestIPLimiterBoundsFreshEntries(t *testing.T) {
 func TestFrontendShellAndAssetPathClassification(t *testing.T) {
 	for _, requestPath := range []string{
 		"/", "/index.html", "/assets/app.js", "/js/main.js", "/css/app.css", "/svg/logo.svg",
-		"/user/alice", "/user/alice/edit", "/user/alice/npm", "/account/tickets", "/account/reviews", "/account/login", "/account/recovery", "/account/forgot-password",
+		"/user/alice", "/user/alice/edit", "/user/alice/settings", "/user/alice/settings/profile",
+		"/user/alice/settings/quotas", "/user/alice/settings/applications", "/user/alice/packages", "/user/alice/teams", "/user/alice/npm",
+		"/statistics", "/dashboard", "/dashboard/network", "/dashboard/statistics",
+		"/dashboard/traffic-cards", "/dashboard/traffic-cards/create", "/dashboard/traffic-cards/status", "/dashboard/traffic-cards/status/CARD123",
+		"/dashboard/traffic-logs", "/storage", "/database", "/users", "/repositories", "/settings", "/settings/server",
+		"/account/tickets", "/account/reviews", "/account/login", "/account/recovery", "/account/forgot-password",
 		"/account/teams", "/account/teams/core", "/account/maven-domains", "/account/maven-domains/com.example",
 	} {
 		if !isFrontendShellOrAssetPath(requestPath) {
@@ -163,6 +168,7 @@ func TestFrontendShellAndAssetPathClassification(t *testing.T) {
 	for _, requestPath := range []string{
 		"/api/tickets", "/v2/example/manifests/latest", "/repository/file.jar", "/account/unknown", "/account/login/extra", "/account/recovery/extra",
 		"/account/tickets/extra", "/account/reviews/extra", "/account/teams/core/extra", "/user/alice/unknown", "/user/alice/edit/extra",
+		"/user/alice/settings/profile/extra", "/dashboard/traffic-cards/status/CARD123/extra", "/dashboard/unknown",
 	} {
 		if isFrontendShellOrAssetPath(requestPath) {
 			t.Errorf("isFrontendShellOrAssetPath(%q) = true, want false", requestPath)
@@ -239,5 +245,29 @@ func TestAuthenticationFailureBanStartsAfterTenFailures(t *testing.T) {
 		if response.StatusCode != want {
 			t.Fatalf("attempt %d: status = %d, want %d", attempt, response.StatusCode, want)
 		}
+	}
+}
+
+func TestMaliciousDDoSRequestsDropped(t *testing.T) {
+	state := core.NewAppState()
+	state.Inner.Config.Store(config.DefaultConfig())
+	app := fiber.New()
+	app.Use(AnomalyMiddleware(state))
+	app.Post("/api/auth/login", func(c fiber.Ctx) error {
+		return c.SendStatus(fiber.StatusUnauthorized)
+	})
+	// Trigger 20 failures to reach DDoS threshold
+	for attempt := 1; attempt <= 20; attempt++ {
+		res, err := app.Test(httptest.NewRequest(http.MethodPost, "/api/auth/login", nil))
+		if err == nil {
+			_ = res.Body.Close()
+		}
+	}
+	// 21st request triggers c.Drop()
+	res, err := app.Test(httptest.NewRequest(http.MethodPost, "/api/auth/login", nil))
+	// In Fiber v3, c.Drop() immediately drops the socket; either an error is returned or EOF / 0 status
+	if err == nil && res != nil {
+		_ = res.Body.Close()
+		require.True(t, res.StatusCode == 0 || res.StatusCode == http.StatusForbidden)
 	}
 }

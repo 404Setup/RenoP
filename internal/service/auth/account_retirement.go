@@ -18,14 +18,12 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/token"
-	"renop/internal/utils"
-)
 
-type accountRetirementRequest struct {
-	Confirmation string `json:"confirmation"`
-}
+	"github.com/404Setup/RenoP/pkg/pb"
+)
 
 func setupAccountRetirementRoutes(router fiber.Router, state *core.AppState, opChan chan<- token.TokenOp) {
 	router.Get("/profile/retirement", func(c fiber.Ctx) error {
@@ -38,28 +36,33 @@ func setupAccountRetirementRoutes(router fiber.Router, state *core.AppState, opC
 			return c.Status(fiber.StatusInternalServerError).SendString("Failed to inspect account retirement")
 		}
 		c.Set(fiber.HeaderCacheControl, "no-store")
-		return c.JSON(plan)
+		return protohttp.Write(c, retirementPlanMessage(plan))
 	})
 	router.Delete("/profile/retirement", func(c fiber.Ctx) error {
 		user, err := requireAccountSession(c)
 		if err != nil {
 			return accountSessionError(c, err)
 		}
-		var request accountRetirementRequest
-		if err := utils.ReadJSONLimited(c, &request, 1024); err != nil ||
+		var request pb.AccountRetirementRequest
+		if err := protohttp.ReadLimit(c, &request, 1024); err != nil ||
 			strings.TrimSpace(request.Confirmation) != user.Username {
 			c.Set("X-Renop-Error-Code", "ACCOUNT_RETIREMENT_CONFIRMATION")
 			return c.Status(fiber.StatusBadRequest).SendString("Account retirement confirmation does not match")
 		}
 		username, operator, authMethod, sessionID, ip := audit.ExtractAuthDetails(c, state)
+		location, err := lookupLocation(c, state)
+		if err != nil {
+			return fiber.ErrServiceUnavailable
+		}
 		retiredAt := time.Now().UnixMilli()
-		if err := token.RetireAccountSync(state, opChan, user.Username, retiredAt); errors.Is(err, core.ErrAccountRetirementBusy) {
+		if err := token.RetireAccountWithErasureSync(state, opChan, user.Username, retiredAt, europeanCountry(location.Country)); errors.Is(err, core.ErrAccountRetirementBusy) {
 			plan, planErr := state.GetDB().GetAccountRetirementPlan(user.Username)
 			if planErr != nil {
 				return c.Status(fiber.StatusConflict).SendString("Account retirement prerequisites are not satisfied")
 			}
 			c.Set("X-Renop-Error-Code", "ACCOUNT_RETIREMENT_BLOCKED")
-			return c.Status(fiber.StatusConflict).JSON(plan)
+
+			return protohttp.WriteStatus(c, fiber.StatusConflict, retirementPlanMessage(plan))
 		} else if errors.Is(err, core.ErrAccountDeleted) {
 			c.Set("X-Renop-Error-Code", "ACCOUNT_DELETED")
 			return c.SendStatus(fiber.StatusConflict)
@@ -74,4 +77,19 @@ func setupAccountRetirementRoutes(router fiber.Router, state *core.AppState, opC
 		setSessionCookie(c, "", -1)
 		return c.SendStatus(fiber.StatusNoContent)
 	})
+}
+
+func retirementPlanMessage(plan *core.AccountRetirementPlan) *pb.AccountRetirementPlan {
+	return &pb.AccountRetirementPlan{Username: plan.Username, Eligible: plan.Eligible, ProtectedRole: plan.ProtectedRole,
+		SuperTeamOwnerCount: int32(plan.SuperTeamOwnerCount), MavenDomainOwnerCount: int32(plan.MavenDomainOwnerCount),
+		PackageOwnerCount: int32(plan.PackageOwnerCount), PendingReviewCount: int32(plan.PendingReviewCount)}
+}
+
+func europeanCountry(country string) bool {
+	switch strings.ToUpper(country) {
+	case "AD", "AL", "AT", "AX", "BA", "BE", "BG", "BY", "CH", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FO", "FR", "GB", "GG", "GI", "GR", "HR", "HU", "IE", "IM", "IS", "IT", "JE", "LI", "LT", "LU", "LV", "MC", "MD", "ME", "MK", "MT", "NL", "NO", "PL", "PT", "RO", "RS", "SE", "SI", "SK", "SM", "UA", "VA", "XK":
+		return true
+	default:
+		return false
+	}
 }

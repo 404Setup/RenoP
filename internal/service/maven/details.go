@@ -22,8 +22,8 @@ import (
 	"unicode/utf8"
 
 	"renop/internal/core"
-	"renop/internal/service/index"
 	"renop/internal/service/storage"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
 )
 

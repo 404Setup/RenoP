@@ -78,8 +78,9 @@ paquet.
 
 ## Authentification et autorisation
 
-Les clients npm acceptent Basic avec un mot de passe ou API Token, ou un API Token comme `_authToken`. Les scopes
-Bearer sont intersectés avec les droits actuels du compte et les cibles exactes de dépôt, paquet ou équipe. La
+Les clients npm utilisent Basic avec un jeton API comme mot de passe, ou un jeton API comme `_authToken`. Basic refuse
+les mots de passe de compte. Bearer sont intersectés avec les droits actuels du compte et les cibles exactes de dépôt,
+paquet ou équipe. La
 publication exige un paquet existant et L1 ; métadonnées et retrait exigent L2, l'équipe L3, propriété et suppression
 L4.
 

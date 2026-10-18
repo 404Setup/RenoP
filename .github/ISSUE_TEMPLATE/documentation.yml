@@ -1,0 +1,34 @@
+name: Documentation or Localization Issue
+description: Report inaccurate documentation, broken examples, API reference discrepancies, or translation errors.
+title: "[Docs]: "
+labels: [ "documentation" ]
+body:
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Mandatory Checks
+      description: You must confirm all three items before submitting this issue.
+      options:
+        - label: "I did not generate this issue entirely with AI, and I personally verified the discrepancy described below."
+          required: true
+        - label: "I have confirmed this issue is valid against the current documentation or locale catalogs."
+          required: true
+        - label: "I have searched existing open and closed issues and confirmed this has not already been reported."
+          required: true
+
+  - type: input
+    id: location
+    attributes:
+      label: Page URL, File Path, or Locale Key
+      description: Where is the issue located?
+      placeholder: "e.g. web/content/docs/en-US/deployment/reverse-proxy.md or key settings.mail.timeout in ja-JP"
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Issue & Suggested Correction
+      description: Explain what is inaccurate, missing, or mistranslated, and provide the corrected text or command.
+    validations:
+      required: true

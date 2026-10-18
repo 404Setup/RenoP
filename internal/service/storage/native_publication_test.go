@@ -21,8 +21,8 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
-	"renop/internal/testutil/tickettest"
+	"renop/internal/service/ticket/tickettest"
+	"renop/internal/storage/index"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"

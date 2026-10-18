@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 )
 
 func TestMaxStatusSnapshotsConstant(t *testing.T) {
@@ -95,7 +95,7 @@ func TestDiskStatsUsesFileIndexTotals(t *testing.T) {
 	lastDiskUpdateMutex.Lock()
 	lastDiskUpdate = time.Time{}
 	lastDiskUpdateMutex.Unlock()
-	storageDirty.Store(true)
+	storageClean.Store(false)
 
 	renopUsed, _, diskTotal := UpdateDiskStats(state)
 	if diskTotal == 0 {

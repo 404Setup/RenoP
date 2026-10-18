@@ -20,13 +20,17 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
 	"renop/internal/service/captcha"
 	"renop/internal/service/nativepkg"
-	"renop/internal/service/repositorygate"
 	"renop/internal/service/storage"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -148,7 +152,8 @@ func nativeAPIContext(c fiber.Ctx, state *core.AppState, mutation bool) (*config
 		if auth.CurrentCredentialKind(c) != "session" || auth.CurrentSessionToken(c) == "" || c.Cookies("renop_session") != auth.CurrentSessionToken(c) {
 			return nil, nil, nil, core.ErrNativePermission
 		}
-	} else if !strings.EqualFold(repo.Visibility, "PUBLIC") && !user.CheckReadPermission(repo.Name, c.Query("name"), repo.Visibility, c.Query("name") == "") {
+	} else if !strings.EqualFold(repo.Visibility, "PUBLIC") && !strings.EqualFold(repo.Visibility, "HIDDEN") &&
+		!user.CheckReadPermission(repo.Name, c.Query("name"), repo.Visibility, c.Query("name") == "") {
 		return nil, nil, nil, core.ErrNativePermission
 	}
 	c.Set(fiber.HeaderCacheControl, "private, no-store")
@@ -287,7 +292,7 @@ func mutateNativeResource(c fiber.Ctx, state *core.AppState) error {
 		return storage.NativeErrorResponse(c, err)
 	}
 	var request mutateNativeResourceRequest
-	if err := utils.ReadJSONLimited(c, &request, 72<<10); err != nil {
+	if err := httpx.ReadJSONLimited(c, &request, 72<<10); err != nil {
 		return storage.NativeErrorResponse(c, core.ErrNativeInvalid)
 	}
 	if !core.ValidNativeResourceName(request.Name) {
@@ -387,12 +392,9 @@ func deprecateNativeResource(c fiber.Ctx, state *core.AppState) error {
 	}
 	name := c.Query("name")
 	if name == "" {
-		type deprecatePackageBody struct {
-			Name string `json:"name"`
-		}
-		var body deprecatePackageBody
-		if utils.ReadJSONLimited(c, &body, 4096) == nil {
-			name = body.Name
+		var req pb.PackageDeprecateRequest
+		if err := protohttp.Read(c, &req); err == nil && req.Name != "" {
+			name = req.Name
 		}
 	}
 	if !core.ValidNativeResourceName(name) {
@@ -422,7 +424,7 @@ func deprecateNativeResource(c fiber.Ctx, state *core.AppState) error {
 		Action:     audit.ActionPackageDeprecate,
 		Details:    "Format: " + repo.Engine().Protocol + ", repository: " + repo.Name + ", package: " + name,
 	})
-	return c.JSON(fiber.Map{"ok": true})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }
 
 func setNativeResourceLock(c fiber.Ctx, state *core.AppState) error {
@@ -434,8 +436,8 @@ func setNativeResourceLock(c fiber.Ctx, state *core.AppState) error {
 	if user == nil || !user.CheckModeratePermission(repo.Name) || auth.CurrentCredentialKind(c) != "session" || session == "" || c.Cookies("renop_session") != session {
 		return storage.NativeErrorResponse(c, core.ErrResourceLockPermission)
 	}
-	var request core.ResourceLockRequest
-	if err := utils.ReadJSONLimited(c, &request, 4096); err != nil {
+	var request pb.ResourceLockRequest
+	if err := protohttp.Read(c, &request); err != nil {
 		return storage.NativeErrorResponse(c, core.ErrResourceLockInvalid)
 	}
 	if request.Name == "" {
@@ -477,7 +479,7 @@ func setNativeResourceLock(c fiber.Ctx, state *core.AppState) error {
 		Action:     action,
 		Details:    "Repository: " + repo.Name + ", format: " + repo.Engine().Protocol + ", name: " + request.Name + ", version: " + request.Version + ", reason: " + request.Reason,
 	})
-	return c.JSON(fiber.Map{"ok": true})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }
 
 type mutateNativeMemberRequest struct {
@@ -491,8 +493,8 @@ func mutateNativeMember(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return storage.NativeErrorResponse(c, err)
 	}
-	var request mutateNativeMemberRequest
-	if err := utils.ReadJSONLimited(c, &request, 2048); err != nil || request.Level == nil {
+	var request pb.NativeMemberMutateRequest
+	if err := protohttp.Read(c, &request); err != nil {
 		return storage.NativeErrorResponse(c, core.ErrNativeInvalid)
 	}
 	releaseResource := nativepkg.AcquireMutation(repo.Name, request.Name)
@@ -501,15 +503,15 @@ func mutateNativeMember(c fiber.Ctx, state *core.AppState) error {
 	if err := state.GetDB().EnsureResourceMutable(target, true); err != nil {
 		return storage.NativeErrorResponse(c, err)
 	}
-	if strings.EqualFold(user.Username, request.Username) && *request.Level >= 0 {
+	if strings.EqualFold(user.Username, request.Username) && request.Level >= 0 {
 		return storage.NativeErrorResponse(c, core.ErrNativePermission)
 	}
-	if err := db.SetNativeMember(repo.Name, request.Name, user.Username, request.Username, *request.Level, time.Now().UnixMilli()); err != nil {
+	if err := db.SetNativeMember(repo.Name, request.Name, user.Username, request.Username, int(request.Level), time.Now().UnixMilli()); err != nil {
 		if errors.Is(err, core.ErrAccountDeleted) {
 			err = core.ErrNativePermission
 		}
 		return storage.NativeErrorResponse(c, err)
 	}
 	logNativeMutation(c, state, "Membership updated for "+repo.Name+"/"+request.Name)
-	return c.JSON(fiber.Map{"ok": true})
+	return protohttp.Write(c, pb.StatusOkSuccess())
 }

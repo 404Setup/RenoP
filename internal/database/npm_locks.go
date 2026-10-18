@@ -1,7 +1,10 @@
 /*
  * Copyright (c) 2026 404Setup. All rights reserved.
- * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
- * If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
  * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
  */
 
@@ -36,10 +39,9 @@ func ensureNPMTagChangeTx(tx *Tx, repository, packageName, tag, version string) 
 // Full packuments repeat unchanged version metadata; only actual changes may violate a version lock.
 func ensureNPMPackumentLocksTx(tx *Tx, repository, packageName string, deprecations, tags map[string]string) error {
 	rows, err := tx.Query(`SELECT v.version, v.deprecated FROM npm_versions v
-		WHERE v.repository = ? AND v.package_name = ? AND EXISTS (
-		SELECT 1 FROM resource_locks l WHERE l.package_id = ? AND `+
-		resourceLockVersionColumn("npm", "l.version")+` = `+resourceLockVersionColumn("npm", "v.version")+`)`,
-		repository, packageName, packageDeprecationID("npm", repository, packageName))
+		INNER JOIN (SELECT DISTINCT LOWER(version) AS version FROM resource_locks WHERE package_id = ?) l
+		ON l.version = LOWER(v.version) WHERE v.repository = ? AND v.package_name = ?`,
+		packageDeprecationID("npm", repository, packageName), repository, packageName)
 	if err != nil {
 		return err
 	}

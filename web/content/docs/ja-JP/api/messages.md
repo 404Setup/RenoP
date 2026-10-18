@@ -7,8 +7,11 @@ description: アカウント通知、未読数、ワークフロー操作、管�
 
 # メッセージセンター API
 
-すべてのルートで認証が必要です。レスポンスは既定で protobuf を使用し、キャッシュされません。API Token は
+すべてのルートで認証が必要です。成功応答はバイナリ protobuf を使用し、キャッシュされません。API Token は
 `messages:read` が必要で、管理者送信には `admin:notifications` と管理者ロールも必要です。
+
+成功応答は `application/x-protobuf` のバイナリ protobuf です。通知作成にはバイナリの
+`SendNotificationRequest` を送信します。以下の JSON 例は復号後のフィールドであり、通信形式ではありません。
 
 ## メッセージの一覧と消去
 

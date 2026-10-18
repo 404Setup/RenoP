@@ -90,7 +90,8 @@ spec:
 
 ## Build locally
 
-Use the repository’s custom Go runtime, Node.js 24, pnpm, and protoc. Prepare sources once, then compile each container
+Use the repository’s custom Go runtime, Node.js 26+, the pinned pnpm version, and protoc. Prepare sources once, then
+compile each container
 architecture. The Dockerfile packages binaries from `container-bin/<arch>/renop`; it does not download an unrelated
 executable or rebuild with a different Go toolchain.
 

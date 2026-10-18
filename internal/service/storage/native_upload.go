@@ -12,86 +12,20 @@ package storage
 
 import (
 	"errors"
-	"io"
 	"os"
-	"path"
 	"path/filepath"
-	"strings"
 
 	"renop/internal/config"
-	"renop/internal/service/nativepkg/apk"
-	"renop/internal/service/nativepkg/apt"
-	"renop/internal/service/nativepkg/conda"
-	"renop/internal/service/nativepkg/rpm"
-
-	"github.com/goccy/go-json"
 )
 
 var ErrNativePackageInvalid = errors.New("native package metadata is invalid")
-
-type nativePackageParser struct {
-	accepts func(string) bool
-	parse   func(io.ReaderAt, int64, string) ([]byte, error)
-}
-
-var nativePackageParsers = map[string]nativePackageParser{
-	config.RepositoryFormatConda: {
-		accepts: func(name string) bool {
-			return strings.HasSuffix(name, ".conda") || strings.HasSuffix(name, ".tar.bz2")
-		},
-		parse: func(reader io.ReaderAt, size int64, relative string) ([]byte, error) {
-			parts := strings.Split(relative, "/")
-			if len(parts) != 2 {
-				return nil, ErrNativePackageInvalid
-			}
-			pkg, err := conda.ReadPackage(reader, size, path.Base(relative))
-			if err != nil {
-				return nil, err
-			}
-			if _, err := conda.Repodata(parts[0], []*conda.Package{pkg}); err != nil {
-				return nil, err
-			}
-			return json.MarshalOf(pkg)
-		},
-	},
-	config.RepositoryFormatAPK: {
-		accepts: func(name string) bool { return strings.HasSuffix(name, ".apk") },
-		parse: func(reader io.ReaderAt, size int64, relative string) ([]byte, error) {
-			pkg, err := apk.ReadPackage(reader, size, path.Base(relative))
-			if err != nil {
-				return nil, err
-			}
-			return json.MarshalOf(pkg)
-		},
-	},
-	config.RepositoryFormatAPT: {
-		accepts: func(name string) bool { return strings.HasSuffix(name, ".deb") },
-		parse: func(reader io.ReaderAt, size int64, relative string) ([]byte, error) {
-			pkg, err := apt.ReadPackage(reader, size, relative)
-			if err != nil {
-				return nil, err
-			}
-			return json.MarshalOf(pkg)
-		},
-	},
-	config.RepositoryFormatRPM: {
-		accepts: func(name string) bool { return strings.HasSuffix(name, ".rpm") },
-		parse: func(reader io.ReaderAt, size int64, relative string) ([]byte, error) {
-			pkg, err := rpm.ReadPackage(reader, size, relative)
-			if err != nil {
-				return nil, err
-			}
-			return json.MarshalOf(pkg)
-		},
-	},
-}
 
 // prepareNativePackage validates archive metadata before replacing any installed
 // bytes. Uploaded indexes and signatures are opaque and are never rewritten.
 func prepareNativePackage(repo *config.Repository, relativePath, staged string) ([]byte, error) {
 	relativePath = filepath.ToSlash(relativePath)
-	parser, exists := nativePackageParsers[repo.Engine().Protocol]
-	if !exists || !parser.accepts(relativePath) {
+	proto, exists := LookupProtocolByRepo(repo)
+	if !exists || proto.NativeParser == nil || !proto.NativeParser.Accepts(relativePath) {
 		return nil, nil
 	}
 	file, err := os.Open(staged)
@@ -103,7 +37,7 @@ func prepareNativePackage(repo *config.Repository, relativePath, staged string) 
 	if err != nil {
 		return nil, err
 	}
-	data, err := parser.parse(file, info.Size(), relativePath)
+	data, err := proto.NativeParser.Parse(file, info.Size(), relativePath)
 	if err != nil || len(data) > 1<<20 {
 		return nil, ErrNativePackageInvalid
 	}

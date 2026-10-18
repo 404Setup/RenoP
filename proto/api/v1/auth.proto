@@ -1,0 +1,349 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+import "api/v1/account.proto";
+
+message LoginRequest {
+  string name = 1;
+  string secret = 2;
+  string encrypted_secret = 3;
+}
+
+message LoginPublicKeyResponse {
+  string public_key = 1;
+  string algorithm = 2;
+}
+
+message EmailLoginStatusResponse {
+  bool enabled = 1;
+}
+
+message EmailLoginRequest {
+  string email = 1;
+}
+
+message EmailLoginConfirmRequest {
+  string email = 1;
+  string code = 2;
+}
+
+message UpdatePasswordRequest {
+  string new_password = 1;
+  // Empty only when the account has no second factor; otherwise totp, passkey, or email.
+  string factor = 2;
+  string totp_code = 3;
+  string challenge_id = 4;
+  // The browser WebAuthn assertion encoded as UTF-8 JSON.
+  bytes passkey_credential = 5;
+  string email_code = 6;
+}
+
+message GenerateTokenResponse {
+  string token = 1;
+}
+
+message SecurityVerificationRequest {
+  string factor = 1;
+  string totp_code = 2;
+  string challenge_id = 3;
+  bytes passkey_credential = 4;
+  string method = 5;
+  string path = 6;
+  bytes request_body = 7;
+}
+
+message SecurityVerificationResponse {
+  string verification_id = 1;
+}
+
+message SecurityPasskeyResponse {
+  string challenge_id = 1;
+  bytes options = 2;
+  int64 expires_at = 3;
+}
+
+message CreateAccessTokenRequest {
+  repeated string permissions = 1;
+  optional string new_name = 2;
+  optional string secret = 3;
+  bool is_create = 4;
+  optional string nickname = 5;
+}
+
+message CreateAccessTokenResponse {
+  AccessTokenDto access_token = 1;
+  string secret = 2;
+}
+
+message LogoutResponse {
+  bool local_revoked = 1;
+  string provider = 2;
+  // revoked, failed, unavailable, or unsupported; local logout is independent of provider availability.
+  string provider_status = 3;
+}
+
+// OAuth-only providers or trusted webhook adapters sign these exact bytes with HMAC-SHA256.
+message ProviderRevocationRequest {
+  string event_id = 1;
+  string subject = 2;
+  string session_id = 3;
+  int64 issued_at = 4;
+  string issuer = 5;
+}
+
+message OAuthClaims {
+  string subject = 1;
+  string username = 2;
+  string name = 3;
+  string email = 4;
+  string email_verified = 5;
+  string avatar = 6;
+}
+
+message OAuthProviderSettings {
+  string id = 1;
+  string type = 2;
+  string name = 3;
+  bool enabled = 4;
+  string client_id = 5;
+  string client_secret = 6;
+  string callback_url = 7;
+  string tenant = 8;
+  string base_url = 9;
+  string site = 10;
+  string api_key = 11;
+  string authorize_url = 12;
+  string token_url = 13;
+  string userinfo_url = 14;
+  string issuer = 15;
+  string jwks_url = 16;
+  string scopes = 17;
+  string token_auth = 18;
+  bool disable_pkce = 19;
+  OAuthClaims claims = 20;
+  bool client_secret_configured = 21;
+  bool api_key_configured = 22;
+  bool clear_client_secret = 23;
+  bool clear_api_key = 24;
+  string revocation_url = 25;
+  string revocation_secret = 26;
+  bool revocation_secret_configured = 27;
+  bool clear_revocation_secret = 28;
+  string perms = 29;
+  string logout_url = 30;
+  bool reuse_authorization = 31;
+}
+
+message OAuthSettings {
+  repeated OAuthProviderSettings providers = 1;
+  repeated OAuthProviderSettings presets = 2;
+  bool replace_providers = 3;
+}
+
+message PublicOAuthProvider {
+  string id = 1;
+  string name = 2;
+  string type = 3;
+  bool can_revoke = 4;
+}
+
+message PublicOAuthProviders {
+  repeated PublicOAuthProvider providers = 1;
+}
+
+message OAuthProfileStatus {
+  string id = 1;
+  string name = 2;
+  string type = 3;
+  string login = 4;
+  bool configured = 5;
+  bool linked = 6;
+  bool can_disconnect = 7;
+  bool can_verify_email = 8;
+  bool can_import_avatar = 9;
+  int64 authorized_at = 10;
+  int32 principal_count = 11;
+  bool can_revoke = 12;
+}
+
+message OAuthProfileProviders {
+  repeated OAuthProfileStatus providers = 1;
+}
+
+message LoginApprovalRequest {
+  string account = 1;
+  string challenge = 2;
+  bool allow = 3;
+}
+
+message IPQueryResponse {
+  string ip = 1;
+  string country = 2;
+  string country_code = 3;
+  string region = 4;
+  string city = 5;
+  string isp = 6;
+  string source = 7;
+  string vendor = 8;
+  bool proxy = 9;
+  bool abuse = 10;
+  bool hosting = 11;
+  string network = 12;
+  uint32 asn = 13;
+  double latitude = 14;
+  double longitude = 15;
+  bool coordinates = 16;
+  string district = 17;
+}
+
+message LoginSecurityAddress {
+  IPQueryResponse location = 1;
+  int32 successful_days = 2;
+  int64 last_seen = 3;
+  bool common = 4;
+}
+
+message LoginSecurityStatus {
+  repeated LoginSecurityAddress addresses = 1;
+  bool proxy_observed = 2;
+  int32 approved_devices = 3;
+  int32 pending_challenges = 4;
+  repeated IPQueryResponse inferred_real_locations = 5;
+}
+
+message MFAChallengeResponse {
+  bool totp = 1;
+  bool passkey = 2;
+  int64 expires_at = 3;
+}
+
+message MFAVerifyTOTPRequest {
+  string code = 1;
+}
+
+message MFAPasskeyBeginResponse {
+  bytes options = 1;
+}
+
+message MFAPasskeyFinishRequest {
+  bytes credential = 1;
+}
+
+message TOTPSetupResponse {
+  string id = 1;
+  string secret = 2;
+  string uri = 3;
+  string qr_data_url = 4;
+  int64 expires_at = 5;
+}
+
+message TOTPConfirmRequest {
+  string id = 1;
+  string code = 2;
+}
+
+message UpdateMFASettingsRequest {
+  optional bool passkey_second_factor = 1;
+  optional bool totp_enabled = 2;
+}
+
+message PreviousPrimaryEmail {
+  string email = 1;
+  int64 expires_at = 2;
+}
+
+message AccountSecurityResponse {
+  string email = 1;
+  repeated PreviousPrimaryEmail previous_primary_emails = 2;
+  repeated string email_aliases = 3;
+  int64 security_hold_until = 4;
+  int64 recovery_generated_at = 5;
+  int32 recovery_code_count = 6;
+  int32 recovery_codes_remaining = 7;
+  int32 fido_device_count = 8;
+  int32 oauth_identity_count = 9;
+  bool totp_enabled = 10;
+  bool passkey_second_factor = 11;
+  bool email_verification_required = 12;
+  bool password_login_enabled = 13;
+  bool password_configured = 14;
+  bool github_linked = 15;
+  bool can_disable_password_login = 16;
+}
+
+message CaptchaConfigResponse {
+  string provider = 1;
+  string site_key = 2;
+  string mode = 3;
+  bool enabled = 4;
+  map<string, bool> scopes = 5;
+  string friendly_region = 6;
+}
+
+message CaptchaVerifyRequest {
+  string scope = 1;
+  string provider = 2;
+  string site_key = 3;
+  string response = 4;
+}
+
+message CaptchaVerifyResponse {
+  string proof = 1;
+  int32 expires_in = 2;
+}
+
+message PasswordResetStatusResponse {
+  bool enabled = 1;
+}
+
+message PasswordResetRequest {
+  string email = 1;
+}
+
+message PasswordResetConfirmRequest {
+  string email = 1;
+  string code = 2;
+  string new_password = 3;
+}
+
+message PasswordResetConfirmResponse {
+  string status = 1;
+  string username = 2;
+}
+
+message UpdatePrivateEmailRequest {
+  string email = 1;
+  bool alias = 2;
+}
+
+message DeleteEmailAliasRequest {
+  string email = 1;
+}
+
+message UpdatePasswordLoginRequest {
+  bool enabled = 1;
+}
+
+message GenerateRecoveryCodesResponse {
+  repeated string codes = 1;
+  AccountSecurityResponse security = 2;
+}
+
+message AccountRecoveryRequest {
+  string identifier = 1;
+  repeated string codes = 2;
+  string new_password = 3;
+}
+
+message AccountRecoveryResponse {
+  string status = 1;
+  string username = 2;
+}
+
+message RegistrationStatusResponse {
+  bool enabled = 1;
+  bool email_required = 2;
+}

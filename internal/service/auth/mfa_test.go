@@ -22,13 +22,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/testutil"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/internal/httpx/protohttp"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
@@ -60,17 +61,25 @@ func TestMFASetupLoginReplayAndPolicyBoundaries(t *testing.T) {
 	app.Use(AuthMiddleware(state))
 	SetupAuthRoutes(app.Group("/api"), state, nil)
 	request := func(method, path string, body any, cookies ...*http.Cookie) *http.Response {
-		data, err := json.MarshalOf(body)
-		require.NoError(t, err)
+		var data []byte
+		var err error
 		contentType := "application/json"
-		if path == "/api/auth/login" {
+		if msg, ok := body.(proto.Message); ok {
+			data, err = proto.Marshal(msg)
+			require.NoError(t, err)
+			contentType = protohttp.ContentType
+		} else if path == "/api/auth/login" {
 			data, err = proto.Marshal(&pb.LoginRequest{Name: "alice", Secret: "test-password"})
 			require.NoError(t, err)
 			contentType = protohttp.ContentType
+		} else if body != nil {
+			data, err = json.MarshalOf(body)
+			require.NoError(t, err)
 		}
 		req := httptest.NewRequest(method, path, bytes.NewReader(data))
 		req.Header.Set("X-Renop-Legal-Revision", cfg.Legal.Revision())
 		req.Header.Set("Content-Type", contentType)
+		req.Header.Set("Accept", protohttp.ContentType+", application/json")
 		for _, cookie := range cookies {
 			req.AddCookie(cookie)
 		}
@@ -96,25 +105,28 @@ func TestMFASetupLoginReplayAndPolicyBoundaries(t *testing.T) {
 	session := cookieNamed(initial, sessionCookieName)
 	other := login()
 	otherSession := cookieNamed(other, sessionCookieName)
-	begin := request("POST", "/api/auth/profile/mfa/totp/begin", map[string]any{}, session)
+	begin := request("POST", "/api/auth/profile/mfa/totp/begin", nil, session)
 	require.Equal(t, 200, begin.StatusCode)
-	var setup struct{ ID, Secret, URI, QR string }
-	require.NoError(t, json.NewDecoder(begin.Body).Decode(&setup))
+	var setup pb.TOTPSetupResponse
+	setupBytes, err := io.ReadAll(begin.Body)
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(setupBytes, &setup))
 	require.Len(t, setup.Secret, 32)
-	require.Contains(t, setup.URI, "otpauth://totp/")
-	require.Contains(t, setup.URI, "digits=6")
-	png, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(setup.QR, "data:image/png;base64,"))
+	require.Contains(t, setup.Uri, "otpauth://totp/")
+	require.Contains(t, setup.Uri, "digits=6")
+	png, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(setup.QrDataUrl, "data:image/png;base64,"))
 	require.NoError(t, err)
 	require.True(t, bytes.HasPrefix(png, []byte("\x89PNG\r\n\x1a\n")))
-	wrong := request("POST", "/api/auth/profile/mfa/totp/confirm", map[string]string{"id": setup.ID, "code": "bad"}, session)
+	wrong := request("POST", "/api/auth/profile/mfa/totp/confirm", &pb.TOTPConfirmRequest{Id: setup.Id, Code: "bad"}, session)
 	require.Equal(t, 400, wrong.StatusCode)
 	step := time.Now().Unix() / 30
-	confirmed := request("POST", "/api/auth/profile/mfa/totp/confirm", map[string]string{"id": setup.ID, "code": core.TOTPCode(setup.Secret, step-1)}, session)
+	confirmed := request("POST", "/api/auth/profile/mfa/totp/confirm", &pb.TOTPConfirmRequest{Id: setup.Id, Code: core.TOTPCode(setup.Secret, step-1)}, session)
 	require.Equal(t, 200, confirmed.StatusCode)
-	body, err := io.ReadAll(confirmed.Body)
+	var sec pb.AccountSecurityResponse
+	confirmedBytes, err := io.ReadAll(confirmed.Body)
 	require.NoError(t, err)
-	require.NotContains(t, string(body), setup.Secret)
-	require.Contains(t, string(body), `"totp_enabled":true`)
+	require.NoError(t, proto.Unmarshal(confirmedBytes, &sec))
+	require.True(t, sec.TotpEnabled)
 	mfa, err := db.GetMFAState("alice")
 	require.NoError(t, err)
 	require.NotContains(t, mfa.Secret, setup.Secret)
@@ -142,32 +154,48 @@ func TestMFASetupLoginReplayAndPolicyBoundaries(t *testing.T) {
 		require.NotEqual(t, sessionCookieName, cookie.Name)
 	}
 	require.Equal(t, 401, request("GET", "/api/auth/me", nil, challengeCookie).StatusCode)
-	require.Equal(t, 200, request("GET", "/api/auth/mfa", nil, challengeCookie).StatusCode)
-	verified := request("POST", "/api/auth/mfa/totp", map[string]string{"code": core.TOTPCode(setup.Secret, step)}, challengeCookie)
+	mfaCheck := request("GET", "/api/auth/mfa", nil, challengeCookie)
+	require.Equal(t, 200, mfaCheck.StatusCode)
+	var chal pb.MFAChallengeResponse
+	mfaCheckBytes, err := io.ReadAll(mfaCheck.Body)
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(mfaCheckBytes, &chal))
+	require.True(t, chal.Totp)
+	verified := request("POST", "/api/auth/mfa/totp", &pb.MFAVerifyTOTPRequest{Code: core.TOTPCode(setup.Secret, step)}, challengeCookie)
 	require.Equal(t, 200, verified.StatusCode)
 	verifiedCookie := cookieNamed(verified, sessionCookieName)
 	require.Equal(t, 200, request("GET", "/api/auth/me", nil, verifiedCookie).StatusCode)
-	require.Equal(t, 400, request("POST", "/api/auth/mfa/totp", map[string]string{"code": core.TOTPCode(setup.Secret, step)}, challengeCookie).StatusCode)
+	require.Equal(t, 400, request("POST", "/api/auth/mfa/totp", &pb.MFAVerifyTOTPRequest{Code: core.TOTPCode(setup.Secret, step)}, challengeCookie).StatusCode)
 	secondChallenge := cookieNamed(login(), mfaCookieName)
-	require.Equal(t, 400, request("POST", "/api/auth/mfa/totp", map[string]string{"code": core.TOTPCode(setup.Secret, step)}, secondChallenge).StatusCode)
+	require.Equal(t, 400, request("POST", "/api/auth/mfa/totp", &pb.MFAVerifyTOTPRequest{Code: core.TOTPCode(setup.Secret, step)}, secondChallenge).StatusCode)
 	for range 4 {
-		require.Equal(t, 400, request("POST", "/api/auth/mfa/totp", map[string]string{"code": "invalid"}, secondChallenge).StatusCode)
+		require.Equal(t, 400, request("POST", "/api/auth/mfa/totp", &pb.MFAVerifyTOTPRequest{Code: "invalid"}, secondChallenge).StatusCode)
 	}
 	freshChallenge := cookieNamed(login(), mfaCookieName)
-	require.Equal(t, 400, request("POST", "/api/auth/mfa/totp", map[string]string{"code": core.TOTPCode(setup.Secret, step+1)}, freshChallenge).StatusCode)
-	removed := request("PUT", "/api/auth/profile/mfa", map[string]bool{"totp_enabled": false}, verifiedCookie)
+	require.Equal(t, 400, request("POST", "/api/auth/mfa/totp", &pb.MFAVerifyTOTPRequest{Code: core.TOTPCode(setup.Secret, step+1)}, freshChallenge).StatusCode)
+	falseVal := false
+	removedMsg := &pb.UpdateMFASettingsRequest{TotpEnabled: &falseVal}
+	removedBody, _ := proto.Marshal(removedMsg)
+	grant := putTestSecurityGrant(t, state, verifiedCookie.Value, http.MethodPut, "/api/auth/profile/mfa", removedBody)
+	removal := httptest.NewRequest(http.MethodPut, "/api/auth/profile/mfa", bytes.NewReader(removedBody))
+	removal.Header.Set(fiber.HeaderContentType, protohttp.ContentType)
+	removal.Header.Set(securityVerificationHeader, grant)
+	removal.AddCookie(verifiedCookie)
+	removed, err := app.Test(removal)
+	require.NoError(t, err)
 	require.Equal(t, 200, removed.StatusCode)
-	require.Equal(t, 400, request("POST", "/api/auth/mfa/totp", map[string]string{"code": core.TOTPCode(setup.Secret, step+1)}, freshChallenge).StatusCode)
+	require.Equal(t, 400, request("POST", "/api/auth/mfa/totp", &pb.MFAVerifyTOTPRequest{Code: core.TOTPCode(setup.Secret, step+1)}, freshChallenge).StatusCode)
 	require.Equal(t, 200, login().StatusCode)
 	oldSession, err := db.GetSession(verifiedCookie.Value)
 	require.NoError(t, err)
 	require.NotNil(t, oldSession)
 	oldSession.CreatedAt = time.Now().Add(-6 * time.Minute).UnixMilli()
 	require.NoError(t, db.SaveSession(oldSession, verifiedCookie.Value))
-	denied := request("POST", "/api/auth/profile/mfa/totp/begin", map[string]any{}, verifiedCookie)
+	denied := request("POST", "/api/auth/profile/mfa/totp/begin", nil, verifiedCookie)
 	require.Equal(t, 403, denied.StatusCode)
 	require.Equal(t, "MFA_REAUTH_REQUIRED", denied.Header.Get("X-Renop-Error-Code"))
-	require.Equal(t, 401, request("POST", "/api/auth/profile/mfa/totp/begin", map[string]any{}).StatusCode)
+	require.Equal(t, 401, request("POST", "/api/auth/profile/mfa/totp/begin", nil).StatusCode)
+
 }
 
 func TestMFACounterIsAtomicAndRejectsStaleSessions(t *testing.T) {

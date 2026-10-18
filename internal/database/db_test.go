@@ -24,7 +24,8 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/internal/database/drivercheck"
+	"renop/pkg/testutil"
 )
 
 func TestDialects(t *testing.T) {
@@ -239,7 +240,7 @@ func TestInitDB_SQLite(t *testing.T) {
 		// Test DeleteUserSessionByPublicID and DeleteOtherUserSessions
 		sess2 := &core.Session{PublicID: "pub2", Username: "user1", IP: "127.0.0.1", CreatedAt: now, LoginMethod: "password"}
 		sess2.LastActive.Store(now)
-		sess3 := &core.Session{PublicID: "pub3", Username: "user1", IP: "127.0.0.1", CreatedAt: now, LoginMethod: "fido"}
+		sess3 := &core.Session{Environment: "trusted-environment", PublicID: "pub3", Username: "user1", IP: "127.0.0.1", CreatedAt: now, LoginMethod: "fido"}
 		sess3.LastActive.Store(now)
 
 		require.NoError(t, db.SaveSession(sess2, "token_pub2"))
@@ -256,6 +257,7 @@ func TestInitDB_SQLite(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Len(t, activeSesses, 1)
 		assert.Equal(t, "fido", activeSesses[0].LoginMethod)
+		assert.Equal(t, "trusted-environment", activeSesses[0].Environment)
 
 		require.NoError(t, db.UpdateSessionsUsername("user1", "user2"))
 		user2Sessions, err := db.ListUserSessions("user2", "")
@@ -419,7 +421,7 @@ func TestSQLiteDriverContract(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	db.UseRemoteCache(testutil.RemoteCache(t))
-	results, err := database.RunDriverCheck(context.Background(), db)
+	results, err := drivercheck.Run(context.Background(), db)
 	require.NoError(t, err)
-	require.Len(t, results, 24)
+	require.Len(t, results, 27)
 }

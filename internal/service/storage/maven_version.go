@@ -21,8 +21,8 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/repositorygate"
 	"renop/internal/service/status"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
 )
 

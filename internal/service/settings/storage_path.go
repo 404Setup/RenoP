@@ -17,8 +17,8 @@ import (
 	"strings"
 
 	"renop/internal/core"
-	"renop/internal/service/index"
 	"renop/internal/service/maven/javadocs"
+	"renop/internal/storage/index"
 )
 
 func normalizeStoragePath(p string) string {

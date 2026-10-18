@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+// MailReceipt represents a durable receipt returned by manual mail endpoints.
+message MailReceipt {
+  string id = 1;
+  string status = 2;
+  string ticket = 3;
+}
+
+message SendNotificationRequest {
+  repeated string recipients = 1;
+  bool all = 2;
+  string severity = 3;
+  string title = 4;
+  string body = 5;
+  // Empty delivers to every credential of the recipient. Otherwise requires exactly one recipient.
+  string session_id = 6;
+}
+
+message SendNotificationResponse {
+  bool ok = 1;
+  int64 sent = 2;
+}

@@ -15,16 +15,20 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"renop/internal/configstore"
 	"renop/internal/core"
-	"renop/internal/utils"
-	"renop/internal/utils/secretcipher"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
+	"renop/pkg/secretcipher"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/gofiber/fiber/v3"
@@ -231,35 +235,52 @@ func prepareBrowserLogin(c fiber.Ctx, state *core.AppState, username, method, ex
 		}
 		return mfa.Snapshot, nil
 	}
-	if method == "fido" || method == "github" || strings.HasPrefix(method, "oauth:") {
+	if method == "fido" || method == "github" || strings.HasPrefix(method, "oauth:") || method == "email_code" {
 		return mfa.Snapshot, nil
 	}
 	if !mfa.Enabled() {
 		return mfa.Snapshot, nil
 	}
 	cfg := state.Inner.Config.Load()
-	ip := utils.ExtractIP(c, &cfg.Server)
+	ip := httpx.ExtractIP(c, &cfg.Server)
 	ua := c.Get(fiber.HeaderUserAgent, "Unknown")
 	if err := mfaLimiter.checkAndRecord(ip, ua, username, time.Now()); err != nil {
 		return "", err
 	}
 	credentialID, _ := c.Locals("verified_fido_credential").([]byte)
 	oauthProof, _ := c.Locals("oauth_session_proof").(*oauthSessionProof)
-	id, err := storeMFAChallenge(&mfaChallenge{state: state, username: username, method: method,
-		snapshot: mfa.Snapshot, revision: mfa.Revision, credentialID: bytes.Clone(credentialID), oauth: oauthProof})
+	challenge := &mfaChallenge{state: state, username: username, method: method,
+		snapshot: mfa.Snapshot, revision: mfa.Revision, credentialID: bytes.Clone(credentialID), oauth: oauthProof}
+	id, err := storeMFAChallenge(challenge)
 	if err != nil {
 		return "", err
 	}
 	mfaCookie(c, id)
+	c.Locals("mfa_challenge_status", fiber.Map{
+		"totp":       mfa.Secret != "",
+		"passkey":    mfa.Passkey && method != "fido",
+		"expires_at": challenge.createdAt.Add(mfaTTL).UnixMilli(),
+	})
 	return "", errMFARequired
 }
 
 func mfaError(c fiber.Ctx, err error) error {
+	return writeMFAError(c, err, false)
+}
+
+func securityMFAError(c fiber.Ctx, err error) error {
+	return writeMFAError(c, err, true)
+}
+
+func writeMFAError(c fiber.Ctx, err error, binaryResponse bool) error {
 	setPrivateResponseHeaders(c)
 	if rateLimited, ok := errors.AsType[*ErrMFADeviceRateLimited](err); ok {
 		timeStr := rateLimited.ResetTime.Format("15:04")
 		c.Set("X-Renop-Error-Code", "MFA_DEVICE_RATE_LIMITED")
 		c.Set("X-Renop-Rate-Limit-Time", timeStr)
+		if binaryResponse {
+			return protohttp.WriteStatus(c, fiber.StatusTooManyRequests, &pb.ErrorMessage{Error: "MFA_DEVICE_RATE_LIMITED"})
+		}
 		return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{
 			"error":   "MFA_DEVICE_RATE_LIMITED",
 			"time":    timeStr,
@@ -268,6 +289,8 @@ func mfaError(c fiber.Ctx, err error) error {
 	}
 	status, code := 500, "MFA_UNAVAILABLE"
 	switch {
+	case errors.Is(err, errLoginApprovalRequired):
+		status, code = 403, "LOGIN_APPROVAL_REQUIRED"
 	case errors.Is(err, core.ErrSecurityHold):
 		status, code = 409, "ACCOUNT_SECURITY_HOLD"
 	case errors.Is(err, errMFARequired):
@@ -289,5 +312,27 @@ func mfaError(c fiber.Ctx, err error) error {
 		status, code = 403, accountCode
 	}
 	c.Set("X-Renop-Error-Code", code)
+	if strings.Contains(c.Get(fiber.HeaderAccept), "application/x-protobuf") || binaryResponse {
+		if code == "MFA_REQUIRED" {
+			if challengeStatus, ok := c.Locals("mfa_challenge_status").(fiber.Map); ok && challengeStatus != nil {
+				totp, _ := challengeStatus["totp"].(bool)
+				passkey, _ := challengeStatus["passkey"].(bool)
+				expiresAt, _ := challengeStatus["expires_at"].(int64)
+				return protohttp.WriteStatus(c, status, &pb.MFAChallengeResponse{
+					Totp:      totp,
+					Passkey:   passkey,
+					ExpiresAt: expiresAt,
+				})
+			}
+		}
+		return protohttp.WriteStatus(c, status, &pb.ErrorMessage{Error: code})
+	}
+	if code == "MFA_REQUIRED" {
+		if challengeStatus, ok := c.Locals("mfa_challenge_status").(fiber.Map); ok && challengeStatus != nil {
+			body := fiber.Map{"error": code}
+			maps.Copy(body, challengeStatus)
+			return c.Status(status).JSON(body)
+		}
+	}
 	return c.Status(status).JSON(fiber.Map{"error": code})
 }

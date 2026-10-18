@@ -7,8 +7,10 @@ description: Connexions SQLite, MySQL, PostgreSQL et ClickHouse et paramètres d
 
 # Configuration de la base de données
 
-RenoP persiste comptes, RBAC, API Token, sessions, audit, équipes et messages dans une base de données. Configurez le
-bloc `database` de paramètres système. Les migrations sont appliquées automatiquement au démarrage.
+La base applicative conserve les comptes, les droits, les jetons API, les sessions, les dépôts, les audits et les
+messages. Choisissez le pilote et la connexion dans les paramètres administrateur. Le YAML ci-dessous décrit les champs
+enregistrés : ce n’est pas un fichier à créer. Les paramètres privés et les clés restent séparément dans
+`renop-settings.db`.
 
 ## SQLite (par défaut)
 
@@ -28,7 +30,8 @@ database:
 
 ## MySQL 8.0+
 
-Utilisez MySQL pour une base externe gérée :
+Choisissez MySQL si la base applicative doit fonctionner comme un service distinct. Cet exemple de connexion n’est pas
+un guide de déploiement multi-instance.
 
 ```yaml
 database:
@@ -67,8 +70,8 @@ En production, activez TLS selon la politique de votre fournisseur au lieu de `s
 
 ## ClickHouse 26.9+
 
-RenoP prend en charge une instance ClickHouse autogérée avec l’API native `clickhouse.Open` de `clickhouse-go/v2`,
-sans utiliser la couche de compatibilité `database/sql`. La base isolée doit exister avant le démarrage :
+RenoP utilise l’API native `clickhouse.Open` de `clickhouse-go/v2`, et non son adaptateur `database/sql`. Créez la base
+applicative avant le démarrage :
 
 ```yaml
 database:
@@ -83,7 +86,8 @@ Le build officiel doit inclure `EmbeddedRocksDB`. RenoP crée des tables clé-va
 matérialisées sans collision et exécute les mises à jour comme mutations natives synchrones. ClickHouse 26.9 ne
 proposant pas de transactions multi-instructions, RenoP sérialise les écritures et journalise des instantanés par ligne
 pour restaurer toute transaction interrompue au prochain démarrage. ClickHouse Cloud n’est pas compatible avec ce mode.
-La matrice est testée avec ClickHouse 26.9.1 et `clickhouse-go/v2` 2.48.0.
+La version du pilote Go est fixée dans `go.mod`. Avant le déploiement, validez la version choisie de ClickHouse avec les
+tests de contrat sur une base isolée.
 
 ## Paramètres du pool
 

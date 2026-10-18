@@ -21,7 +21,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/mail"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func TestPrimaryEmailRecoveryAndSecurityHold(t *testing.T) {

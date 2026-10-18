@@ -10,7 +10,7 @@
 
 package config
 
-import "renop/internal/cache"
+import "renop/pkg/cache"
 
 // CacheConfig selects memory, Redis, or Valkey for serializable server cache values.
 type CacheConfig = cache.Config

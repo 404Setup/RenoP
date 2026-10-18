@@ -20,7 +20,7 @@ import (
 
 const (
 	corsAllowMethods = "GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS"
-	corsAllowHeaders = "Accept,Authorization,Content-Type,Origin,X-Requested-With"
+	corsAllowHeaders = "Accept,Authorization,Content-Type,Origin,X-Requested-With,X-Renop-Display-Language,X-Renop-Languages"
 	corsMaxAge       = "86400"
 )
 
@@ -37,7 +37,7 @@ func isCorsMethodAllowed(method string) bool {
 func areCorsHeadersAllowed(headers string) bool {
 	for header := range strings.SplitSeq(headers, ",") {
 		switch strings.ToLower(strings.TrimSpace(header)) {
-		case "", "accept", "authorization", "content-type", "origin", "x-requested-with":
+		case "", "accept", "authorization", "content-type", "origin", "x-requested-with", "x-renop-display-language", "x-renop-languages":
 		default:
 			return false
 		}
@@ -52,6 +52,30 @@ func CorsMiddleware(state *core.AppState) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		origin := strings.TrimSpace(c.Get(fiber.HeaderOrigin))
 		if origin == "" {
+			return c.Next()
+		}
+		path := strings.ToLower(strings.TrimRight(c.Path(), "/"))
+		if path == "/oauth/token" || path == "/oauth/revoke" || path == "/oauth/userinfo" {
+			method := fiber.MethodPost
+			if path == "/oauth/userinfo" {
+				method = fiber.MethodGet
+			}
+			c.Set(fiber.HeaderAccessControlAllowOrigin, "*")
+			if c.Method() == fiber.MethodOptions {
+				if requested := c.Get(fiber.HeaderAccessControlRequestMethod); requested != "" && requested != method {
+					return fiber.ErrForbidden
+				}
+				for header := range strings.SplitSeq(c.Get(fiber.HeaderAccessControlRequestHeaders), ",") {
+					switch strings.ToLower(strings.TrimSpace(header)) {
+					case "", "accept", "authorization", "content-type":
+					default:
+						return fiber.ErrForbidden
+					}
+				}
+				c.Set(fiber.HeaderAccessControlAllowMethods, method)
+				c.Set(fiber.HeaderAccessControlAllowHeaders, "Authorization, Content-Type, Accept")
+				return c.SendStatus(fiber.StatusNoContent)
+			}
 			return c.Next()
 		}
 

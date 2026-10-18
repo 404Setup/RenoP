@@ -260,9 +260,10 @@ le vérifie. Les clients OAuth sans OIDC utilisent la réponse authentifiée d�
 
 Les clients personnalisés utilisant uniquement OAuth incluent le chemin du champ d’identité dans leur autorité. Modifier
 ce champ exige une nouvelle association. Si vous avez activé un tel client depuis le commit `26a1c1a`, réassociez-le
-après cette mise à jour. Les clients OIDC utilisent toujours le sujet vérifié du jeton d’identité. Cloudflare ne fournit
-que `sub` : les actions d’importation d’e-mail et de photo sont indisponibles ; l’inscription utilise des informations
-saisies manuellement et un code e-mail RenoP.
+après cette mise à jour. Les clients OIDC utilisent toujours le sujet vérifié du jeton d’identité. Cloudflare utilise
+`sub` comme identité ; son préréglage ne propose ni import de photo ni import d’adresse depuis
+le profil. Si `user-details.read` permet de récupérer une adresse vérifiée, l’inscription peut l’utiliser sans code
+RenoP. Sinon, les informations du compte doivent être saisies et l’adresse confirmée avec un code RenoP.
 
 Les lectures exposent `client_secret_configured` et `api_key_configured`, mais laissent les secrets vides. Une écriture
 vide conserve un secret uniquement si l’ID, le type de fournisseur, l’ID client et le point de terminaison des jetons
@@ -347,10 +348,16 @@ Consultez les [alias de connexion](./email-verification.md) pour les règles de 
 ## Déconnexion et révocation du fournisseur
 
 La révocation à la déconnexion est intégrée pour les jetons d’application GitHub, Google, GitLab avec l’instance
-configurée et Stack Exchange. Pour un client personnalisé, Cloudflare ou Microsoft, renseignez `revocation_url`
+configurée, Cloudflare et Stack Exchange. Pour un client personnalisé ou Microsoft, renseignez `revocation_url`
 uniquement si le service publie un endpoint RFC 7009. Aucun endpoint n’est deviné et aucune déconnexion administrative
 du compte entier n’est utilisée. Certains fournisseurs révoquent toute l’autorisation même pour un seul jeton. Les
 sessions antérieures à cette conservation des jetons nécessitent une nouvelle connexion.
+
+`logout_url` prend en charge un endpoint serveur POST/Bearer explicitement compatible, pas une URL de fermeture
+du navigateur. Les sessions locales sont révoquées avant les appels externes ; un échec de logout ne supprime pas
+les tentatives de révocation. `perms` est un objet JSON borné propre au fournisseur, indépendant de `scopes`.
+`reuse_authorization` demande un login OIDC silencieux avec au plus une reprise interactive ; le fournisseur
+reste responsable du consentement requis.
 
 La découverte publique et l’état privé des connexions utilisent le protobuf binaire. L’API de configuration unifiée
 emploie `OAuthSettings` ; les écritures exigent `replace_providers: true`. Les formats de rappel signés sont décrits

@@ -10,13 +10,9 @@
 
 package config
 
-type DatabaseConfig struct {
-	Driver             string `json:"driver" yaml:"driver"` // "sqlite3", "mysql", "postgres", or "clickhouse"
-	Dsn                string `json:"dsn" yaml:"dsn"`
-	MaxOpenConns       int    `json:"max_open_conns" yaml:"max_open_conns"`
-	MaxIdleConns       int    `json:"max_idle_conns" yaml:"max_idle_conns"`
-	ConnMaxLifetimeSec int    `json:"conn_max_lifetime_sec" yaml:"conn_max_lifetime_sec"`
-}
+import "renop/pkg/db"
+
+type DatabaseConfig = db.Config
 
 func DefaultDatabaseConfig() DatabaseConfig {
 	return DatabaseConfig{
@@ -28,7 +24,7 @@ func DefaultDatabaseConfig() DatabaseConfig {
 	}
 }
 
-func (d *DatabaseConfig) setDefaults() {
+func setDatabaseDefaults(d *DatabaseConfig) {
 	if d.Driver == "" {
 		d.Driver = "sqlite3"
 	}

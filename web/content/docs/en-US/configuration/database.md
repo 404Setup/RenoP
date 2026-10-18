@@ -7,10 +7,9 @@ description: SQLite, MySQL, PostgreSQL, and ClickHouse database connections and 
 
 # Database Configuration
 
-RenoP uses a database backend to persist user accounts, RBAC permissions, Personal Access Tokens (PATs), browser
-sessions, audit logs, and message center notifications.
-
-Configure database options under the `database` section in system settings.
+The application database stores accounts, permissions, API tokens, sessions, repository records, audit logs and
+messages. Select its driver and connection in administrator settings. The YAML below describes saved fields; it is not a
+configuration file to create. Private settings and keys remain in `renop-settings.db`, independently of this choice.
 
 ## SQLite (Default)
 
@@ -30,7 +29,8 @@ database:
 
 ## MySQL 8.0+
 
-For multi-instance deployments or enterprise environments:
+Choose MySQL when the application database should run as a separate service. This connection example is not a
+multi-instance deployment guide.
 
 ```yaml
 database:
@@ -69,8 +69,8 @@ PostgreSQL supports URI format or Key-Value format:
 
 ## ClickHouse 26.9+
 
-RenoP supports self-managed ClickHouse through the native `clickhouse.Open` API from `clickhouse-go/v2`; it never
-uses the slower `database/sql` compatibility API. Use an isolated database created before RenoP starts:
+RenoP uses the native `clickhouse.Open` API from `clickhouse-go/v2`, not its `database/sql` adapter. Create the
+application database before starting RenoP:
 
 ```yaml
 database:
@@ -85,7 +85,8 @@ The official ClickHouse build must include `EmbeddedRocksDB`. RenoP creates muta
 collision-free composite keys and translates row updates to synchronous native mutations. Because ClickHouse 26.9 has
 no multi-statement transactions, RenoP serializes writes and records row-level persistent snapshots; an interrupted
 transaction is rolled back from its journal at the next startup. ClickHouse Cloud is not supported by this storage
-mode. The implementation and driver matrix are tested against ClickHouse 26.9.1 and `clickhouse-go/v2` 2.48.0.
+mode. The Go driver version is pinned in `go.mod`. Validate the selected ClickHouse version with isolated database
+contracts before deployment.
 
 ## Connection Pool Parameters
 

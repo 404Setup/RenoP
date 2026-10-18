@@ -42,7 +42,7 @@ func oauthScopeHash(value string) string {
 // Lock ordering is revocation gate, then account, then session. Both issuance and callbacks use it.
 func lockOAuthRevocationsTx(tx *Tx) error {
 	query := `INSERT INTO oauth_revocations (event_hash, provider_id, authority, subject, session_id, issued_at, expires_at) VALUES ('lock', '', '', '', '', 0, 9223372036854775807)`
-	switch tx.db.Dialect.Name() {
+	switch tx.DialectName() {
 	case "mysql":
 		query += ` ON DUPLICATE KEY UPDATE issued_at = issued_at`
 	case "clickhouse":

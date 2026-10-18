@@ -15,44 +15,38 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"renop/internal/cache"
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
+	"renop/pkg/cache"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
-
-type cacheSettingsResponse struct {
-	cache.Config
-	PasswordConfigured bool `json:"password_configured"`
-	RestartRequired    bool `json:"restart_required"`
-}
-
-type cacheSettingsRequest struct {
-	cache.Config
-	ClearPassword bool `json:"clear_password"`
-}
 
 func cacheSettingsError(c fiber.Ctx, status int, code string) error {
 	c.Set("X-Renop-Error-Code", code)
-	return c.Status(status).JSON(fiber.Map{"error": code})
-}
-
-func cacheSettings(cfg cache.Config) cacheSettingsResponse {
-	cfg.Normalize()
-	configured := cfg.Password != ""
-	cfg.Password = ""
-	return cacheSettingsResponse{Config: cfg, PasswordConfigured: configured, RestartRequired: true}
+	return c.Status(status).SendString(code)
 }
 
 func readCacheSettings(c fiber.Ctx, state *core.AppState) (config.CacheConfig, error) {
 	if len(c.Body()) > 8192 {
 		return cache.Config{}, fiber.ErrRequestEntityTooLarge
 	}
-	var request cacheSettingsRequest
-	if err := c.Bind().Body(&request); err != nil {
+	var request pb.CacheSettings
+	if err := protohttp.ReadLimit(c, &request, 8192); err != nil {
 		return cache.Config{}, fiber.ErrBadRequest
 	}
-	next := request.Config
+	next := cache.Config{
+		Mode:      request.Mode,
+		Address:   request.Address,
+		Username:  request.Username,
+		Password:  request.Password,
+		Database:  int(request.Database),
+		TLS:       request.Tls,
+		TimeoutMS: int(request.TimeoutMs),
+	}
 	if next.Password == "" && !request.ClearPassword {
 		next.Password = state.Inner.Config.Load().Cache.Password
 	}
@@ -68,7 +62,7 @@ func getCacheSettings(c fiber.Ctx, state *core.AppState) error {
 		return c.SendStatus(fiber.StatusForbidden)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(cacheSettings(state.Inner.Config.Load().Cache))
+	return protohttp.Write(c, pbconv.FromCacheSettings(state.Inner.Config.Load().Cache))
 }
 
 func putCacheSettings(c fiber.Ctx, state *core.AppState) error {
@@ -94,19 +88,32 @@ func putCacheSettings(c fiber.Ctx, state *core.AppState) error {
 	audit.Log(state, &core.AuditLogEntry{Username: username, Operator: operator, AuthMethod: method,
 		SessionID: sessionID, IP: ip, Action: audit.ActionSettingsUpdate, Details: "Updated cache settings"})
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(cacheSettings(nextCache))
+	return protohttp.Write(c, pbconv.FromCacheSettings(nextCache))
 }
 
 func testCacheSettings(c fiber.Ctx, state *core.AppState) error {
 	if !isManager(c) {
 		return c.SendStatus(fiber.StatusForbidden)
 	}
-	cfg, err := readCacheSettings(c, state)
-	if err != nil {
-		if errors.Is(err, fiber.ErrBadRequest) {
-			return cacheSettingsError(c, 400, "cache_settings_invalid")
-		}
-		return err
+	var testReq pb.TestCacheSettingsRequest
+	if err := protohttp.ReadLimit(c, &testReq, 4096); err != nil {
+		return cacheSettingsError(c, 400, "cache_settings_invalid")
+	}
+	cfg := cache.Config{
+		Mode:      testReq.Mode,
+		Address:   testReq.Address,
+		Username:  testReq.Username,
+		Password:  testReq.Password,
+		Database:  int(testReq.Database),
+		TLS:       testReq.Tls,
+		TimeoutMS: int(testReq.TimeoutMs),
+	}
+	if cfg.Password == "" {
+		cfg.Password = state.Inner.Config.Load().Cache.Password
+	}
+	cfg.Normalize()
+	if err := cfg.Validate(); err != nil {
+		return cacheSettingsError(c, 400, "cache_settings_invalid")
 	}
 	remote, err := cache.Open(cfg)
 	if err != nil {
@@ -116,5 +123,5 @@ func testCacheSettings(c fiber.Ctx, state *core.AppState) error {
 		return cacheSettingsError(c, 502, "cache_connection_failed")
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(fiber.Map{"ok": true})
+	return protohttp.Write(c, &pb.TestCacheSettingsResponse{Ok: true})
 }

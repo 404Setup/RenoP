@@ -30,8 +30,8 @@ To route only one scope through RenoP, keep the default registry and configure t
 always-auth=true
 ```
 
-Use HTTPS outside a trusted local development network. API Tokens are preferred for automation; account passwords
-remain limited to standard package-protocol authentication.
+Use HTTPS outside a trusted local development network. Use an API token for npm automation and as the Basic password;
+Basic does not accept account passwords.
 
 ## Prepare and publish a package
 

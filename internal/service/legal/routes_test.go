@@ -23,8 +23,9 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/internal/httpx/protohttp"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func TestConsentRejectsMissingAndStalePolicies(t *testing.T) {
@@ -204,6 +205,30 @@ func TestLegalMultiLanguageAndAutoDate(t *testing.T) {
 	require.NoError(t, err)
 	respFr.Body.Close()
 	require.Contains(t, string(bodyFr), "This Privacy Policy explains")
+}
+
+func TestLegalChineseScriptMigration(testContext *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Legal.Translations = map[string]config.LegalDocumentSet{
+		"zh-CN": {PrivacyPolicy: "简体政策"},
+	}
+	require.NoError(testContext, cfg.Legal.Normalize())
+	state := core.NewAppState()
+	state.Inner.Config.Store(cfg)
+	app := fiber.New()
+	SetupRoutes(app, state)
+	for _, language := range []string{"zh-Hans", "zh-CN", "zh-Hant", "zh-HK", "zh-YUE"} {
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, "/legal/privacy-policy?lang="+language, nil))
+		require.NoError(testContext, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(testContext, err)
+		require.NoError(testContext, response.Body.Close())
+		if language == "zh-Hans" || language == "zh-CN" {
+			require.Equal(testContext, "简体政策", string(body), language)
+		} else {
+			require.Equal(testContext, cfg.Legal.PrivacyPolicy, string(body), language)
+		}
+	}
 }
 
 func BenchmarkLegalSnapshot(b *testing.B) {

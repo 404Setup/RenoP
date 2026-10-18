@@ -17,15 +17,16 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"renop/pkg/automation/containerpublish"
+	"renop/pkg/automation/inputs"
+	"renop/pkg/automation/licenses"
+	"renop/pkg/automation/releasepublish"
 	"strings"
 
 	"renop/pkg/hex"
 )
 
-type Target struct {
-	GOOS   string
-	GOARCH string
-}
+type Target = inputs.Target
 
 type TargetDescriptor struct {
 	OS               string `json:"os"`
@@ -46,53 +47,45 @@ type Manifest struct {
 	Targets        []TargetDescriptor `json:"targets"`
 }
 
-var defaultTargets = []Target{
-	{GOOS: "darwin", GOARCH: "amd64"},
-	{GOOS: "darwin", GOARCH: "amd64v2"},
-	{GOOS: "darwin", GOARCH: "amd64v3"},
-	{GOOS: "darwin", GOARCH: "amd64v4"},
-	{GOOS: "darwin", GOARCH: "arm64"},
-	{GOOS: "freebsd", GOARCH: "amd64"},
-	{GOOS: "freebsd", GOARCH: "amd64v2"},
-	{GOOS: "freebsd", GOARCH: "amd64v3"},
-	{GOOS: "freebsd", GOARCH: "amd64v4"},
-	{GOOS: "freebsd", GOARCH: "arm64"},
-	{GOOS: "linux", GOARCH: "amd64"},
-	{GOOS: "linux", GOARCH: "amd64v2"},
-	{GOOS: "linux", GOARCH: "amd64v3"},
-	{GOOS: "linux", GOARCH: "amd64v4"},
-	{GOOS: "linux", GOARCH: "arm64"},
-	{GOOS: "linux", GOARCH: "loong64"},
-	{GOOS: "linux", GOARCH: "riscv64"},
-	{GOOS: "netbsd", GOARCH: "amd64"},
-	{GOOS: "netbsd", GOARCH: "amd64v2"},
-	{GOOS: "netbsd", GOARCH: "amd64v3"},
-	{GOOS: "netbsd", GOARCH: "amd64v4"},
-	{GOOS: "openbsd", GOARCH: "amd64"},
-	{GOOS: "openbsd", GOARCH: "amd64v2"},
-	{GOOS: "openbsd", GOARCH: "amd64v3"},
-	{GOOS: "openbsd", GOARCH: "amd64v4"},
-	{GOOS: "openbsd", GOARCH: "arm64"},
-	{GOOS: "windows", GOARCH: "amd64"},
-	{GOOS: "windows", GOARCH: "amd64v2"},
-	{GOOS: "windows", GOARCH: "amd64v3"},
-	{GOOS: "windows", GOARCH: "amd64v4"},
-	{GOOS: "windows", GOARCH: "arm64"},
-}
+var defaultTargets = inputs.DefaultTargets()
 
 var sha256Pattern = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 var hexHashPattern = regexp.MustCompile(`^(?i:[0-9a-f]{40}|[0-9a-f]{64})$`)
 var safeVersionPattern = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
 func main() {
-	step, remainingArgs := parseStep(os.Args[1:])
-	if step == "" {
-		fmt.Fprintln(os.Stderr, "Usage: renop-actions -step <assemble|validate-payload|changelog|release-index> [options]")
+	if err := runAction(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+
+func runAction(arguments []string) error {
+	step, remainingArgs := parseStep(arguments)
+	if step == "" {
+		return fmt.Errorf("Usage: renop-actions -step <build|assemble|validate-payload|sign-release|publish-update|licenses|build-target|compress-target|package-matrix-target|test-databases-wslc|prepare-container|changelog|release-index|build-info-pb|disposable-domains|count> [options]")
 	}
 
 	var err error
 	switch step {
+	case "build", "cross-build":
+		err = runBuild(remainingArgs)
+	case "sign-release":
+		err = runSignRelease(remainingArgs)
+	case "publish-update":
+		err = releasepublish.Run(remainingArgs)
+	case "licenses":
+		err = licenses.Run(remainingArgs)
+	case "prepare-container", "prepare-container-publish":
+		err = containerpublish.Run(remainingArgs)
+	case "build-target":
+		err = runBuildTarget(remainingArgs)
+	case "compress-target":
+		err = runCompressTarget(remainingArgs)
+	case "package-matrix-target":
+		err = runPackageMatrixTarget(remainingArgs)
+	case "test-databases-wslc":
+		err = runTestDatabasesWSLC(remainingArgs)
 	case "assemble":
 		err = runAssemble(remainingArgs)
 	case "validate-payload", "validate", "test-release-payload", "test-payload":
@@ -101,14 +94,17 @@ func main() {
 		err = runChangelog(remainingArgs)
 	case "release-index", "inventory":
 		err = runReleaseIndex(remainingArgs)
+	case "build-info-pb", "info-pb", "update-info":
+		err = runBuildInfoPb(remainingArgs)
+	case "disposable-domains", "update-disposable-domains":
+		err = runUpdateDisposableDomains(remainingArgs)
+	case "count-loc", "count":
+		err = runCount(remainingArgs)
 	default:
 		err = fmt.Errorf("unknown step: %s", step)
 	}
 
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	return err
 }
 
 func parseStep(args []string) (string, []string) {

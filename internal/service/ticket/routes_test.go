@@ -25,16 +25,21 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	cargoservice "renop/internal/service/cargo"
 	dockerservice "renop/internal/service/docker"
-	"renop/internal/service/index"
 	npmservice "renop/internal/service/npm"
 	"renop/internal/service/storage"
-	"renop/internal/testutil"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func setupReviewApp(t *testing.T) (*fiber.App, *core.AppState, *config.User, *string) {
@@ -87,6 +92,14 @@ func setupReviewApp(t *testing.T) (*fiber.App, *core.AppState, *config.User, *st
 	return app, state, current, &credentialKind
 }
 
+func decodeTicketResponse(t *testing.T, response *http.Response, destination proto.Message) {
+	t.Helper()
+	defer response.Body.Close()
+	b, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(b, destination))
+}
+
 func TestMavenRestorationRequestRequiresCookieAndModeratorApproval(t *testing.T) {
 	app, state, current, kind := setupReviewApp(t)
 	db, now := state.GetDB(), time.Now().UnixMilli()
@@ -107,10 +120,18 @@ func TestMavenRestorationRequestRequiresCookieAndModeratorApproval(t *testing.T)
 	session := &core.Session{PublicID: "restore-session", Username: "charlie", CreatedAt: now}
 	session.LastActive.Store(now)
 	require.NoError(t, db.SaveSession(session, "charlie-session"))
-	request := func(cookie bool, expected int) *core.ReviewTask {
+	request := func(cookie bool, expected int) *pb.ReviewTaskDto {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodPost, "/api/tickets/maven-restorations", bytes.NewBufferString(`{"resource_type":"maven_artifact","repository":"releases","resource_key":"com.restore:demo"}`))
-		req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		msg := &pb.SuperTeamTransferReviewRequest{
+			ResourceType: core.ReviewResourceMavenArtifact,
+			Repository:   "releases",
+			ResourceKey:  "com.restore:demo",
+		}
+		data, err := proto.Marshal(msg)
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/api/tickets/maven-restorations", bytes.NewReader(data))
+		req.Header.Set(fiber.HeaderContentType, protohttp.ContentType)
+		req.Header.Set(fiber.HeaderAccept, protohttp.ContentType)
 		if cookie {
 			req.AddCookie(&http.Cookie{Name: "renop_session", Value: "charlie-session"})
 		}
@@ -121,8 +142,10 @@ func TestMavenRestorationRequestRequiresCookieAndModeratorApproval(t *testing.T)
 		if response.StatusCode != http.StatusCreated {
 			return nil
 		}
-		var task core.ReviewTask
-		require.NoError(t, json.NewDecoder(response.Body).Decode(&task))
+		var task pb.ReviewTaskDto
+		bodyBytes, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, proto.Unmarshal(bodyBytes, &task))
 		return &task
 	}
 	request(false, http.StatusForbidden)
@@ -133,10 +156,13 @@ func TestMavenRestorationRequestRequiresCookieAndModeratorApproval(t *testing.T)
 	require.Equal(t, core.ReviewKindMavenRestore, task.Kind)
 	request(true, http.StatusConflict)
 	*current = config.User{Username: "admin", Roles: []string{"manager"}}
-	claimRouteTicket(t, app, state, current, task.ID)
-	req := httptest.NewRequest(http.MethodPost, "/api/tickets/"+task.ID+"/decision", bytes.NewBufferString(`{"decision":"approved"}`))
+	claimRouteTicket(t, app, state, current, task.Id)
+	decisionData, err := proto.Marshal(&pb.ReviewDecisionRequest{Decision: "approved"})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/api/tickets/"+task.Id+"/decision", bytes.NewReader(decisionData))
 	req.AddCookie(&http.Cookie{Name: "renop_session", Value: "admin-session"})
-	req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	req.Header.Set(fiber.HeaderContentType, protohttp.ContentType)
+	req.Header.Set(fiber.HeaderAccept, protohttp.ContentType)
 	response, err := app.Test(req)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, response.StatusCode)
@@ -163,20 +189,79 @@ func claimRouteTicket(t *testing.T, app *fiber.App, state *core.AppState, curren
 	require.NoError(t, response.Body.Close())
 }
 
+type ticketCloseRequest struct {
+	Reason  string `json:"reason"`
+	Comment string `json:"comment"`
+}
+
+type createMessageRequest struct {
+	Body string `json:"body"`
+}
+
 func reviewRequest(t *testing.T, app *fiber.App, current *config.User, method, path string, body any) *http.Response {
 	t.Helper()
 	var payload []byte
+	var contentType string
 	if body != nil {
-		var err error
-		payload, err = json.MarshalOf(body)
-		require.NoError(t, err)
+		switch b := body.(type) {
+		case proto.Message:
+			var err error
+			payload, err = proto.Marshal(b)
+			require.NoError(t, err)
+			contentType = protohttp.ContentType
+		case core.TicketRequest:
+			msg := pbconv.FromTicketRequest(&b)
+			var err error
+			payload, err = proto.Marshal(msg)
+			require.NoError(t, err)
+			contentType = protohttp.ContentType
+		case core.TicketAction:
+			msg := pbconv.FromTicketAction(&b)
+			var err error
+			payload, err = proto.Marshal(msg)
+			require.NoError(t, err)
+			contentType = protohttp.ContentType
+		case core.SuperTeamTransferRequest:
+			msg := pbconv.FromSuperTeamTransferRequest(&b)
+			var err error
+			payload, err = proto.Marshal(msg)
+			require.NoError(t, err)
+			contentType = protohttp.ContentType
+		case decisionRequest:
+			msg := &pb.ReviewDecisionRequest{Decision: b.Decision, Reason: b.Reason, ReasonCode: b.ReasonCode}
+			var err error
+			payload, err = proto.Marshal(msg)
+			require.NoError(t, err)
+			contentType = protohttp.ContentType
+		case ticketCloseRequest:
+			msg := &pb.TicketActionRequest{Action: "close", Outcome: b.Reason, Response: b.Comment}
+			var err error
+			payload, err = proto.Marshal(msg)
+			require.NoError(t, err)
+			contentType = protohttp.ContentType
+		case createMessageRequest:
+			msg := &pb.CreateReviewMessageRequest{Body: b.Body}
+			var err error
+			payload, err = proto.Marshal(msg)
+			require.NoError(t, err)
+			contentType = protohttp.ContentType
+		case []byte:
+			payload = b
+			contentType = protohttp.ContentType
+		default:
+			var err error
+			payload, err = json.MarshalOf(body)
+			require.NoError(t, err)
+			contentType = fiber.MIMEApplicationJSON
+		}
 	}
 	request := httptest.NewRequest(method, path, bytes.NewReader(payload))
 	request.AddCookie(&http.Cookie{Name: "renop_session", Value: current.Username + "-session"})
-	if body != nil {
-		request.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+	if contentType != "" {
+		request.Header.Set(fiber.HeaderContentType, contentType)
 	}
-	response, err := app.Test(request)
+	request.Header.Set(fiber.HeaderAccept, protohttp.ContentType)
+	response, err := app.Test(request, fiber.TestConfig{Timeout: 10 * time.Second})
 	require.NoError(t, err)
 	return response
 }
@@ -216,8 +301,8 @@ func TestSupportTicketHTTPBoundariesAndReportPrivacy(t *testing.T) {
 	check(http.MethodPost, "/api/tickets", bad, http.StatusForbidden)
 	check(http.MethodPost, "/api/tickets", core.TicketRequest{Kind: core.TicketKindFeedback,
 		Title: "Feedback", Body: "Help", Repository: "missing"}, http.StatusForbidden)
-	var task core.ReviewTask
-	require.NoError(t, json.UnmarshalOf(check(http.MethodPost, "/api/tickets", request, http.StatusCreated), &task))
+	var task pb.ReviewTaskDto
+	require.NoError(t, proto.Unmarshal(check(http.MethodPost, "/api/tickets", request, http.StatusCreated), &task))
 	select {
 	case entry := <-state.Inner.AuditLogChan:
 		require.NotEqual(t, "charlie", entry.Username)
@@ -229,10 +314,10 @@ func TestSupportTicketHTTPBoundariesAndReportPrivacy(t *testing.T) {
 	}
 	check(http.MethodPost, "/api/tickets", request, http.StatusConflict)
 	*current = config.User{Username: "alice", Roles: []string{"manager"}}
-	check(http.MethodGet, "/api/tickets/"+task.ID, nil, http.StatusForbidden)
-	check(http.MethodPost, "/api/tickets/"+task.ID+"/action", core.TicketAction{Action: "claim"}, http.StatusForbidden)
+	check(http.MethodGet, "/api/tickets/"+task.Id, nil, http.StatusForbidden)
+	check(http.MethodPost, "/api/tickets/"+task.Id+"/action", core.TicketAction{Action: "claim"}, http.StatusForbidden)
 	*current = config.User{Username: "bob", Roles: []string{"canmoderate:*"}}
-	path := "/api/tickets/" + task.ID + "/action"
+	path := "/api/tickets/" + task.Id + "/action"
 	check(http.MethodPost, path, core.TicketAction{Action: "complete", Outcome: "upheld", Response: "Investigated."}, http.StatusConflict)
 	check(http.MethodPost, path, core.TicketAction{Action: "claim"}, http.StatusOK)
 	check(http.MethodPost, path, core.TicketAction{Action: "complete", Outcome: "upheld"}, http.StatusBadRequest)
@@ -245,16 +330,16 @@ func TestSupportTicketHTTPBoundariesAndReportPrivacy(t *testing.T) {
 		require.Empty(t, entry.IP)
 	}
 	*current = config.User{Username: "dana", Roles: []string{"manager"}}
-	var staff core.ReviewTask
-	require.NoError(t, json.UnmarshalOf(check(http.MethodGet, "/api/tickets/"+task.ID, nil, http.StatusOK), &staff))
+	var staff pb.ReviewTaskDto
+	require.NoError(t, proto.Unmarshal(check(http.MethodGet, "/api/tickets/"+task.Id, nil, http.StatusOK), &staff))
 	require.Equal(t, "bob", staff.DecidedBy)
 	*current = config.User{Username: "charlie", Roles: []string{"base"}}
-	data := check(http.MethodGet, "/api/tickets/"+task.ID, nil, http.StatusOK)
+	data := check(http.MethodGet, "/api/tickets/"+task.Id, nil, http.StatusOK)
 	require.NotContains(t, string(data), "bob")
-	check(http.MethodDelete, "/api/tickets/"+task.ID, nil, http.StatusConflict)
-	require.NoError(t, json.UnmarshalOf(check(http.MethodPost, "/api/tickets", core.TicketRequest{
+	check(http.MethodDelete, "/api/tickets/"+task.Id, nil, http.StatusConflict)
+	require.NoError(t, proto.Unmarshal(check(http.MethodPost, "/api/tickets", core.TicketRequest{
 		Kind: core.TicketKindSuggestion, Title: "Suggestion", Body: "Improve search."}, http.StatusCreated), &task))
-	check(http.MethodDelete, "/api/tickets/"+task.ID, nil, http.StatusOK)
+	check(http.MethodDelete, "/api/tickets/"+task.Id, nil, http.StatusOK)
 }
 
 func TestReviewRoutesCreateListAndSingleDecision(t *testing.T) {
@@ -265,9 +350,8 @@ func TestReviewRoutesCreateListAndSingleDecision(t *testing.T) {
 			ResourceKey: "personal", TargetTeamPrefix: "platform",
 		})
 	require.Equal(t, http.StatusCreated, response.StatusCode)
-	var task core.ReviewTask
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&task))
-	require.NoError(t, response.Body.Close())
+	var task pb.ReviewTaskDto
+	decodeTicketResponse(t, response, &task)
 	assert.Equal(t, "charlie", task.RequestedBy)
 	assert.Equal(t, "platform", task.ReviewTeamPrefix)
 
@@ -275,30 +359,26 @@ func TestReviewRoutesCreateListAndSingleDecision(t *testing.T) {
 	response = reviewRequest(t, app, current, http.MethodGet,
 		"/api/tickets?view=reviewer&status=unprocessed&types=docker_image&limit=10&offset=0", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var page struct {
-		Tasks []*core.ReviewTask `json:"tasks"`
-		Total int                `json:"total"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&page))
-	require.NoError(t, response.Body.Close())
+	var page pb.ReviewTaskListResponse
+	decodeTicketResponse(t, response, &page)
 	require.Len(t, page.Tasks, 1)
-	assert.Equal(t, 1, page.Total)
+	assert.Equal(t, int64(1), page.Total)
 
 	*current = config.User{Username: "dana", Roles: []string{"base"}}
-	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/decision",
+	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.Id+"/decision",
 		decisionRequest{Decision: core.ReviewStatusApproved})
 	require.Equal(t, http.StatusForbidden, response.StatusCode)
 	assert.Equal(t, "review_permission", response.Header.Get("X-Renop-Error-Code"))
 	require.NoError(t, response.Body.Close())
 
 	*current = config.User{Username: "bob", Roles: []string{"base"}}
-	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/decision",
+	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.Id+"/decision",
 		decisionRequest{Decision: core.ReviewStatusApproved})
 	require.Equal(t, http.StatusConflict, response.StatusCode)
 	require.Equal(t, "ticket_claim_required", response.Header.Get("X-Renop-Error-Code"))
 	require.NoError(t, response.Body.Close())
-	claimRouteTicket(t, app, state, current, task.ID)
-	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/decision",
+	claimRouteTicket(t, app, state, current, task.Id)
+	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.Id+"/decision",
 		decisionRequest{Decision: core.ReviewStatusApproved})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.NoError(t, response.Body.Close())
@@ -307,7 +387,7 @@ func TestReviewRoutesCreateListAndSingleDecision(t *testing.T) {
 	assert.Equal(t, "platform", image.SuperTeamPrefix)
 
 	*current = config.User{Username: "alice", Roles: []string{"base"}}
-	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/decision",
+	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.Id+"/decision",
 		decisionRequest{Decision: core.ReviewStatusRejected, Reason: "Already handled"})
 	require.Equal(t, http.StatusConflict, response.StatusCode)
 	assert.Equal(t, "review_decided", response.Header.Get("X-Renop-Error-Code"))
@@ -322,29 +402,24 @@ func TestTicketDecisionActorIsVisibleToStaffButNotRequester(t *testing.T) {
 			ResourceKey: "personal", TargetTeamPrefix: "platform",
 		})
 	require.Equal(t, http.StatusCreated, response.StatusCode)
-	var task core.ReviewTask
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&task))
-	require.NoError(t, response.Body.Close())
+	var task pb.ReviewTaskDto
+	decodeTicketResponse(t, response, &task)
 
 	*current = config.User{Username: "bob", Roles: []string{"base"}}
-	claimRouteTicket(t, app, state, current, task.ID)
-	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/decision",
+	claimRouteTicket(t, app, state, current, task.Id)
+	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.Id+"/decision",
 		decisionRequest{Decision: core.ReviewStatusApproved})
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var decided core.ReviewTask
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&decided))
-	require.NoError(t, response.Body.Close())
+	var decided pb.ReviewTaskDto
+	decodeTicketResponse(t, response, &decided)
 	assert.Equal(t, "bob", decided.DecidedBy)
 
 	*current = config.User{Username: "charlie", Roles: []string{"base"}}
 	response = reviewRequest(t, app, current, http.MethodGet,
 		"/api/tickets?view=requested&status=all&limit=10&offset=0", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var requestedPage struct {
-		Tasks []*core.ReviewTask `json:"tasks"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&requestedPage))
-	require.NoError(t, response.Body.Close())
+	var requestedPage pb.ReviewTaskListResponse
+	decodeTicketResponse(t, response, &requestedPage)
 	require.Len(t, requestedPage.Tasks, 1)
 	assert.Empty(t, requestedPage.Tasks[0].DecidedBy)
 
@@ -355,11 +430,8 @@ func TestTicketDecisionActorIsVisibleToStaffButNotRequester(t *testing.T) {
 	response = reviewRequest(t, app, current, http.MethodGet,
 		"/api/tickets?view=reviewer&status=all&limit=10&offset=0", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var administratorPage struct {
-		Tasks []*core.ReviewTask `json:"tasks"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&administratorPage))
-	require.NoError(t, response.Body.Close())
+	var administratorPage pb.ReviewTaskListResponse
+	decodeTicketResponse(t, response, &administratorPage)
 	require.Len(t, administratorPage.Tasks, 1)
 	assert.Equal(t, "bob", administratorPage.Tasks[0].DecidedBy)
 }
@@ -397,30 +469,24 @@ func TestTeamPackageCreationReviewAdvancesToRepositoryModerator(t *testing.T) {
 	response = reviewRequest(t, app, current, http.MethodGet,
 		"/api/tickets?view=reviewer&status=unprocessed&types=npm_package&limit=10&offset=0", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var page struct {
-		Tasks []*core.ReviewTask `json:"tasks"`
-		Total int                `json:"total"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&page))
-	require.NoError(t, response.Body.Close())
-	require.Equal(t, 1, page.Total)
+	var page pb.ReviewTaskListResponse
+	decodeTicketResponse(t, response, &page)
+	require.Equal(t, int64(1), page.Total)
 	require.Empty(t, page.Tasks[0].Actions)
 
 	*current = config.User{Username: "bob", Roles: []string{"base"}}
 	response = reviewRequest(t, app, current, http.MethodGet,
 		"/api/tickets?view=reviewer&status=unprocessed&types=npm_package&limit=10&offset=0", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&page))
-	require.NoError(t, response.Body.Close())
+	decodeTicketResponse(t, response, &page)
 	require.Len(t, page.Tasks, 1)
 	assert.Equal(t, "platform", page.Tasks[0].ReviewTeamPrefix)
 	claimRouteTicket(t, app, state, current, task.ID)
 	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/decision",
 		decisionRequest{Decision: core.ReviewStatusApproved})
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var advanced core.ReviewTask
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&advanced))
-	require.NoError(t, response.Body.Close())
+	var advanced pb.ReviewTaskDto
+	decodeTicketResponse(t, response, &advanced)
 	assert.Equal(t, core.ReviewStatusPending, advanced.Status)
 	assert.Empty(t, advanced.ReviewTeamPrefix)
 	assert.Equal(t, "platform", advanced.TargetTeamPrefix)
@@ -431,8 +497,7 @@ func TestTeamPackageCreationReviewAdvancesToRepositoryModerator(t *testing.T) {
 		"/api/tickets?view=reviewer&status=unprocessed&types=npm_package&limit=10&offset=0", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	page.Tasks = nil
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&page))
-	require.NoError(t, response.Body.Close())
+	decodeTicketResponse(t, response, &page)
 	assert.Zero(t, page.Total)
 	response = reviewRequest(t, app, current, http.MethodGet, "/api/tickets/"+task.ID+"/files", nil)
 	require.Equal(t, http.StatusForbidden, response.StatusCode)
@@ -443,17 +508,15 @@ func TestTeamPackageCreationReviewAdvancesToRepositoryModerator(t *testing.T) {
 		"/api/tickets?view=reviewer&status=unprocessed&types=npm_package&limit=10&offset=0", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	page.Tasks = nil
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&page))
-	require.NoError(t, response.Body.Close())
+	decodeTicketResponse(t, response, &page)
 	require.Len(t, page.Tasks, 1)
 	assert.Empty(t, page.Tasks[0].ReviewTeamPrefix)
 	claimRouteTicket(t, app, state, current, task.ID)
 	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/decision",
 		decisionRequest{Decision: core.ReviewStatusApproved})
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var approved core.ReviewTask
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&approved))
-	require.NoError(t, response.Body.Close())
+	var approved pb.ReviewTaskDto
+	decodeTicketResponse(t, response, &approved)
 	assert.Equal(t, core.ReviewStatusApproved, approved.Status)
 	assert.Equal(t, "dana", approved.DecidedBy)
 	pkg, err = state.GetDB().GetNPMPackage("npm", "@platform/team-tool")
@@ -482,13 +545,12 @@ func TestReviewRoutesRejectInvalidFiltersAndEmptyRejectionReasons(t *testing.T) 
 			ResourceKey: "personal", TargetTeamPrefix: "platform",
 		})
 	require.Equal(t, http.StatusCreated, response.StatusCode)
-	var task core.ReviewTask
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&task))
-	require.NoError(t, response.Body.Close())
+	var task pb.ReviewTaskDto
+	decodeTicketResponse(t, response, &task)
 
 	*current = config.User{Username: "bob", Roles: []string{"base"}}
-	claimRouteTicket(t, app, state, current, task.ID)
-	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/decision",
+	claimRouteTicket(t, app, state, current, task.Id)
+	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.Id+"/decision",
 		decisionRequest{Decision: core.ReviewStatusRejected})
 	require.Equal(t, http.StatusBadRequest, response.StatusCode)
 	assert.Equal(t, "invalid_request", response.Header.Get("X-Renop-Error-Code"))
@@ -532,26 +594,19 @@ func TestRepositoryModeratorListsDownloadsAndRejectsPublication(t *testing.T) {
 	response := reviewRequest(t, app, current, http.MethodGet,
 		"/api/tickets?view=reviewer&status=unprocessed&types=maven_artifact&limit=10&offset=0", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var page struct {
-		Tasks []*core.ReviewTask `json:"tasks"`
-		Total int                `json:"total"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&page))
-	require.NoError(t, response.Body.Close())
-	require.Equal(t, 1, page.Total)
+	var page pb.ReviewTaskListResponse
+	decodeTicketResponse(t, response, &page)
+	require.Equal(t, int64(1), page.Total)
 	require.Len(t, page.Tasks, 1)
-	assert.Equal(t, result.TaskID, page.Tasks[0].ID)
+	assert.Equal(t, result.TaskID, page.Tasks[0].Id)
 
 	response = reviewRequest(t, app, current, http.MethodGet, "/api/tickets/"+result.TaskID+"/files", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var filesPayload struct {
-		Files []*core.ReviewFile `json:"files"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&filesPayload))
-	require.NoError(t, response.Body.Close())
+	var filesPayload pb.ReviewFileListResponse
+	decodeTicketResponse(t, response, &filesPayload)
 	require.Len(t, filesPayload.Files, 1)
 	response = reviewRequest(t, app, current, http.MethodGet,
-		"/api/tickets/"+result.TaskID+"/files/"+filesPayload.Files[0].ID, nil)
+		"/api/tickets/"+result.TaskID+"/files/"+filesPayload.Files[0].Id, nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	body, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
@@ -721,7 +776,25 @@ func TestRepositoryModeratorDownloadsAndApprovesVirtualDockerManifest(t *testing
 		Permissions: []string{"base", "canmoderate:containers"},
 	}))
 	now := time.Now().UnixMilli() - core.PublicationReviewSettleMillis - 1000
-	manifestJSON := []byte(`{"schemaVersion":2,"mediaType":"application/vnd.docker.distribution.manifest.v2+json","config":{},"layers":[]}`)
+	configContent := []byte("{}")
+	configDigest := dockerservice.CalculateDigest(configContent)
+	store := storage.NewDockerStore(state.Inner.Config.Load().StoragePath)
+	staged, err := store.StageBlob("containers", "review-config-fixture")
+	require.NoError(t, err)
+	_, err = staged.Write(configContent)
+	require.NoError(t, err)
+	require.NoError(t, staged.Close())
+	_, err = store.CommitBlob(state, "containers", "review-config-fixture", configDigest)
+	require.NoError(t, err)
+	require.NoError(t, state.GetDB().RecordDockerBlob("containers", configDigest, int64(len(configContent))))
+	require.NoError(t, state.GetDB().RecordDockerImageBlob("containers", "personal", configDigest))
+	manifest := dockerservice.ManifestSchema2{
+		SchemaVersion: 2, MediaType: dockerservice.MediaTypeDockerManifest2,
+		Config: dockerservice.Descriptor{MediaType: dockerservice.MediaTypeDockerConfig, Size: 2, Digest: configDigest},
+		Layers: []dockerservice.Descriptor{},
+	}
+	manifestJSON, err := json.MarshalOf(manifest)
+	require.NoError(t, err)
 	parsed, err := dockerservice.ParseManifest(manifestJSON, dockerservice.MediaTypeDockerManifest2)
 	require.NoError(t, err)
 	result, err := dockerservice.QueuePublicationReview(
@@ -730,14 +803,11 @@ func TestRepositoryModeratorDownloadsAndApprovesVirtualDockerManifest(t *testing
 	*current = config.User{Username: "bob", Roles: []string{"base", "canmoderate:containers"}}
 	response := reviewRequest(t, app, current, http.MethodGet, "/api/tickets/"+result.TaskID+"/files", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var filePage struct {
-		Files []*core.ReviewFile `json:"files"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&filePage))
-	require.NoError(t, response.Body.Close())
+	var filePage pb.ReviewFileListResponse
+	decodeTicketResponse(t, response, &filePage)
 	require.Len(t, filePage.Files, 1)
 	response = reviewRequest(t, app, current, http.MethodGet,
-		"/api/tickets/"+result.TaskID+"/files/"+filePage.Files[0].ID, nil)
+		"/api/tickets/"+result.TaskID+"/files/"+filePage.Files[0].Id, nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	downloaded, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
@@ -758,7 +828,9 @@ func TestRepositoryModeratorDownloadsAndApprovesVirtualDockerManifest(t *testing
 	require.NoError(t, err)
 	assert.True(t, found)
 	assert.Equal(t, manifestJSON, stored)
-	rejectedJSON := []byte(`{"schemaVersion":2,"mediaType":"application/vnd.docker.distribution.manifest.v2+json","config":{},"layers":[],"annotations":{"review":"reject"}}`)
+	manifest.Annotations = map[string]string{"review": "reject"}
+	rejectedJSON, err := json.MarshalOf(manifest)
+	require.NoError(t, err)
 	rejectedManifest, err := dockerservice.ParseManifest(rejectedJSON, dockerservice.MediaTypeDockerManifest2)
 	require.NoError(t, err)
 	rejected, err := dockerservice.QueuePublicationReview(
@@ -809,11 +881,10 @@ func TestRepositoryModeratorDownloadsAndApprovesVirtualDockerManifest(t *testing
 	response = reviewRequest(t, app, current, http.MethodGet, "/api/tickets/"+npmCreation.TaskID+"/files", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	filePage.Files = nil
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&filePage))
-	require.NoError(t, response.Body.Close())
+	decodeTicketResponse(t, response, &filePage)
 	require.Len(t, filePage.Files, 1)
 	response = reviewRequest(t, app, current, http.MethodGet,
-		"/api/tickets/"+npmCreation.TaskID+"/files/"+filePage.Files[0].ID, nil)
+		"/api/tickets/"+npmCreation.TaskID+"/files/"+filePage.Files[0].Id, nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 	claimRouteTicket(t, app, state, current, npmCreation.TaskID)
@@ -834,9 +905,8 @@ func TestSystemAdministratorListsAndDecidesTeamReview(t *testing.T) {
 			ResourceKey: "personal", TargetTeamPrefix: "platform",
 		})
 	require.Equal(t, http.StatusCreated, response.StatusCode)
-	var task core.ReviewTask
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&task))
-	require.NoError(t, response.Body.Close())
+	var task pb.ReviewTaskDto
+	decodeTicketResponse(t, response, &task)
 	now := time.Now().UnixMilli()
 	_, err := state.GetDB().CreateDockerImage("containers", "reject-review", "charlie", false, now)
 	require.NoError(t, err)
@@ -853,17 +923,13 @@ func TestSystemAdministratorListsAndDecidesTeamReview(t *testing.T) {
 	response = reviewRequest(t, app, current, http.MethodGet,
 		"/api/tickets?view=reviewer&status=unprocessed&limit=10&offset=0", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var page struct {
-		Tasks []*core.ReviewTask `json:"tasks"`
-		Total int                `json:"total"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&page))
-	require.NoError(t, response.Body.Close())
-	require.Equal(t, 2, page.Total)
+	var page pb.ReviewTaskListResponse
+	decodeTicketResponse(t, response, &page)
+	require.Equal(t, int64(2), page.Total)
 	require.Len(t, page.Tasks, 2)
-	claimRouteTicket(t, app, state, current, task.ID)
+	claimRouteTicket(t, app, state, current, task.Id)
 
-	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/decision",
+	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.Id+"/decision",
 		decisionRequest{Decision: core.ReviewStatusApproved})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.NoError(t, response.Body.Close())
@@ -881,18 +947,16 @@ func TestTicketCloseRouteAndMessagesAPI(t *testing.T) {
 		Kind: core.TicketKindFeedback, Title: "Need help", Body: "Initial question",
 	})
 	require.Equal(t, http.StatusCreated, response.StatusCode)
-	var task core.ReviewTask
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&task))
-	require.NoError(t, response.Body.Close())
+	var task pb.ReviewTaskDto
+	decodeTicketResponse(t, response, &task)
 
 	// Alice posts a comment
-	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/messages", createMessageRequest{
+	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.Id+"/messages", createMessageRequest{
 		Body: "Here is additional context.",
 	})
 	require.Equal(t, http.StatusCreated, response.StatusCode)
-	var msg core.TicketMessage
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&msg))
-	require.NoError(t, response.Body.Close())
+	var msg pb.ReviewMessageDto
+	decodeTicketResponse(t, response, &msg)
 	assert.Equal(t, "alice", msg.AuthorName)
 	assert.Equal(t, "author", msg.AuthorRole)
 
@@ -901,31 +965,29 @@ func TestTicketCloseRouteAndMessagesAPI(t *testing.T) {
 		Name: "dana", Permissions: []string{"base", "manager"},
 	}))
 	*current = config.User{Username: "dana", Roles: []string{"manager"}}
-	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/messages", createMessageRequest{
+	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.Id+"/messages", createMessageRequest{
 		Body: "We have updated the system.",
 	})
 	require.Equal(t, http.StatusCreated, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 
 	// List messages
-	response = reviewRequest(t, app, current, http.MethodGet, "/api/tickets/"+task.ID+"/messages", nil)
+	response = reviewRequest(t, app, current, http.MethodGet, "/api/tickets/"+task.Id+"/messages", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var list []*core.TicketMessage
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&list))
-	require.NoError(t, response.Body.Close())
-	require.Len(t, list, 2)
+	var list pb.ReviewMessageListResponse
+	decodeTicketResponse(t, response, &list)
+	require.Len(t, list.Messages, 2)
 
 	// Alice closes the ticket with reason "resolved"
 	*current = config.User{Username: "alice", Roles: []string{"base"}}
-	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.ID+"/close", ticketCloseRequest{
+	response = reviewRequest(t, app, current, http.MethodPost, "/api/tickets/"+task.Id+"/close", ticketCloseRequest{
 		Reason:  "resolved",
 		Comment: "Issue resolved, thanks!",
 	})
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var closed core.ReviewTask
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&closed))
-	require.NoError(t, response.Body.Close())
-	assert.Equal(t, core.TicketClosed, closed.TicketState.Status)
+	var closed pb.ReviewTaskDto
+	decodeTicketResponse(t, response, &closed)
+	assert.Equal(t, core.TicketClosed, closed.TicketStatus)
 	assert.Equal(t, "resolved", closed.Outcome)
 }
 
@@ -946,23 +1008,16 @@ func TestEveryAdministratorSeesAllTicketStatesByDefault(t *testing.T) {
 		*current = config.User{Username: "dana", Roles: []string{"base"}}
 		response := reviewRequest(t, app, current, http.MethodGet, "/api/tickets", nil)
 		require.Equal(t, http.StatusOK, response.StatusCode, permission)
-		var page struct {
-			Tasks []*core.ReviewTask `json:"tasks"`
-			Total int                `json:"total"`
-		}
-		require.NoError(t, json.NewDecoder(response.Body).Decode(&page))
-		require.NoError(t, response.Body.Close())
-		require.Equal(t, 2, page.Total, permission)
+		var page pb.ReviewTaskListResponse
+		decodeTicketResponse(t, response, &page)
+		require.Equal(t, int64(2), page.Total, permission)
 		require.Len(t, page.Tasks, 2, permission)
 	}
 	require.NoError(t, db.UpdateToken("dana", func(token *core.AccessToken) { token.Permissions = []string{"base"} }))
 	*current = config.User{Username: "dana", Roles: []string{"manager"}}
 	response := reviewRequest(t, app, current, http.MethodGet, "/api/tickets", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var page struct {
-		Total int `json:"total"`
-	}
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&page))
-	require.NoError(t, response.Body.Close())
+	var page pb.ReviewTaskListResponse
+	decodeTicketResponse(t, response, &page)
 	require.Zero(t, page.Total, "a stale session must not preserve administrator access")
 }

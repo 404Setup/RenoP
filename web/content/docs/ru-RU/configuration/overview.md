@@ -61,7 +61,6 @@ server:
   ssl_key_path: ""
   domains: ["localhost"]
   cors_origins: []
-  enable_compression: false
   file_cache_size_mb: 16
   max_active_requests: 512
   trusted_proxies: []
@@ -73,7 +72,7 @@ server:
 
 `domains` задаёт публичные host и CORS по умолчанию. `cors_origins` добавляет exact origins, host или wildcard; `*`
 разрешает всё. Перенаправленный IP доверяется только от соединения из `trusted_proxies`. Изменения host, port, TLS,
-compression, debug и части cache требуют перезапуск.
+debug и части cache требуют перезапуск.
 
 GitHub OAuth хранится в `server.github_oauth`; Client ID и секрет только для записи задаются в интерфейсе.
 

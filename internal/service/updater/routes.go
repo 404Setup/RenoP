@@ -21,10 +21,11 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/service/audit"
 	"renop/internal/service/auth"
-	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/internal/version"
+	"renop/pkg/version"
 )
 
 const (
@@ -104,7 +105,7 @@ func RunScheduledCheck(ctx context.Context, state *core.AppState) error {
 	if reqSpace <= 0 {
 		reqSpace = 100 * 1024 * 1024
 	}
-	if CanAllocateDiskSpace != nil && !CanAllocateDiskSpace(uint64(reqSpace)) {
+	if !canAllocateDiskSpace(uint64(reqSpace)) {
 		if notifyErr := deliverUpdateNotificationToManagers(state, updateNoticeInsufficientSpace, res); notifyErr != nil {
 			log.Printf("[Updater] Failed to deliver insufficient-space notification: %v", notifyErr)
 		}
@@ -112,6 +113,8 @@ func RunScheduledCheck(ctx context.Context, state *core.AppState) error {
 	}
 	targetPath, err := DownloadAndExtract(checkContext, res.DownloadURL, res.SHA256)
 	if err != nil {
+		DiscardVerificationFailure(err)
+		audit.LogSystemFailure(state, "automatic update verification/download", err.Error())
 		if notifyErr := deliverUpdateNotificationToManagers(state, updateNoticeInstallFailed, res); notifyErr != nil {
 			log.Printf("[Updater] Failed to deliver update failure notification: %v", notifyErr)
 		}
@@ -133,6 +136,13 @@ func SetupUpdaterRoutes(router fiber.Router, state *core.AppState) {
 	api := router.Group("/updater")
 
 	api.Get("/status", func(c fiber.Ctx) error {
+		user := auth.GetUser(c)
+		if user == nil || user == auth.GuestUser {
+			return WriteAPIError(c, fiber.StatusUnauthorized, "unauthorized", "Authentication required")
+		}
+		if !user.IsManager() {
+			return WriteAPIError(c, fiber.StatusForbidden, APIErrorForbidden, "Updater access is forbidden")
+		}
 		return protohttp.Write(c, ToPbUpdateState(GetUpdateState()))
 	})
 	api.Use(func(c fiber.Ctx) error {
@@ -177,7 +187,7 @@ func SetupUpdaterRoutes(router fiber.Router, state *core.AppState) {
 			}
 		})
 
-		return c.JSON(res)
+		return protohttp.Write(c, ToPbUpdateState(GetUpdateState()))
 	})
 
 	api.Post("/install", func(c fiber.Ctx) error {
@@ -191,7 +201,7 @@ func SetupUpdaterRoutes(router fiber.Router, state *core.AppState) {
 		if reqSpace <= 0 {
 			reqSpace = 100 * 1024 * 1024
 		}
-		if CanAllocateDiskSpace != nil && !CanAllocateDiskSpace(uint64(reqSpace)) {
+		if !canAllocateDiskSpace(uint64(reqSpace)) {
 			updateStateFields(func(s *UpdateState) {
 				s.Status = "error"
 				s.ErrorMessage = "Insufficient disk space to download update package"
@@ -231,6 +241,8 @@ func SetupUpdaterRoutes(router fiber.Router, state *core.AppState) {
 
 			targetPath, err := DownloadAndExtract(context.Background(), downloadURL, st.SHA256)
 			if err != nil {
+				audit.LogSystemFailure(state, "manual update verification/download", err.Error())
+				DiscardVerificationFailure(err)
 				_, _, publicError := PackageAPIError(err)
 				updateStateFields(func(s *UpdateState) {
 					s.Status = "error"
@@ -244,14 +256,14 @@ func SetupUpdaterRoutes(router fiber.Router, state *core.AppState) {
 			}
 		}()
 
-		return c.JSON(fiber.Map{"status": "started"})
+		return protohttp.Write(c, ToPbUpdateState(GetUpdateState()))
 	})
 
 	api.Post("/upload", func(c fiber.Ctx) error {
 		user := auth.GetUser(c)
 		if !user.IsManager() {
-			if utils.HasUploadBody(c) {
-				utils.RejectUploadEarly(c)
+			if httpx.HasUploadBody(c) {
+				httpx.RejectUploadEarly(c)
 			}
 			return WriteAPIError(c, fiber.StatusForbidden, APIErrorForbidden, "Updater access is forbidden")
 		}
@@ -259,9 +271,9 @@ func SetupUpdaterRoutes(router fiber.Router, state *core.AppState) {
 		contentLength := c.Request().Header.ContentLength()
 		if contentLength > 0 {
 			reqSpace := uint64(EstimateUploadedPackageDiskSpace("package.br", int64(contentLength)))
-			if CanAllocateDiskSpace != nil && !CanAllocateDiskSpace(reqSpace) {
-				if utils.HasUploadBody(c) {
-					utils.RejectUploadEarly(c)
+			if !canAllocateDiskSpace(reqSpace) {
+				if httpx.HasUploadBody(c) {
+					httpx.RejectUploadEarly(c)
 				}
 				updateStateFields(func(s *UpdateState) {
 					s.Status = "error"
@@ -281,7 +293,7 @@ func SetupUpdaterRoutes(router fiber.Router, state *core.AppState) {
 		}
 
 		reqSpace := EstimateUploadedPackageDiskSpace(file.Filename, file.Size)
-		if CanAllocateDiskSpace != nil && !CanAllocateDiskSpace(uint64(reqSpace)) {
+		if !canAllocateDiskSpace(uint64(reqSpace)) {
 			updateStateFields(func(s *UpdateState) {
 				s.Status = "error"
 				s.ErrorMessage = "Insufficient disk space to upload update package"
@@ -307,6 +319,8 @@ func SetupUpdaterRoutes(router fiber.Router, state *core.AppState) {
 
 		targetPath, err := SaveAndExtractUploadedPackage(file)
 		if err != nil {
+			audit.SetHTTPFailure(c, "offline update verification", err)
+			DiscardVerificationFailure(err)
 			_, _, publicError := PackageAPIError(err)
 			updateStateFields(func(s *UpdateState) {
 				s.Status = "error"
@@ -318,10 +332,7 @@ func SetupUpdaterRoutes(router fiber.Router, state *core.AppState) {
 
 		SetReadyToRestart(targetPath, "offline")
 
-		return c.JSON(fiber.Map{
-			"status":  "ready_to_restart",
-			"message": "Offline update installed successfully",
-		})
+		return protohttp.Write(c, ToPbUpdateState(GetUpdateState()))
 	})
 
 	api.Post("/restart", func(c fiber.Ctx) error {
@@ -341,7 +352,7 @@ func SetupUpdaterRoutes(router fiber.Router, state *core.AppState) {
 				return WriteAPIError(c, fiber.StatusInternalServerError, APIErrorRestartFailed,
 					"Failed to restart the service")
 			}
-			return c.JSON(fiber.Map{"status": "restarting"})
+			return protohttp.Write(c, ToPbUpdateState(&UpdateState{Status: "restarting"}))
 		}
 
 		log.Print("[Updater] Restarting application...")
@@ -353,6 +364,6 @@ func SetupUpdaterRoutes(router fiber.Router, state *core.AppState) {
 			return WriteAPIError(c, fiber.StatusInternalServerError, APIErrorRestartFailed,
 				"Failed to restart the service")
 		}
-		return c.JSON(fiber.Map{"status": "restarting"})
+		return protohttp.Write(c, ToPbUpdateState(&UpdateState{Status: "restarting"}))
 	})
 }

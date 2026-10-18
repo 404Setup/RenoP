@@ -1,0 +1,66 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+export default Object.freeze({
+    "oauthServer.title": "OAuth 应用",
+    "oauthServer.name": "应用程序名称",
+    "oauthServer.nameHint": "向授权用户展示的应用程序名称（最多 144 个字符）。",
+    "oauthServer.description": "说明",
+    "oauthServer.descriptionHint": "简要介绍应用用途与使用场景，供用户和管理员审查。",
+    "oauthServer.website": "应用主页网址 (Website URL)",
+    "oauthServer.websiteHint": "应用程序主页或文档网址，必须使用 HTTPS。",
+    "oauthServer.privacy": "隐私政策网址 (Privacy URL)",
+    "oauthServer.privacyHint": "隐私政策页面网址，向用户说明数据处理方式，必须使用 HTTPS。",
+    "oauthServer.redirects": "授权回调网址 (Redirect URIs)",
+    "oauthServer.redirectsHint": "授权完成后允许重定向的精确回调网址，每行一个（最多 8 个）。必须是完整绝对地址，不得包含查询参数或哈希。",
+    "oauthServer.publicClient": "公共客户端 (Public Client, 无密钥)",
+    "oauthServer.publicClientHint": "适用于单页应用 (SPA)、移动端或 CLI 工具等无法安全存储密钥的场景，强制采用 PKCE (S256)。创建后不可更改。",
+    "oauthServer.scope.profile": "共享你的用户名和显示名称",
+    "oauthServer.scope.email": "共享你已验证的邮箱地址",
+    "oauthServer.submit": "提交审批",
+    "oauthServer.create": "注册应用",
+    "oauthServer.edit": "编辑申请",
+    "oauthServer.settings": "OAuth 授权服务器",
+    "oauthServer.enable": "启用 OAuth 授权服务器",
+    "oauthServer.settingsHint": "允许第三方应用程序通过 RenoP 账号进行授权。",
+    "oauthServer.issuerHint": "此授权服务器对外公开的根地址（例如 https://renop.example.com）。必须以 https:// 开头（本地测试允许 localhost），不得包含子路径或查询参数。留空将自动使用当前访问地址。",
+    "oauthServer.issuer": "授权服务器公开根地址 (Issuer URL)",
+    "oauthServer.review": "应用审批",
+    "oauthServer.empty": "暂无应用",
+    "oauthServer.grants": "已授权应用",
+    "oauthServer.noGrants": "暂无有效授权",
+    "oauthServer.pending": "等待管理员批准",
+    "oauthServer.approved": "已批准",
+    "oauthServer.disabled": "已禁用",
+    "oauthServer.approve": "批准",
+    "oauthServer.reject": "拒绝",
+    "oauthServer.disable": "禁用",
+    "oauthServer.delete": "删除",
+    "oauthServer.rotate": "轮换客户端密钥",
+    "oauthServer.revoke": "撤销授权",
+    "oauthServer.secret": "请立即复制客户端密钥。它只显示一次，请勿将其放入浏览器应用。",
+    "oauthServer.consent": "此应用请求以下信息。批准不会授予仓库访问权限。完成后将返回显示的精确网址。",
+    "oauthServer.allow": "允许",
+    "oauthServer.deny": "拒绝",
+    "oauthServer.failed": "无法完成 OAuth 操作。请重新加载请求后重试。",
+    "oauthServer.subtitle": "注册并管理 OAuth 2.0 应用程序与授权。",
+    "oauthServer.clientID": "客户端 ID",
+    "oauthServer.clientSecret": "客户端密钥",
+    "oauthServer.scopes": "请求的权限",
+    "oauthServer.scopesHint": "向用户申请的授权范围，用户将在授权页面确认并同意这些权限。",
+    "oauthServer.myApps": "我的应用",
+    "oauthServer.allApps": "所有应用",
+    "oauthServer.applicant": "申请人",
+    "oauthServer.pendingUpdate": "待审批更新",
+    "oauthServer.confidentialClient": "机密客户端",
+    "oauthServer.createdAt": "创建时间",
+    "oauthServer.noPending": "暂无等待批准的应用",
+    "oauthServer.noAllApps": "服务器上暂无已注册应用",
+});

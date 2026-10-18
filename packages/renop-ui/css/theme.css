@@ -8,20 +8,23 @@
  * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
  */
 
-.theme-btn .sun-icon {
-    display: none;
-}
-
+.theme-btn .auto-icon,
+.theme-btn .sun-icon,
 .theme-btn .moon-icon {
-    display: block;
-}
-
-html.dark .theme-btn .sun-icon {
-    display: block;
-}
-
-html.dark .theme-btn .moon-icon {
     display: none;
+}
+
+html:not([data-theme-mode]) .theme-btn .auto-icon,
+html[data-theme-mode="auto"] .theme-btn .auto-icon {
+    display: block;
+}
+
+html[data-theme-mode="light"] .theme-btn .sun-icon {
+    display: block;
+}
+
+html[data-theme-mode="dark"] .theme-btn .moon-icon {
+    display: block;
 }
 
 .theme-btn .theme-icon {

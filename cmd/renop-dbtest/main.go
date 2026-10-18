@@ -18,8 +18,9 @@ import (
 	"os"
 	"time"
 
-	"renop/internal/config"
 	"renop/internal/database"
+	"renop/internal/database/drivercheck"
+	"renop/pkg/db"
 
 	"github.com/goccy/go-json"
 )
@@ -39,7 +40,7 @@ func run() (exitCode int) {
 		fmt.Fprintln(os.Stderr, "driver, dsn, and -confirm-isolated are required; the tool creates and mutates RenoP tables")
 		return 2
 	}
-	db, err := database.InitDB(config.DatabaseConfig{
+	conn, err := database.InitDB(db.Config{
 		Driver: *driver, Dsn: *dsn, MaxOpenConns: 4, MaxIdleConns: 2, ConnMaxLifetimeSec: 300,
 	})
 	if err != nil {
@@ -47,7 +48,7 @@ func run() (exitCode int) {
 		return 1
 	}
 	defer func() {
-		if err := db.Close(); err != nil {
+		if err := conn.Close(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			if exitCode == 0 {
 				exitCode = 1
@@ -56,16 +57,16 @@ func run() (exitCode int) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	results, err := database.RunDriverCheck(ctx, db)
+	results, err := drivercheck.Run(ctx, conn)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	if *jsonOutput {
 		if err := json.NewEncoder(os.Stdout).Encode(struct {
-			Driver  string                       `json:"driver"`
-			Results []database.DriverCheckResult `json:"results"`
-		}{Driver: db.Dialect.Name(), Results: results}); err != nil {
+			Driver  string               `json:"driver"`
+			Results []drivercheck.Result `json:"results"`
+		}{Driver: conn.Dialect.Name(), Results: results}); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}

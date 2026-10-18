@@ -11,6 +11,7 @@
 package auth
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,10 +25,13 @@ import (
 	"renop/internal/database"
 	"renop/internal/mail"
 	"renop/internal/service/mailqueue"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 	"github.com/stretchr/testify/require"
 )
 
@@ -65,7 +69,7 @@ func TestProfileEmailVerificationPreservesAddressUntilConfirmed(t *testing.T) {
 	profile, err := db.GetUserProfile("alice")
 	require.NoError(t, err)
 	require.NoError(t, db.SetUserLocale("alice", "original-session", "zh-HK", profile.UserID))
-	response := accountSecurityRequest(t, app, "PUT", "/api/auth/profile/email", map[string]string{"email": "New@Example.com"}, "original-session")
+	response := accountSecurityRequest(t, app, "PUT", "/api/auth/profile/email", &pb.UpdatePrivateEmailRequest{Email: "New@Example.com"}, "original-session")
 	require.Equal(t, 202, response.StatusCode)
 	require.Equal(t, "no-store", response.Header.Get("Cache-Control"))
 	var receipt mailqueue.Receipt
@@ -75,7 +79,7 @@ func TestProfileEmailVerificationPreservesAddressUntilConfirmed(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, job)
 	require.Equal(t, "email_verify", job.Scene)
-	require.Contains(t, job.Message.HTML, `lang="zh-HK"`)
+	require.Contains(t, job.Message.HTML, `lang="zh-Hant"`)
 	code := regexp.MustCompile(`(?m)^\d{8}$`).FindString(job.Message.Text)
 	require.Len(t, code, 8)
 	security, err := db.GetAccountSecurity("alice")
@@ -86,7 +90,7 @@ func TestProfileEmailVerificationPreservesAddressUntilConfirmed(t *testing.T) {
 	require.NotContains(t, hash, code)
 	require.NotContains(t, sessionHash, "original-session")
 
-	response = accountSecurityRequest(t, app, "PUT", "/api/auth/profile/email", map[string]string{"email": "new@example.com"}, "original-session")
+	response = accountSecurityRequest(t, app, "PUT", "/api/auth/profile/email", &pb.UpdatePrivateEmailRequest{Email: "new@example.com"}, "original-session")
 	require.Equal(t, 429, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 	response = accountSecurityRequest(t, app, "POST", "/api/auth/profile/email/confirm", map[string]string{"email": "new@example.com", "code": code}, "other-session")
@@ -98,8 +102,10 @@ func TestProfileEmailVerificationPreservesAddressUntilConfirmed(t *testing.T) {
 		expected := 400
 		if index == 1 {
 			expected = 200
-			var result core.AccountSecurity
-			require.NoError(t, json.NewDecoder(response.Body).Decode(&result))
+			var result pb.AccountSecurityResponse
+			bodyBytes, err := io.ReadAll(response.Body)
+			require.NoError(t, err)
+			require.NoError(t, proto.Unmarshal(bodyBytes, &result))
 			require.Equal(t, "new@example.com", result.Email)
 			require.True(t, result.EmailVerificationRequired)
 		}
@@ -118,11 +124,11 @@ func TestProfileEmailVerificationPreservesAddressUntilConfirmed(t *testing.T) {
 	response = accountSecurityRequest(t, app, "POST", "/api/auth/profile/email/confirm", map[string]string{}, "original-session")
 	require.Equal(t, 404, response.StatusCode)
 	require.NoError(t, response.Body.Close())
-	response = accountSecurityRequest(t, app, "PUT", "/api/auth/profile/email", map[string]string{"email": "new@blocked.example"}, "original-session")
+	response = accountSecurityRequest(t, app, "PUT", "/api/auth/profile/email", &pb.UpdatePrivateEmailRequest{Email: "new@blocked.example"}, "original-session")
 	require.Equal(t, 400, response.StatusCode)
 	require.Equal(t, "mail_recipient_blocked", response.Header.Get("X-Renop-Error-Code"))
 	require.NoError(t, response.Body.Close())
-	response = accountSecurityRequest(t, app, "PUT", "/api/auth/profile/email", map[string]string{"email": "offline@example.com"}, "original-session")
+	response = accountSecurityRequest(t, app, "PUT", "/api/auth/profile/email", &pb.UpdatePrivateEmailRequest{Email: "offline@example.com"}, "original-session")
 	require.Equal(t, 200, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 	security, err = db.GetAccountSecurity("alice")
@@ -132,7 +138,7 @@ func TestProfileEmailVerificationPreservesAddressUntilConfirmed(t *testing.T) {
 
 func TestProfileEmailAliasRequiresProofAndKeepsPrimary(t *testing.T) {
 	app, _, db, cfg := newEmailVerificationApp(t)
-	response := accountSecurityRequest(t, app, "PUT", "/api/auth/profile/email", map[string]any{"email": "alias@example.com", "alias": true}, "original-session")
+	response := accountSecurityRequest(t, app, "PUT", "/api/auth/profile/email", &pb.UpdatePrivateEmailRequest{Email: "alias@example.com", Alias: true}, "original-session")
 	require.Equal(t, 202, response.StatusCode)
 	var receipt mailqueue.Receipt
 	require.NoError(t, json.NewDecoder(response.Body).Decode(&receipt))
@@ -142,18 +148,22 @@ func TestProfileEmailAliasRequiresProofAndKeepsPrimary(t *testing.T) {
 	code := regexp.MustCompile(`(?m)^\d{8}$`).FindString(job.Message.Text)
 	response = accountSecurityRequest(t, app, "POST", "/api/auth/profile/email/confirm", map[string]string{"email": "alias@example.com", "code": code}, "original-session")
 	require.Equal(t, 200, response.StatusCode)
-	var security core.AccountSecurity
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&security))
+	var security pb.AccountSecurityResponse
+	bodyBytes, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(bodyBytes, &security))
 	require.NoError(t, response.Body.Close())
 	require.Equal(t, "old@example.com", security.Email)
 	require.Equal(t, []string{"alias@example.com"}, security.EmailAliases)
-	response = accountSecurityRequest(t, app, "DELETE", "/api/auth/profile/email/alias", map[string]string{"email": "old@example.com"}, "original-session")
+	response = accountSecurityRequest(t, app, "DELETE", "/api/auth/profile/email/alias", &pb.DeleteEmailAliasRequest{Email: "old@example.com"}, "original-session")
 	require.Equal(t, 409, response.StatusCode)
 	require.Equal(t, "ACCOUNT_EMAIL_PRIMARY", response.Header.Get("X-Renop-Error-Code"))
 	require.NoError(t, response.Body.Close())
-	response = accountSecurityRequest(t, app, "DELETE", "/api/auth/profile/email/alias", map[string]string{"email": "alias@example.com"}, "original-session")
+	response = accountSecurityRequest(t, app, "DELETE", "/api/auth/profile/email/alias", &pb.DeleteEmailAliasRequest{Email: "alias@example.com"}, "original-session")
 	require.Equal(t, 200, response.StatusCode)
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&security))
+	bodyBytes, err = io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(bodyBytes, &security))
 	require.NoError(t, response.Body.Close())
 	require.Empty(t, security.EmailAliases)
 }

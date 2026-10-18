@@ -21,24 +21,13 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
-	"renop/internal/utils"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
-
-type privateEmailRequest struct {
-	Email string `json:"email"`
-	Alias bool   `json:"alias"`
-}
-
-type passwordLoginRequest struct {
-	Enabled bool `json:"enabled"`
-}
-
-type passwordRecoveryRequest struct {
-	Identifier  string   `json:"identifier"`
-	Codes       []string `json:"codes"`
-	NewPassword string   `json:"new_password"`
-}
 
 func setupAccountSecurityRoutes(auth fiber.Router, state *core.AppState) {
 	auth.Get("/profile/security", func(c fiber.Ctx) error { return getAccountSecurity(c, state) })
@@ -57,6 +46,17 @@ func requireAccountSession(c fiber.Ctx) (*config.User, error) {
 	}
 	currentSession, ok := c.Locals("current_session_id").(string)
 	if !ok || strings.TrimSpace(currentSession) == "" {
+		return nil, fiber.ErrForbidden
+	}
+	return user, nil
+}
+
+func RequireBrowserSession(c fiber.Ctx) (*config.User, error) {
+	user, err := requireAccountSession(c)
+	if err != nil {
+		return nil, err
+	}
+	if c.Locals(credentialKindLocal) != credentialKindSession || c.Locals(authSchemeLocal) != "cookie" || c.Cookies(sessionCookieName) != CurrentSessionToken(c) {
 		return nil, fiber.ErrForbidden
 	}
 	return user, nil
@@ -85,7 +85,7 @@ func getAccountSecurity(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to load account security")
 	}
 	setPrivateResponseHeaders(c)
-	return c.JSON(accountSecurityWithConfig(state, security))
+	return protohttp.Write(c, pbconv.AccountSecurityMessage(accountSecurityWithConfig(state, security)))
 }
 
 func putPrivateEmail(c fiber.Ctx, state *core.AppState) error {
@@ -97,8 +97,8 @@ func putPrivateEmail(c fiber.Ctx, state *core.AppState) error {
 	if c.Cookies(sessionCookieName) != c.Locals("current_session_id").(string) {
 		return accountSessionError(c, fiber.ErrForbidden)
 	}
-	var request privateEmailRequest
-	if err := readMFARequest(c, &request); err != nil {
+	var request pb.UpdatePrivateEmailRequest
+	if err := protohttp.Read(c, &request); err != nil {
 		return err
 	}
 	email, valid := core.NormalizeEmail(request.Email)
@@ -132,7 +132,7 @@ func putPrivateEmail(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to update private email")
 	}
 	recordPrivateEmailChange(c, state, user.Username)
-	return c.JSON(accountSecurityWithConfig(state, security))
+	return protohttp.Write(c, pbconv.AccountSecurityMessage(accountSecurityWithConfig(state, security)))
 }
 
 func deleteEmailAlias(c fiber.Ctx, state *core.AppState) error {
@@ -141,8 +141,8 @@ func deleteEmailAlias(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return mfaError(c, err)
 	}
-	var request privateEmailRequest
-	if err := readMFARequest(c, &request); err != nil {
+	var request pb.DeleteEmailAliasRequest
+	if err := protohttp.Read(c, &request); err != nil {
 		return err
 	}
 	security, err := state.GetDB().DeleteAccountEmailAlias(username, session, request.Email, time.Now().UnixMilli())
@@ -150,7 +150,7 @@ func deleteEmailAlias(c fiber.Ctx, state *core.AppState) error {
 		return emailVerificationError(c, err)
 	}
 	recordPrivateEmailChange(c, state, username)
-	return c.JSON(accountSecurityWithConfig(state, security))
+	return protohttp.Write(c, pbconv.AccountSecurityMessage(accountSecurityWithConfig(state, security)))
 }
 
 func putPasswordLogin(c fiber.Ctx, state *core.AppState) error {
@@ -158,8 +158,8 @@ func putPasswordLogin(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return accountSessionError(c, err)
 	}
-	var request passwordLoginRequest
-	if err := utils.ReadJSONLimited(c, &request, utils.MaxJSONBodySize); err != nil {
+	var request pb.UpdatePasswordLoginRequest
+	if err := protohttp.Read(c, &request); err != nil {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid password-login request")
 	}
 	security, err := state.GetDB().SetPasswordLoginEnabled(user.Username, request.Enabled, time.Now().UnixMilli())
@@ -181,7 +181,7 @@ func putPasswordLogin(c fiber.Ctx, state *core.AppState) error {
 	})
 	state.InvalidateAccountAuthCache(request.Enabled, user.Username)
 	setPrivateResponseHeaders(c)
-	return c.JSON(accountSecurityWithConfig(state, security))
+	return protohttp.Write(c, pbconv.AccountSecurityMessage(accountSecurityWithConfig(state, security)))
 }
 
 func postRecoveryCodes(c fiber.Ctx, state *core.AppState) error {
@@ -219,7 +219,10 @@ func postRecoveryCodes(c fiber.Ctx, state *core.AppState) error {
 		Details: "Generated a new recovery-code set", AuthMethod: authMethod, SessionID: sessionID, IP: ip,
 	})
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"codes": displayCodes, "security": accountSecurityWithConfig(state, security)})
+	return protohttp.Write(c, &pb.GenerateRecoveryCodesResponse{
+		Codes:    displayCodes,
+		Security: pbconv.AccountSecurityMessage(accountSecurityWithConfig(state, security)),
+	})
 }
 
 func recoveryVerification(state *core.AppState, identifier string,
@@ -280,8 +283,8 @@ func purgeRecoveredSessions(state *core.AppState, username string, keepSession .
 }
 
 func postPasswordRecovery(c fiber.Ctx, state *core.AppState) error {
-	var request passwordRecoveryRequest
-	if err := utils.ReadJSONLimited(c, &request, utils.MaxJSONBodySize); err != nil {
+	var request pb.AccountRecoveryRequest
+	if err := protohttp.ReadLimit(c, &request, httpx.MaxJSONBodySize); err != nil {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid password-recovery request")
 	}
 	request.Identifier = strings.TrimSpace(request.Identifier)
@@ -315,14 +318,14 @@ func postPasswordRecovery(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Password recovery is unavailable")
 	}
 	cfg := state.Inner.Config.Load()
-	ip := utils.ExtractIP(c, &cfg.Server)
+	ip := httpx.ExtractIP(c, &cfg.Server)
 	audit.Log(state, &core.AuditLogEntry{
 		Username: username, Operator: username, Action: audit.ActionPasswordUpdate,
 		Details: "Password reset with recovery codes", AuthMethod: "RecoveryCode", IP: ip,
 	})
 	setSessionCookie(c, "", -1)
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"status": "success", "username": username})
+	return protohttp.Write(c, &pb.AccountRecoveryResponse{Status: "success", Username: username})
 }
 
 // requireSecurityMutable rejects expensive setup work early; database mutations repeat the check under lock.

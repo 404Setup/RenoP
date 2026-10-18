@@ -13,10 +13,15 @@ package storage
 import (
 	"testing"
 
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func storageTestTempDir(t *testing.T) string {
 	t.Helper()
 	return testutil.TempDir(t)
+}
+
+func mavenTestArchive(t testing.TB, contents string) []byte {
+	t.Helper()
+	return testutil.ZIP(t, "artifact.txt", []byte(contents))
 }

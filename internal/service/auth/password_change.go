@@ -25,11 +25,20 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/pkg/hex"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 const passwordPasskeyPurpose = "password-passkey"
+
+type accountVerificationInput interface {
+	GetFactor() string
+	GetTotpCode() string
+	GetChallengeId() string
+	GetPasskeyCredential() []byte
+}
 
 func passwordChangeAccount(c fiber.Ctx, state *core.AppState) (*config.User, string, *core.MFAState, error) {
 	user, err := requireAccountSession(c)
@@ -61,40 +70,55 @@ func beginPasswordPasskey(c fiber.Ctx, state *core.AppState) error {
 	if err := readMFARequest(c, &request); err != nil {
 		return err
 	}
+	return beginAccountPasskey(c, state, passwordPasskeyPurpose)
+}
+
+func beginAccountPasskey(c fiber.Ctx, state *core.AppState, purpose string) error {
+	writeError := mfaError
+	if purpose == securityPasskeyPurpose {
+		writeError = securityMFAError
+	}
 	user, session, mfa, err := passwordChangeAccount(c, state)
 	if err != nil {
-		return mfaError(c, err)
+		return writeError(c, err)
 	}
 	if !mfa.Passkey {
-		return mfaError(c, core.ErrMFAInvalid)
+		return writeError(c, core.ErrMFAInvalid)
 	}
 	w, err := getWebAuthnEngine(c, state)
 	if err != nil {
-		return mfaError(c, err)
+		return writeError(c, err)
 	}
 	options, data, err := w.BeginLogin(buildFidoUser(user.Username, state), webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
-		return mfaError(c, err)
+		return writeError(c, err)
 	}
 	encoded, err := json.MarshalOf(data)
 	if err != nil || len(encoded) > 64<<10 {
-		return mfaError(c, core.ErrMFAInvalid)
+		return writeError(c, core.ErrMFAInvalid)
 	}
 	now := time.Now()
 	id := rand.Text()
 	expires := now.Add(mfaTTL).UnixMilli()
-	if !state.Inner.ExternalAuthStates.Put(id, core.TransientAuthState{Provider: passwordPasskeyPurpose,
-		UserID: mfa.UserID, Intent: passwordPasskeyPurpose, SessionHash: passwordSessionHash(session),
+	if !state.Inner.ExternalAuthStates.Put(id, core.TransientAuthState{Provider: purpose,
+		UserID: mfa.UserID, Intent: purpose, SessionHash: passwordSessionHash(session),
 		Snapshot: mfa.Snapshot, Verifier: string(encoded), ExpiresAt: expires}, now.UnixMilli()) {
-		return mfaError(c, core.ErrMFAInvalid)
+		return writeError(c, core.ErrMFAInvalid)
 	}
 	setPrivateResponseHeaders(c)
+	if purpose == securityPasskeyPurpose {
+		optionsData, err := json.MarshalOf(options)
+		if err != nil {
+			return writeError(c, err)
+		}
+		return protohttp.Write(c, &pb.SecurityPasskeyResponse{ChallengeId: id, Options: optionsData, ExpiresAt: expires})
+	}
 	return c.JSON(fiber.Map{"challenge_id": id, "options": options, "expires_at": expires})
 }
 
-func passwordChangeProof(c fiber.Ctx, state *core.AppState, username, session string, mfa *core.MFAState, request *pb.UpdatePasswordRequest) (core.PasswordChange, error) {
-	change := core.PasswordChange{Username: username, Session: session, Snapshot: mfa.Snapshot, Factor: request.Factor, TOTPStep: -1}
-	switch request.Factor {
+func accountVerificationProof(c fiber.Ctx, state *core.AppState, username, session string, mfa *core.MFAState, request accountVerificationInput, purpose string) (core.PasswordChange, error) {
+	change := core.PasswordChange{Username: username, Session: session, Snapshot: mfa.Snapshot, Factor: request.GetFactor(), TOTPStep: -1}
+	switch request.GetFactor() {
 	case "":
 		if mfa.Enabled() {
 			return change, core.ErrMFARequired
@@ -107,10 +131,15 @@ func passwordChangeProof(c fiber.Ctx, state *core.AppState, username, session st
 		if err != nil {
 			return change, err
 		}
-		change.TOTPStep = core.VerifyTOTP(secret, request.TotpCode, time.Now())
+		change.TOTPStep = core.VerifyTOTP(secret, request.GetTotpCode(), time.Now())
 	case "email":
+		emailRequest, ok := request.(interface{ GetEmailCode() string })
+		if !ok || purpose != passwordPasskeyPurpose {
+			return change, core.ErrMFAInvalid
+		}
+		emailCode := emailRequest.GetEmailCode()
 		cfg := state.Inner.Config.Load()
-		if !cfg.Mail.Enabled || len(request.EmailCode) != 8 || strings.IndexFunc(request.EmailCode, func(c rune) bool { return c < '0' || c > '9' }) >= 0 {
+		if !cfg.Mail.Enabled || len(emailCode) != 8 || strings.IndexFunc(emailCode, func(character rune) bool { return character < '0' || character > '9' }) >= 0 {
 			return change, core.ErrEmailCodeInvalid
 		}
 		security, err := state.GetDB().GetAccountSecurity(username)
@@ -121,20 +150,20 @@ func passwordChangeProof(c fiber.Ctx, state *core.AppState, username, session st
 			return change, core.ErrEmailCodeInvalid
 		}
 		change.Email = security.Email
-		change.EmailCodeHash = emailPasswordResetHash(cfg.Mail.EncryptionKey, security.Email, request.EmailCode)
+		change.EmailCodeHash = emailPasswordResetHash(cfg.Mail.EncryptionKey, security.Email, emailCode)
 	case "passkey":
-		if !mfa.Passkey || len(request.ChallengeId) > 128 {
+		if !mfa.Passkey || len(request.GetChallengeId()) > 128 {
 			return change, core.ErrMFAInvalid
 		}
-		proof, ok := state.Inner.ExternalAuthStates.Consume(request.ChallengeId, passwordPasskeyPurpose, time.Now().UnixMilli())
-		if !ok || proof.Intent != passwordPasskeyPurpose || proof.UserID != mfa.UserID || proof.Snapshot != mfa.Snapshot || proof.SessionHash != passwordSessionHash(session) {
+		proof, ok := state.Inner.ExternalAuthStates.Consume(request.GetChallengeId(), purpose, time.Now().UnixMilli())
+		if !ok || proof.Intent != purpose || proof.UserID != mfa.UserID || proof.Snapshot != mfa.Snapshot || proof.SessionHash != passwordSessionHash(session) {
 			return change, core.ErrMFAInvalid
 		}
 		var data webauthn.SessionData
 		if err := json.UnmarshalOf([]byte(proof.Verifier), &data); err != nil {
 			return change, core.ErrMFAInvalid
 		}
-		credential, err := validateSecondFactorPasskey(c, state, username, data, request.PasskeyCredential)
+		credential, err := validateSecondFactorPasskey(c, state, username, data, request.GetPasskeyCredential())
 		if err != nil {
 			return change, err
 		}

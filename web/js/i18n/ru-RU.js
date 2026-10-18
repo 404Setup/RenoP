@@ -1,18 +1,30 @@
 /*
- * Copyright (c) 2026 404Setup. All rights reserved.
+ * Copyright (C) 2026  404Setup.
  *
- * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
  *
- * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
  *
- * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ * You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
 export default {
+    "home.screenshotAlt": "Экран управления репозиториями RenoP",
+    "docs.search": "Поиск страниц",
+    "docs.searchPlaceholder": "Заголовок, тема или путь",
+    "docs.searchEmpty": "Подходящих страниц нет. Попробуйте другой запрос.",
+    "api.topic.start": "Начало работы",
+    "api.topic.identity": "Учётные записи и безопасность",
+    "api.topic.packages": "Пакетные протоколы",
+    "api.topic.operations": "Управление сервером",
+    "api.topic.collaboration": "Команды, сообщения и квоты",
+    "docs.copyExample": "Копировать пример",
+    "docs.exampleCopied": "Скопировано",
+    "docs.copyExampleFailed": "Не удалось скопировать; выделите и скопируйте пример вручную.",
     "language.loadFailed": "Не удалось загрузить язык. Попробуйте ещё раз.",
     "nav.api": "API",
     "api.title": "Справочник API",
-    "api.lead": "Справочник HTTP API и руководства по интеграции.",
+    "api.lead": "Выберите семейство API, учётные данные и кодирование, затем откройте описание метода.",
 
     "nav.home": "Главная",
     "nav.docs": "Документация",
@@ -21,6 +33,9 @@ export default {
     "nav.community": "Сообщество",
     "nav.donate": "Поддержать",
     "nav.toggleTheme": "Переключить тему",
+    "nav.toggleThemeAuto": "Тема: Авто",
+    "nav.toggleThemeLight": "Тема: Светлая",
+    "nav.toggleThemeDark": "Тема: Тёмная",
 
     "language.selectTitle": "Выбор языка",
     "language.modalTitle": "Выбор языка",
@@ -29,21 +44,21 @@ export default {
 
     "footer.copyright": "RenoP распространяется с открытым исходным кодом по лицензии Mozilla Public License 2.0.",
 
-    "home.timeSinceUpdate": "RenoP не обновлялся {time}",
+    "home.timeSinceUpdate": "Последний выпуск или сборка: {time} назад",
     "home.title": "Самостоятельно размещаемый репозиторий артефактов",
-    "home.lead": "Размещайте Maven, Cargo, npm, Docker/OCI и обычные файлы в одном сервисе с необязательными зеркалами внешних реестров и встроенным интерфейсом управления.",
+    "home.lead": "Размещайте пакеты и файлы одним сервисом Go. Настраивайте хранилище, зеркала и доступ во встроенном веб-интерфейсе.",
     "home.download": "Скачать",
     "home.readDocs": "Документация",
-    "home.feature1.title": "Несколько протоколов реестра",
-    "home.feature1.desc": "Используйте Maven, Cargo, npm, Docker/OCI и файловые репозитории через их стандартные клиенты.",
-    "home.feature2.title": "Зеркала и кэширование",
-    "home.feature2.desc": "Проксируйте разрешённые внешние источники с локальным и негативным кэшем, сроками действия и фильтрами артефактов.",
-    "home.feature3.title": "Эксплуатация и контроль доступа",
-    "home.feature3.desc": "Управляйте пользователями, API-токенами, командами, проверками публикаций, хранилищем, аудитом и состоянием сервиса через веб-интерфейс.",
+    "home.feature1.title": "Пакетные клиенты",
+    "home.feature1.desc": "Используйте Maven, Cargo, npm, Docker/OCI, Conan, Conda, APK, apt и rpm/yum или храните обычные файлы.",
+    "home.feature2.title": "Хранилище и зеркала",
+    "home.feature2.desc": "Выберите локальный диск или S3-совместимое хранилище. Задайте источники, лимиты кэша и фильтры для каждого репозитория.",
+    "home.feature3.title": "Доступ и управление",
+    "home.feature3.desc": "Управляйте аккаунтами, API-токенами с ограниченной областью, командами, проверкой публикаций, квотами и аудитом через веб-интерфейс.",
 
 
     "docs.title": "Документация",
-    "docs.lead": "Установка, развёртывание, протоколы, безопасность и справочник HTTP API.",
+    "docs.lead": "Установка, развёртывание, пакетные клиенты и безопасность. Методы API описаны в отдельном справочнике.",
     "docs.categories": "Категории",
     "docs.onThisPage": "На этой странице",
     "docs.loading": "Загрузка документации…",
@@ -66,7 +81,7 @@ export default {
     "download.noAsset": "Нет пакета для этой платформы.",
     "download.downloadBtn": "Скачать",
     "download.extracting": "Скачивание…",
-    "download.extractFail": "Нет пакета для этой платформы.",
+    "download.extractFail": "Не удалось подготовить файл. Повторите попытку или выберите другой формат.",
     "download.ready": "Загрузка начата.",
     "download.changelogEmpty": "Нет changelog.",
     "download.releasedAt": "Дата выпуска",
@@ -86,7 +101,7 @@ export default {
     "download.x64V3Desc": "Рекомендуется для современных серверов и ПК (Intel Haswell / AMD Zen 2 и новее с AVX2).",
     "download.x64V4Desc": "Для высокопроизводительных серверов с поддержкой AVX-512 (например, Skylake-X, Zen 4+).",
     "download.x64AdviceTitle": "Рекомендации по выбору",
-    "download.x64AdviceDesc": "Для современных серверов и рабочих станций рекомендуется сборка v3. Если требуется максимальная совместимость со старыми средами, выбирайте v1.",
+    "download.x64AdviceDesc": "Выберите сборку, поддерживаемую всеми целевыми машинами. Если возможности CPU неизвестны, используйте v1.",
 
     "contributors.title": "Участники",
     "contributors.lead": "Контрибьюторы RenoP на GitHub.",
@@ -97,12 +112,13 @@ export default {
     "contributors.source": "Данные с github.com/{repo}",
     "contributors.note": "Сортировка по числу вкладов. Боты исключены.",
     "contributors.viewOnGithub": "Смотреть на GitHub",
-    "download.brotliChoiceTitle": "Выберите формат пакета обновления",
-    "download.brotliChoiceBody": "Файл {file} использует новый чистый формат Brotli. Скачайте его напрямую или преобразуйте в браузере в прежний пакет ZIP.",
+    "download.brotliChoiceTitle": "Выбрать формат загрузки",
+    "download.brotliChoiceBody": "{file} содержит исполняемый файл, сжатый Brotli. Загрузите его как есть или подготовьте ZIP старого формата в браузере. Оба варианта проверяют подпись и хеши файлов.",
     "download.keepBrotli": "Скачать Brotli",
     "download.convertZip": "Преобразовать в ZIP",
     "download.brotliDownloading": "Загрузка пакета… {progress}%",
-    "download.brotliConverting": "Преобразование в ZIP… {progress}%",
+    "download.brotliConverting": "Проверка и подготовка пакета… {progress}%",
     "download.brotliIntegrityFailed": "Не удалось проверить целостность пакета.",
+    "download.verificationFailed": "Не удалось подтвердить подлинность пакета. Файл не был сохранён.",
     "download.brotliConvertFailed": "Не удалось преобразовать пакет Brotli в этом браузере.",
 };

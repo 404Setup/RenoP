@@ -17,25 +17,9 @@ type templateCatalog struct {
 }
 
 var templateCatalogs = map[string]templateCatalog{
-	"en-US": {OpenLabel: "Open RenoP", Footer: "This is an automated account notification. Do not share verification codes.", Messages: englishTemplates},
-	"zh-CN": {OpenLabel: "前往 RenoP", Footer: "此邮件由账号通知系统自动发送。请勿向他人透露验证码。", Messages: chineseTemplates},
-	"zh-HK": {OpenLabel: "前往 RenoP", Footer: "此郵件由帳戶通知系統自動發送。請勿向他人透露驗證碼。", Messages: []templateCopy{
-		{"驗證註冊電郵", "請使用下方驗證碼完成帳戶註冊。驗證碼於 10 分鐘後失效。"},
-		{"歡迎使用 RenoP", "您的帳戶已建立，現在可以登入並管理套件。"},
-		{"重設密碼", "請使用下方驗證碼設定新密碼。驗證碼於 10 分鐘後失效。如您沒有要求重設密碼，請忽略此郵件。"},
-		{"密碼已更改", "您的帳戶密碼已更改。如非您本人操作，請立即復原帳戶。"},
-		{"驗證新電郵", "請使用下方驗證碼確認此安全電郵地址。驗證碼於 10 分鐘後失效。"},
-		{"安全電郵已更改", "您的帳戶安全電郵地址已更改。"},
-		{"帳戶已封禁", "您的帳戶已被封禁，登入與發佈操作可能受到限制。"},
-		{"帳戶已解封", "您的帳戶封禁已解除，現在可以重新登入。"},
-		{"協作邀請", "您收到了套件協作邀請。請前往訊息頁面查看及處理邀請。"},
-		{"全域團隊邀請", "您收到了加入全域團隊的邀請。請前往訊息頁面查看及處理邀請。"},
-		{"來自新網絡的登入", "您的帳戶從與上次不同的網絡登入。如非您本人操作，請撤銷該工作階段並更改密碼。"},
-		{"帳戶安全設定已更新", "您的帳戶安全設定已更改。如非您本人操作，請檢查登入方式。"},
-		{"帳戶已註銷", "您的帳戶已註銷，現有工作階段與第三方登入連結均已撤銷。"},
-		{"RenoP 測試郵件", "郵件帳戶已透過 RenoP 發送佇列成功提交此測試郵件。"},
-	}},
-	"zh-TW": {OpenLabel: "前往 RenoP", Footer: "此郵件由帳號通知系統自動寄送。請勿向他人透露驗證碼。", Messages: []templateCopy{
+	"en-US":   {OpenLabel: "Open RenoP", Footer: "This is an automated account notification. Do not share verification codes.", Messages: englishTemplates},
+	"zh-Hans": {OpenLabel: "前往 RenoP", Footer: "此邮件由账号通知系统自动发送。请勿向他人透露验证码。", Messages: chineseTemplates},
+	"zh-Hant": {OpenLabel: "前往 RenoP", Footer: "此郵件由帳號通知系統自動寄送。請勿向他人透露驗證碼。", Messages: []templateCopy{
 		{"驗證註冊信箱", "請使用下方驗證碼完成帳號註冊。驗證碼將於 10 分鐘後失效。"},
 		{"歡迎使用 RenoP", "您的帳號已建立，現在可以登入並管理套件。"},
 		{"重設密碼", "請使用下方驗證碼設定新密碼。驗證碼將於 10 分鐘後失效。若您未要求重設密碼，請忽略此郵件。"},
@@ -49,23 +33,8 @@ var templateCatalogs = map[string]templateCatalog{
 		{"來自新網路的登入", "您的帳號從與上次不同的網路登入。若這不是您本人的操作，請撤銷該工作階段並變更密碼。"},
 		{"帳號安全設定已更新", "您的帳號安全設定已變更。若這不是您本人的操作，請檢查登入方式。"},
 		{"帳號已註銷", "您的帳號已註銷，現有工作階段與第三方登入連結均已撤銷。"},
+		{"電子郵件驗證碼登入", "請使用下方驗證碼登入您的 RenoP 帳號。驗證碼將於 10 分鐘後失效。若您未要求登入，請忽略此郵件。"},
 		{"RenoP 測試郵件", "郵件帳號已透過 RenoP 寄送佇列成功提交此測試郵件。"},
-	}},
-	"zh-YUE": {OpenLabel: "前往 RenoP", Footer: "呢封電郵由帳戶通知系統自動寄出。請唔好向其他人透露驗證碼。", Messages: []templateCopy{
-		{"驗證註冊電郵", "請用下面嘅驗證碼完成帳戶註冊。驗證碼會喺 10 分鐘後失效。"},
-		{"歡迎使用 RenoP", "你嘅帳戶已經建立，可以登入同管理套件。"},
-		{"重設密碼", "請用下面嘅驗證碼設定新密碼。驗證碼會喺 10 分鐘後失效。如果你冇要求重設密碼，可以忽略呢封電郵。"},
-		{"密碼已更改", "你嘅帳戶密碼已經更改。如果唔係你本人操作，請即刻復原帳戶。"},
-		{"驗證新電郵", "請用下面嘅驗證碼確認呢個安全電郵地址。驗證碼會喺 10 分鐘後失效。"},
-		{"安全電郵已更改", "你嘅帳戶安全電郵地址已經更改。"},
-		{"帳戶已封禁", "你嘅帳戶已經被封禁，登入同發佈操作可能會受限制。"},
-		{"帳戶已解封", "你嘅帳戶已經解封，可以重新登入。"},
-		{"協作邀請", "你收到一份套件協作邀請。請去訊息頁面睇同處理邀請。"},
-		{"全域團隊邀請", "你收到一份加入全域團隊嘅邀請。請去訊息頁面睇同處理邀請。"},
-		{"由新網絡登入", "你嘅帳戶由同上次唔同嘅網絡登入。如果唔係你本人操作，請撤銷嗰個工作階段同更改密碼。"},
-		{"帳戶安全設定已更新", "你嘅帳戶安全設定已經更改。如果唔係你本人操作，請檢查登入方式。"},
-		{"帳戶已註銷", "你嘅帳戶已經註銷，現有工作階段同第三方登入連結都已撤銷。"},
-		{"RenoP 測試電郵", "電郵帳戶已經透過 RenoP 發送佇列成功提交呢封測試電郵。"},
 	}},
 	"ja-JP": {OpenLabel: "RenoP を開く", Footer: "これはアカウントに関する自動通知です。確認コードを他人に教えないでください。", Messages: []templateCopy{
 		{"メールアドレスを確認", "下の確認コードを入力してアカウント登録を完了してください。コードは 10 分間有効です。"},
@@ -81,6 +50,7 @@ var templateCatalogs = map[string]templateCatalog{
 		{"新しいネットワークからのログイン", "前回と異なるネットワークからアカウントにログインしました。心当たりがない場合は、そのセッションを失効させてパスワードを変更してください。"},
 		{"アカウントのセキュリティ設定を更新しました", "アカウントのセキュリティ設定が変更されました。心当たりがない場合は、ログイン方法を確認してください。"},
 		{"アカウントを削除しました", "アカウントを削除しました。既存のセッションと外部ログイン連携を失効させました。"},
+		{"メール認証コードでログイン", "下の確認コードを入力して RenoP アカウントにログインしてください。コードは 10 分間有効です。心当たりがない場合は、このメールを無視してください。"},
 		{"RenoP テストメール", "メールアカウントから RenoP 送信キューを通じて、このテストメールを正常に送信要求しました。"},
 	}},
 	"ko-KR": {OpenLabel: "RenoP 열기", Footer: "계정에 관한 자동 알림입니다. 인증 코드를 다른 사람에게 알려 주지 마세요.", Messages: []templateCopy{
@@ -96,7 +66,8 @@ var templateCatalogs = map[string]templateCatalog{
 		{"글로벌 팀 초대", "글로벌 팀에 초대되었습니다. 메시지에서 초대 내용을 확인하세요."},
 		{"새 네트워크에서 로그인", "이전과 다른 네트워크에서 계정에 로그인했습니다. 본인이 아니라면 해당 세션을 해지하고 비밀번호를 변경하세요."},
 		{"계정 보안 설정 변경", "계정 보안 설정이 변경되었습니다. 본인이 변경하지 않았다면 로그인 방법을 확인하세요."},
-		{"계정 탈퇴 완료", "계정이 탈퇴 처리되었습니다. 기존 세션과 외부 로그인 연결이 해제되었습니다."},
+		{"계정 탈퇴 완료", "계정이 탈퇴 처리되었습니다. 기존 세션과 외부 로그인 연결이 해제되었습니다。"},
+		{"이메일 인증 코드로 로그인", "아래 인증 코드를 입력하여 RenoP 계정에 로그인하세요. 코드는 10분 동안 유효합니다. 요청한 적이 없다면 이 이메일을 무시하세요."},
 		{"RenoP 테스트 이메일", "메일 계정이 RenoP 발송 대기열을 통해 이 테스트 이메일을 제출했습니다."},
 	}},
 	"de-DE": {OpenLabel: "RenoP öffnen", Footer: "Dies ist eine automatische Kontobenachrichtigung. Geben Sie Bestätigungscodes nicht weiter.", Messages: []templateCopy{
@@ -112,7 +83,8 @@ var templateCatalogs = map[string]templateCatalog{
 		{"Einladung zu einem globalen Team", "Sie wurden zu einem globalen Team eingeladen. Öffnen Sie Ihre Nachrichten, um die Einladung zu prüfen."},
 		{"Anmeldung aus einem neuen Netzwerk", "Ihr Konto wurde aus einem anderen Netzwerk als zuletzt verwendet. Wenn Sie dies nicht waren, widerrufen Sie die Sitzung und ändern Sie Ihr Passwort."},
 		{"Kontosicherheit aktualisiert", "Die Sicherheitseinstellungen Ihres Kontos wurden geändert. Prüfen Sie Ihre Anmeldemethoden, falls Sie dies nicht veranlasst haben."},
-		{"Konto stillgelegt", "Ihr Konto wurde stillgelegt. Bestehende Sitzungen und Verknüpfungen zu externen Anmeldediensten wurden widerrufen."},
+		{"Konto stillgelegt", "Ihr Konto wurde stillgelegt. Bestehende Sitzungen und Verknüpfungen zu externen Anmeldediensten wurden widerrufen。"},
+		{"Mit E-Mail anmelden", "Verwenden Sie den unten stehenden Bestätigungscode, um sich bei Ihrem RenoP-Konto anzumelden. Der Code läuft in 10 Minuten ab. Wenn Sie dies nicht angefordert haben, ignorieren Sie diese E-Mail."},
 		{"RenoP-Test-E-Mail", "Ihr E-Mail-Konto hat diese Testnachricht über die RenoP-Sendewarteschlange erfolgreich eingereicht."},
 	}},
 	"fr-FR": {OpenLabel: "Ouvrir RenoP", Footer: "Ceci est une notification automatique concernant votre compte. Ne communiquez jamais vos codes de vérification.", Messages: []templateCopy{
@@ -128,7 +100,8 @@ var templateCatalogs = map[string]templateCatalog{
 		{"Invitation à une équipe globale", "Vous avez reçu une invitation à rejoindre une équipe globale. Consultez vos messages pour l’examiner."},
 		{"Connexion depuis un nouveau réseau", "Votre compte a été utilisé depuis un réseau différent de celui de la connexion précédente. Si ce n’était pas vous, révoquez la session et changez votre mot de passe."},
 		{"Sécurité du compte mise à jour", "Les paramètres de sécurité de votre compte ont changé. Si vous n’êtes pas à l’origine de ce changement, vérifiez vos méthodes de connexion."},
-		{"Compte clôturé", "Votre compte a été clôturé. Les sessions existantes et les connexions à des fournisseurs tiers ont été révoquées."},
+		{"Compte clôturé", "Votre compte a été clôturé. Les sessions existantes et les connexions à des fournisseurs tiers ont été révoquées。"},
+		{"Se connecter par e-mail", "Utilisez le code de vérification ci-dessous pour vous connecter à votre compte RenoP. Il expire dans 10 minutes. Si vous n’avez rien demandé, ignorez cet e-mail."},
 		{"E-mail de test RenoP", "Votre compte e-mail a soumis ce message de test à la file d’envoi RenoP."},
 	}},
 	"ru-RU": {OpenLabel: "Открыть RenoP", Footer: "Это автоматическое уведомление об учётной записи. Никому не сообщайте коды подтверждения.", Messages: []templateCopy{
@@ -144,7 +117,8 @@ var templateCatalogs = map[string]templateCatalog{
 		{"Приглашение в глобальную команду", "Вас пригласили в глобальную команду. Откройте сообщения, чтобы просмотреть приглашение."},
 		{"Вход из новой сети", "В вашу учётную запись вошли из сети, отличной от предыдущей. Если это были не вы, отзовите сеанс и смените пароль."},
 		{"Безопасность учётной записи обновлена", "Настройки безопасности учётной записи изменены. Если это сделали не вы, проверьте способы входа."},
-		{"Учётная запись закрыта", "Ваша учётная запись закрыта. Действующие сеансы и привязки сторонних служб входа отозваны."},
+		{"Учётная запись закрыта", "Ваша учётная запись закрыта. Действующие сеансы и привязки сторонних служб входа отозваны。"},
+		{"Вход по коду из эл. почты", "Используйте проверочный код ниже для входа в свой аккаунт RenoP. Код действует 10 минут. Если вы не запрашивали вход, проигнорируйте это письмо."},
 		{"Тестовое письмо RenoP", "Ваша почтовая учётная запись передала это тестовое письмо в очередь отправки RenoP."},
 	}},
 	"es-ES": {OpenLabel: "Abrir RenoP", Footer: "Esta es una notificación automática de la cuenta. No compartas los códigos de verificación.", Messages: []templateCopy{
@@ -160,7 +134,8 @@ var templateCatalogs = map[string]templateCatalog{
 		{"Invitación a un equipo global", "Has recibido una invitación para unirte a un equipo global. Abre tus mensajes para revisarla."},
 		{"Inicio de sesión desde una red nueva", "Se ha accedido a tu cuenta desde una red distinta a la anterior. Si no has sido tú, revoca la sesión y cambia tu contraseña."},
 		{"Seguridad de la cuenta actualizada", "La configuración de seguridad de tu cuenta ha cambiado. Si no has realizado este cambio, revisa tus métodos de inicio de sesión."},
-		{"Cuenta cerrada", "Tu cuenta se ha cerrado. Las sesiones existentes y los vínculos con proveedores externos se han revocado."},
+		{"Cuenta cerrada", "Tu cuenta se ha cerrado. Las sesiones existentes y los vínculos con proveedores externos se han revocado。"},
+		{"Iniciar sesión con correo electrónico", "Usa el código de verificación siguiente para iniciar sesión en tu cuenta de RenoP. Caduca en 10 minutos. Si no lo has solicitado, ignora este correo."},
 		{"Correo de prueba de RenoP", "Tu cuenta de correo ha enviado este mensaje de prueba a la cola de envío de RenoP."},
 	}},
 	"pt-PT": {OpenLabel: "Abrir RenoP", Footer: "Esta é uma notificação automática da conta. Não partilhe os códigos de verificação.", Messages: []templateCopy{
@@ -176,7 +151,8 @@ var templateCatalogs = map[string]templateCatalog{
 		{"Convite para uma equipa global", "Recebeu um convite para aderir a uma equipa global. Abra as mensagens para consultar o convite."},
 		{"Início de sessão a partir de uma nova rede", "A sua conta foi utilizada a partir de uma rede diferente da anterior. Se não foi o responsável, revogue a sessão e altere a palavra-passe."},
 		{"Segurança da conta atualizada", "As definições de segurança da sua conta foram alteradas. Se não fez esta alteração, verifique os métodos de início de sessão."},
-		{"Conta encerrada", "A sua conta foi encerrada. As sessões existentes e as ligações a fornecedores externos foram revogadas."},
+		{"Conta encerrada", "A sua conta foi encerrada. As sessões existentes e as ligações a fornecedores externos foram revogadas。"},
+		{"Iniciar sessão com email", "Utilize o código de verificação abaixo para iniciar sessão na sua conta RenoP. Expira em 10 minutos. Se não pediu este início de sessão, ignore este email."},
 		{"Email de teste do RenoP", "A sua conta de email submeteu esta mensagem de teste à fila de envio do RenoP."},
 	}},
 }

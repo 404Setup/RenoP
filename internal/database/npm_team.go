@@ -36,13 +36,13 @@ var npmTeamRemovalSpec = &teamRemovalSpec{
 	effectivePermission: npmEffectivePermissionTx,
 }
 
-// ListNPMMembers returns one package team ordered by permission and username.
-func (db *DB) ListNPMMembers(repository, packageName string) ([]*core.NPMMember, error) {
-	if db == nil || db.SQLDB == nil {
+// ListMembers returns one package team ordered by permission and username.
+func (s *NPMStore) ListMembers(repository, packageName string) ([]*core.NPMMember, error) {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
 		return nil, core.ErrDatabaseUnavailable
 	}
 	repository, packageName = sanitizeNPMKey(repository, packageName)
-	rows, err := db.Query(`SELECT m.user_id, COALESCE(p.username, m.username), m.permission_level, m.added_at
+	rows, err := s.db.Query(`SELECT m.user_id, COALESCE(p.username, m.username), m.permission_level, m.added_at
 		FROM npm_members m LEFT JOIN user_profiles p ON p.user_id = m.user_id
 		WHERE m.repository = ? AND m.package_name = ?
 		ORDER BY m.permission_level DESC, COALESCE(p.username, m.username)`, repository, packageName)
@@ -103,9 +103,9 @@ func cancelNPMInvitations(tx *Tx, where string, args []any, actedAt int64) error
 	return nil
 }
 
-// CreateNPMInvitations stores package-team invitations and action messages atomically.
-func (db *DB) CreateNPMInvitations(invitations []*core.NPMInvitation, messages []*core.UserMessage) error {
-	if db == nil || db.SQLDB == nil {
+// CreateInvitations stores package-team invitations and action messages atomically.
+func (s *NPMStore) CreateInvitations(invitations []*core.NPMInvitation, messages []*core.UserMessage) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
 		return core.ErrDatabaseUnavailable
 	}
 	if len(invitations) == 0 || len(invitations) != len(messages) || len(invitations) > 20 {
@@ -131,19 +131,19 @@ func (db *DB) CreateNPMInvitations(invitations []*core.NPMInvitation, messages [
 		}
 	}
 	first := invitations[0]
-	inviterID, err := db.userIDForExistingAccount(first.Inviter)
+	inviterID, err := s.db.userIDForExistingAccount(first.Inviter)
 	if err != nil {
 		return core.ErrNPMPermissionDenied
 	}
 	recipientIDs := make(map[string]string, len(invitations))
 	for _, invitation := range invitations {
-		recipientID, identityErr := db.userIDForExistingAccount(invitation.Recipient)
+		recipientID, identityErr := s.db.userIDForExistingAccount(invitation.Recipient)
 		if identityErr != nil {
 			return core.ErrUserProfileNotFound
 		}
 		recipientIDs[invitation.Recipient] = recipientID
 	}
-	tx, err := db.Begin()
+	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin npm invitation: %w", err)
 	}
@@ -232,15 +232,15 @@ func (db *DB) CreateNPMInvitations(invitations []*core.NPMInvitation, messages [
 	return nil
 }
 
-// RespondNPMInvitation accepts or rejects one package-team invitation.
-func (db *DB) RespondNPMInvitation(id, recipient, repository string, accept bool, actedAt int64) error {
-	if db == nil || db.SQLDB == nil {
+// RespondInvitation accepts or rejects one package-team invitation.
+func (s *NPMStore) RespondInvitation(id, recipient, repository string, accept bool, actedAt int64) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
 		return core.ErrDatabaseUnavailable
 	}
 	id = SanitizeInputString(strings.TrimSpace(id), 64)
 	recipient = sanitizeNPMUsername(recipient)
 	repository, _ = sanitizeNPMKey(repository, "")
-	tx, err := db.Begin()
+	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin npm invitation response: %w", err)
 	}
@@ -327,9 +327,9 @@ func (db *DB) RespondNPMInvitation(id, recipient, repository string, accept bool
 	return nil
 }
 
-// ForceAddNPMMembers adds members without an invitation for administrator workflows.
-func (db *DB) ForceAddNPMMembers(repository, packageName, actor string, usernames []string, level int) error {
-	if db == nil || db.SQLDB == nil {
+// ForceAddMembers adds members without an invitation for administrator workflows.
+func (s *NPMStore) ForceAddMembers(repository, packageName, actor string, usernames []string, level int) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
 		return core.ErrDatabaseUnavailable
 	}
 	if len(usernames) == 0 || len(usernames) > 20 || level < core.NPMPermissionRead || level > core.NPMPermissionOwner {
@@ -349,7 +349,7 @@ func (db *DB) ForceAddNPMMembers(repository, packageName, actor string, username
 			continue
 		}
 		seen[username] = struct{}{}
-		userID, err := db.userIDForExistingAccount(username)
+		userID, err := s.db.userIDForExistingAccount(username)
 		if err != nil {
 			return core.ErrUserProfileNotFound
 		}
@@ -360,7 +360,7 @@ func (db *DB) ForceAddNPMMembers(repository, packageName, actor string, username
 		return errors.New("npm L4 ownership can only be assigned to one member at a time")
 	}
 	now := time.Now().UnixMilli()
-	tx, err := db.Begin()
+	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin npm force member addition: %w", err)
 	}
@@ -412,9 +412,9 @@ func (db *DB) ForceAddNPMMembers(repository, packageName, actor string, username
 	return nil
 }
 
-// SetNPMMemberLevel changes one member's permission while preserving an L4 owner.
-func (db *DB) SetNPMMemberLevel(repository, packageName, actor, username string, level int) error {
-	if db == nil || db.SQLDB == nil {
+// SetMemberLevel changes one member's permission while preserving an L4 owner.
+func (s *NPMStore) SetMemberLevel(repository, packageName, actor, username string, level int) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
 		return core.ErrDatabaseUnavailable
 	}
 	if level < core.NPMPermissionRead || level > core.NPMPermissionOwner {
@@ -423,18 +423,18 @@ func (db *DB) SetNPMMemberLevel(repository, packageName, actor, username string,
 	repository, packageName = sanitizeNPMKey(repository, packageName)
 	actor = sanitizeNPMUsername(actor)
 	username = sanitizeNPMUsername(username)
-	targetID, err := db.userIDForUsername(username)
+	targetID, err := s.db.userIDForUsername(username)
 	if err != nil {
 		return core.ErrNPMPackageNotFound
 	}
 	actorID := ""
 	if actor != "" {
-		actorID, err = db.userIDForUsername(actor)
+		actorID, err = s.db.userIDForUsername(actor)
 		if err != nil {
 			return core.ErrNPMPermissionDenied
 		}
 	}
-	tx, err := db.Begin()
+	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin npm member update: %w", err)
 	}
@@ -490,16 +490,16 @@ func (db *DB) SetNPMMemberLevel(repository, packageName, actor, username string,
 	return nil
 }
 
-// RemoveNPMMember removes one team member.
-func (db *DB) RemoveNPMMember(repository, packageName, actor, username string) error {
-	return db.RemoveNPMMembers(repository, packageName, actor, []string{username})
+// RemoveMember removes one team member.
+func (s *NPMStore) RemoveMember(repository, packageName, actor, username string) error {
+	return s.RemoveMembers(repository, packageName, actor, []string{username})
 }
 
-// RemoveNPMMembers removes a bounded member batch.
-func (db *DB) RemoveNPMMembers(repository, packageName, actor string, usernames []string) error {
+// RemoveMembers removes a bounded member batch.
+func (s *NPMStore) RemoveMembers(repository, packageName, actor string, usernames []string) error {
 	repository, packageName = sanitizeNPMKey(repository, packageName)
 	actor = sanitizeNPMUsername(actor)
-	return db.removeTeamMembers(repository, packageName, actor, usernames, sanitizeNPMUsername, npmTeamRemovalSpec)
+	return s.db.removeTeamMembers(repository, packageName, actor, usernames, sanitizeNPMUsername, npmTeamRemovalSpec)
 }
 
 func requireAnotherFullNPMMember(tx *Tx, repository, packageName, excludedUserID string) error {

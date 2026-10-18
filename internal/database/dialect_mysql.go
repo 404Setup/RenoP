@@ -24,6 +24,10 @@ func initMySQLDownloadStatisticsIndexes(db *sql.DB) error {
 		{Name: "idx_download_statistics_repository", Query: "CREATE INDEX idx_download_statistics_repository ON download_statistics(repository, format);"},
 		{Name: "idx_download_statistics_namespace", Query: "CREATE INDEX idx_download_statistics_namespace ON download_statistics(repository, namespace);"},
 		{Name: "idx_download_statistics_package", Query: "CREATE INDEX idx_download_statistics_package ON download_statistics(repository, package_name);"},
+		{Name: "idx_dl_stats_daily_day", Query: "CREATE INDEX idx_dl_stats_daily_day ON download_statistics_daily(day_ts, repository);"},
+		{Name: "idx_dl_stats_daily_repo", Query: "CREATE INDEX idx_dl_stats_daily_repo ON download_statistics_daily(repository, format, day_ts);"},
+		{Name: "idx_dl_stats_daily_user", Query: "CREATE INDEX idx_dl_stats_daily_user ON download_statistics_daily(user_id, day_ts);"},
+		{Name: "idx_dl_stats_daily_pkg", Query: "CREATE INDEX idx_dl_stats_daily_pkg ON download_statistics_daily(repository, package_name, day_ts);"},
 	}
 	for _, migration := range migrations {
 		if _, err := db.Exec(migration.Query); err != nil {
@@ -76,6 +80,13 @@ func initMySQLSuperTeamIndexes(db *sql.DB) error {
 		{Name: "idx_publication_quota_reservation_owner", Query: "CREATE INDEX idx_publication_quota_reservation_owner ON publication_quota_reservations(owner_type, owner_key, period_start, expires_at);"},
 		{Name: "idx_publication_quota_reservation_expiry", Query: "CREATE INDEX idx_publication_quota_reservation_expiry ON publication_quota_reservations(expires_at);"},
 		{Name: "idx_publication_quota_usage_window", Query: "CREATE INDEX idx_publication_quota_usage_window ON publication_quota_usage(period_start);"},
+		{Name: "idx_user_messages_read_session", Query: "CREATE INDEX idx_user_messages_read_session ON user_messages(recipient, read_at, session_id, expires_at);"},
+		{Name: "idx_audit_logs_operator", Query: "CREATE INDEX idx_audit_logs_operator ON audit_logs(operator);"},
+		{Name: "idx_audit_logs_kind_time", Query: "CREATE INDEX idx_audit_logs_kind_time ON audit_logs(kind, created_at, id);"},
+		{Name: "idx_audit_logs_action_time", Query: "CREATE INDEX idx_audit_logs_action_time ON audit_logs(action, created_at);"},
+		{Name: "idx_audit_logs_initiator_time", Query: "CREATE INDEX idx_audit_logs_initiator_time ON audit_logs(initiator, created_at);"},
+		{Name: "idx_audit_logs_trigger_time", Query: "CREATE INDEX idx_audit_logs_trigger_time ON audit_logs(trigger_source, created_at);"},
+		{Name: "idx_ticket_messages_task", Query: "CREATE INDEX idx_ticket_messages_task ON ticket_messages(task_id, created_at);"},
 	}
 	for _, migration := range migrations {
 		if _, err := db.Exec(migration.Query); err != nil {
@@ -551,6 +562,12 @@ func (d *MySQLDialect) InitTables(db *sql.DB) error {
 	if err := initDownloadStatisticsTables(db); err != nil {
 		return err
 	}
+	if err := initNetworkTrafficTables(db); err != nil {
+		return err
+	}
+	if err := initStorageFileTables(db, d.Name()); err != nil {
+		return err
+	}
 	if err := initMySQLDownloadStatisticsIndexes(db); err != nil {
 		return err
 	}
@@ -560,7 +577,10 @@ func (d *MySQLDialect) InitTables(db *sql.DB) error {
 	if err := initPublicationQuotaTables(db); err != nil {
 		return err
 	}
-	if err := initTrafficQuotaTables(db); err != nil {
+	if err := initTrafficQuotaTables(db, "MEDIUMTEXT"); err != nil {
+		return err
+	}
+	if err := initIPQueryTables(db); err != nil {
 		return err
 	}
 	if err := initNativeResourceTables(db); err != nil {

@@ -19,7 +19,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/repositorygate"
 )
 
 // SetupDockerRoutes registers all Docker/OCI registry v2 endpoints on the Fiber router.

@@ -1,5 +1,3 @@
-//go:build linux && (amd64 || arm64)
-
 /*
  * Copyright (c) 2026 404Setup. All rights reserved.
  *
@@ -9,6 +7,8 @@
  *
  * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
  */
+
+//go:build linux && (amd64 || arm64)
 
 package hex
 

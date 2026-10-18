@@ -14,16 +14,18 @@ package gpg
 import (
 	"errors"
 	"log"
+	"renop/internal/pbconv"
 	"strconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func SetupProfileRoutes(router fiber.Router, state *core.AppState) {
@@ -52,7 +54,7 @@ func ListProfileReleases(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to load GPG releases")
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return protohttp.Write(c, pb.FromGPGReleases(releases, total, limit, offset))
+	return protohttp.Write(c, pbconv.FromGPGReleases(releases, total, limit, offset))
 }
 
 func profileUser(c fiber.Ctx) (*string, error) {
@@ -97,7 +99,7 @@ func ListProfileKeys(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to load GPG keys")
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return protohttp.Write(c, pb.FromUserGPGKeys(keys))
+	return protohttp.Write(c, pbconv.FromUserGPGKeys(keys))
 }
 
 func AddProfileKey(c fiber.Ctx, state *core.AppState) error {
@@ -134,7 +136,7 @@ func AddProfileKey(c fiber.Ctx, state *core.AppState) error {
 		Details: "Registered GPG key (" + key.Fingerprint + ")", AuthMethod: authMethod,
 		SessionID: sessionID, IP: ip,
 	})
-	return protohttp.WriteStatus(c, fiber.StatusCreated, pb.FromUserGPGKey(key))
+	return protohttp.WriteStatus(c, fiber.StatusCreated, pbconv.FromUserGPGKey(key))
 }
 
 func DeleteProfileKey(c fiber.Ctx, state *core.AppState) error {

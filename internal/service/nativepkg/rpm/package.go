@@ -117,6 +117,9 @@ func ReadPackage(reader io.ReaderAt, size int64, filename string) (*Package, err
 	if err != nil {
 		return nil, err
 	}
+	if err := inspectPayload(reader, size, metadata); err != nil {
+		return nil, err
+	}
 	hash := sha256.New()
 	n, err := io.Copy(hash, io.NewSectionReader(reader, 0, size))
 	if err != nil || n != size {

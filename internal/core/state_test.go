@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"renop/internal/config"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func TestTargetedAuthCacheInvalidation(t *testing.T) {

@@ -16,7 +16,10 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -24,11 +27,6 @@ import (
 func canReadUserProfile(viewer *config.User, profile *core.UserProfile) bool {
 	return profile != nil && (!profile.Private || viewer != nil &&
 		(strings.EqualFold(viewer.Username, profile.Username) || viewer.CanViewPrivateProfiles()))
-}
-
-type accountPrivacyRequest struct {
-	UserID  string `json:"user_id"`
-	Private *bool  `json:"private"`
 }
 
 func updateProfilePrivacy(c fiber.Ctx, state *core.AppState) error {
@@ -41,14 +39,11 @@ func updateProfilePrivacy(c fiber.Ctx, state *core.AppState) error {
 	if c.Cookies(sessionCookieName) != session {
 		return c.SendStatus(fiber.StatusForbidden)
 	}
-	var request accountPrivacyRequest
-	if err := readMFARequest(c, &request); err != nil {
-		return err
-	}
-	if request.Private == nil {
+	var request pb.UpdateProfilePrivacyRequest
+	if err := protohttp.ReadLimit(c, &request, 1024); err != nil {
 		return c.SendStatus(fiber.StatusBadRequest)
 	}
-	err = state.GetDB().SetUserProfilePrivacy(user.Username, session, request.UserID, *request.Private)
+	err = state.GetDB().SetUserProfilePrivacy(user.Username, session, request.UserId, request.Private)
 	if errors.Is(err, core.ErrUserProfileNotFound) {
 		return c.SendStatus(fiber.StatusForbidden)
 	}

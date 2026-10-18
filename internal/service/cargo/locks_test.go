@@ -22,7 +22,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"

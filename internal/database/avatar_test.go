@@ -22,7 +22,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func TestUserAvatarPersistsByImmutableAccount(t *testing.T) {
@@ -44,6 +44,15 @@ func TestUserAvatarPersistsByImmutableAccount(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, data, avatar.Data)
 	require.Equal(t, "image/png", avatar.ContentType)
+	require.NoError(t, db.PutUserAvatar("alice", avatar))
+	for _, ct := range []string{"image/webp", "image/avif", "image/jxl", "image/gif"} {
+		avatar.ContentType = ct
+		require.NoError(t, db.PutUserAvatar("alice", avatar))
+		loaded, err := db.GetUserAvatar("alice")
+		require.NoError(t, err)
+		require.Equal(t, ct, loaded.ContentType)
+	}
+	avatar.ContentType = "image/png"
 	require.NoError(t, db.PutUserAvatar("alice", avatar))
 	profile, err := db.GetUserProfile("alice")
 	require.NoError(t, err)

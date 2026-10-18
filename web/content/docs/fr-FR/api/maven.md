@@ -11,6 +11,18 @@ Les dépôts Maven RenoP utilisent des espaces de noms en domaine inversé véri
 seule fois depuis le menu du compte, puis peut publier dans tous les dépôts Maven autorisés. Les chemins Maven 2,
 métadonnées, signatures détachées et sommes de contrôle restent compatibles avec Maven et Gradle.
 
+Les dépôts valident le contenu ZIP des fichiers `.jar`, `.war`, `.ear`, `.aar` et `.zip`, y compris la somme de chaque
+membre et la fin de l’archive.
+Les dépôts TAR lisent entièrement les flux bruts, gzip, bzip2 ou XZ, avec leur terminaison et leur intégrité de
+compression.
+Les fichiers stockés et le contenu total décodé sont limités à 512 MiB ; une archive contient au plus `100000` entrées.
+Les index ZIP sont contrôlés avant allocation dans une limite de 64 MiB, y compris ZIP64 et les archives avec préfixe.
+Les répertoires vides compressés valides des JAR Java restent compatibles et leur contenu compressé est vérifié.
+Les métadonnées POM/XML et JSON/modules Gradle doivent être analysées intégralement dans 16 MiB ; XML est limité à 256
+niveaux et `1000000` jetons, sans résolution d’entités externes.
+Le contenu incorrect est rejeté avant les quotas, la file de signatures ou la revue. Les octets signés ne sont pas
+réécrits ; signatures et sommes annexes conservent leur traitement distinct.
+
 ## Vérification d’un domaine
 
 Créez le domaine avec `POST /api/maven/domains`. RenoP renvoie un code aléatoire robuste et une cible de preuve :
@@ -75,9 +87,10 @@ génération de sommes, génération de POM ni validation OpenPGP.
 
 ## Accès Maven et Gradle
 
-Les lectures et publications utilisent `/{repo}/{maven-path}`. Utilisez un mot de passe ou un API Token avec
-`repository:read` et/ou `repository:publish`. La visibilité contrôle la lecture ; le domaine vérifié et le niveau L0-L4
-du compte contrôlent les mutations. Le contrat complet se trouve dans `web/assets/openapi.yaml`.
+Les lectures et publications utilisent `/{repo}/{maven-path}`. Authentifiez Maven ou Gradle avec un jeton API portant
+`repository:read` et/ou `repository:publish` ; Basic refuse les mots de passe de compte. La visibilité du dépôt contrôle
+les lectures ; l’appartenance au domaine vérifié et le niveau L0-L4 du compte contrôlent les modifications. La liste
+complète des endpoints et schémas figure dans `web/assets/openapi.yaml`.
 
 ## Verrouillage des ressources
 
@@ -187,7 +200,8 @@ Le propriétaire actuel demande l’accès depuis la page de l’ancien paquet v
 Un modérateur du dépôt ou un administrateur système doit approuver la demande.
 L’approbation revérifie la revendication et le propriétaire, rétablit uniquement ce paquet et l’associe à l’équipe
 actuelle du domaine.
-Les miroirs et les paquets définitivement abandonnés ne peuvent pas être rétablis. Voir l’[API de revue](reviews.md).
+Les miroirs et les paquets définitivement abandonnés ne peuvent pas être rétablis. Voir
+l’[API des tickets et validations](tickets.md).
 
 La préparation lit les métadonnées du disque ou de S3 en flux, avec un délai d’une minute. Une erreur de stockage ou un
 dépassement laisse la revendication actuelle inchangée.

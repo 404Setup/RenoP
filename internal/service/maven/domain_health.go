@@ -27,7 +27,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/service/proxy/outbound"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/repositorygate"
 )
 
 const domainHealthInterval = 6 * time.Hour
@@ -233,7 +233,7 @@ func checkDomainHealth(ctx context.Context, cfg *config.Config, domain *core.Mav
 	if err != nil {
 		return nil, err
 	}
-	defer client.CloseIdleConnections()
+	// Reuse cached verification HTTP client connections.
 	return inspectDomainHealth(ctx, client, domain, "")
 }
 

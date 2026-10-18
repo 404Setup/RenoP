@@ -16,22 +16,22 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"renop/internal/pbconv"
 	"strings"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	mavenservice "renop/internal/service/maven"
 	"renop/internal/service/proxy/outbound"
-	"renop/internal/service/repositorygate"
-	"renop/internal/service/statistics"
 	"renop/internal/service/storage"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 const repositoryMigrationErrorHeader = "X-Renop-Error-Code"
@@ -48,7 +48,7 @@ func GetMavenRepositories(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusForbidden).SendString("Forbidden")
 	}
 	cfg := state.Inner.Config.Load()
-	return protohttp.Write(c, pb.FromMavenRepositories(cfg.Maven.Repositories))
+	return protohttp.Write(c, pbconv.FromMavenRepositories(cfg.Maven.Repositories))
 }
 
 func PutMavenRepository(c fiber.Ctx, state *core.AppState) error {
@@ -94,7 +94,7 @@ func PutMavenRepository(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
 	}
 
-	repo := pb.ToRepository(&msg)
+	repo := pbconv.ToRepository(&msg)
 	if repo == nil {
 		return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
 	}
@@ -136,7 +136,7 @@ func PutMavenRepository(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid repository format")
 	}
 	repo.Format = requestedFormat
-	if repo.NormalizedFormat() == config.RepositoryFormatGithub || repo.NormalizedFormat() == config.RepositoryFormatGitLab {
+	if repo.IsGitMirror() {
 		if repo.GitRepo == nil {
 			repo.GitRepo = config.DefaultGitRepoPolicy()
 		}
@@ -148,10 +148,9 @@ func PutMavenRepository(c fiber.Ctx, state *core.AppState) error {
 	if existing != nil && existing.NormalizedFormat() != repo.NormalizedFormat() {
 		return c.Status(fiber.StatusConflict).SendString("Repository format cannot be changed after creation")
 	}
-	if existing != nil && existing.NormalizedFormat() == config.RepositoryFormatFiles &&
-		repo.NormalizedFormat() == config.RepositoryFormatFiles {
+	if existing != nil && existing.Engine().PreservesMavenRestore && repo.Engine().PreservesMavenRestore {
 		repo.MavenRestore = existing.MavenRestore.DeepCopy()
-	} else if repo.NormalizedFormat() != config.RepositoryFormatFiles {
+	} else if !repo.Engine().PreservesMavenRestore {
 		repo.MavenRestore = nil
 	}
 	if !repo.Engine().Redeployment {
@@ -160,7 +159,13 @@ func PutMavenRepository(c fiber.Ctx, state *core.AppState) error {
 	if !repo.Engine().GPG {
 		repo.RequireGPGSignature = false
 	}
-	if repo.Format == config.RepositoryFormatFiles {
+	if !repo.Engine().PNPR {
+		repo.PNPREnabled = false
+	}
+	if !repo.Engine().Signature {
+		repo.RequireSignature = false
+	}
+	if repo.Engine().AlwaysAllowRedeployment {
 		repo.AllowRedeployment = true
 		repo.RequireGPGSignature = false
 	}
@@ -192,7 +197,7 @@ func PutMavenRepository(c fiber.Ctx, state *core.AppState) error {
 		if err := mirror.ValidateArtifactURL(repo.Format); err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString("Invalid mirror artifact URL: " + err.Error())
 		}
-		if repo.Format != config.RepositoryFormatCargo {
+		if !repo.Engine().ArtifactTemplate {
 			mirror.ArtifactURL = ""
 		}
 	}
@@ -255,6 +260,9 @@ func PutMavenRepository(c fiber.Ctx, state *core.AppState) error {
 
 	if cfg := state.Inner.Config.Load(); cfg != nil && !state.IsDemo() {
 		storage.InitS3(cfg)
+		if storedRepo := cfg.Maven.Repositories[repoName]; storedRepo != nil {
+			storage.NotifyProtocolSettingsSaved(state, storedRepo)
+		}
 	}
 
 	user, op, authMethod, sessionID, ip := audit.ExtractAuthDetails(c, state)
@@ -547,39 +555,12 @@ func DeleteMavenRepository(c fiber.Ctx, state *core.AppState) error {
 		return c.SendStatus(fiber.StatusOK)
 	}
 	if notFound {
-		if db := state.GetDB(); db != nil && !state.IsDemo() {
-			if native, ok := db.(core.NativePackageDB); ok {
-				if err := native.DeleteNativeRepository(repoName); err != nil {
-					return c.Status(fiber.StatusInternalServerError).SendString("Failed to remove native repository metadata")
-				}
-			}
-			actedAt := time.Now().UnixMilli()
-			if err := errors.Join(db.DeleteMavenRepository(repoName),
-				db.DeleteCargoRepository(repoName, actedAt), db.DeleteDockerRepository(repoName), db.DeleteNPMRepository(repoName),
-				statistics.GetCounter(state).ResetRepository(repoName)); err != nil {
-				return c.Status(fiber.StatusInternalServerError).SendString("Failed to remove repository package metadata")
-			}
+		if err := storage.CleanupAllProtocolMetadata(state, repoName); err != nil {
+			return c.Status(fiber.StatusInternalServerError).SendString("Failed to remove repository package metadata")
 		}
 		return c.Status(fiber.StatusNotFound).SendString("Repository not found")
 	}
-	var metadataErr error
-	if db := state.GetDB(); db != nil && !state.IsDemo() {
-		var nativeErr error
-		if native, ok := db.(core.NativePackageDB); ok {
-			nativeErr = native.DeleteNativeRepository(repoName)
-		}
-		switch repositoryFormat {
-		case config.RepositoryFormatMaven:
-			metadataErr = db.DeleteMavenRepository(repoName)
-		case config.RepositoryFormatCargo:
-			metadataErr = db.DeleteCargoRepository(repoName, time.Now().UnixMilli())
-		case config.RepositoryFormatDocker:
-			metadataErr = db.DeleteDockerRepository(repoName)
-		case config.RepositoryFormatNPM:
-			metadataErr = db.DeleteNPMRepository(repoName)
-		}
-		metadataErr = errors.Join(metadataErr, nativeErr, statistics.GetCounter(state).ResetRepository(repoName))
-	}
+	metadataErr := storage.CleanupProtocolMetadata(state, repositoryFormat, repoName)
 	storage.RemoveRepositoryStorage(state, storagePath, repoName, s3Cfg)
 	if metadataErr != nil {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to remove repository package metadata")

@@ -49,7 +49,9 @@ Success sets `renop_session` with `HttpOnly`, `SameSite=Lax`, and `Secure` when 
 - **GitHub availability**: `GET /api/auth/github/status`
 
 GitHub login appears only after an administrator configures OAuth. RenoP requests user and organization read access,
-stores immutable provider IDs and current principal snapshots, and never persists the OAuth access token.
+stores immutable provider IDs and current principal snapshots, and retains provider authorization in an encrypted
+session grant for logout and revocation. The grant is authenticated against the public session ID and current provider
+configuration. OAuth credentials are never returned by public profiles or session lists.
 
 Unlinked GitHub identities now require [account registration](../security/registration.md) and a password. OAuth
 requests `read:user read:org user:email`; callbacks require the browser cookie that started authorization.
@@ -177,7 +179,8 @@ Session lists expose a public ID, login method, timestamps, IP, and user agent. 
 ## Permanent account closure
 
 `GET /api/auth/profile/retirement` returns the current account's closure plan. Both this route and
-`DELETE /api/auth/profile/retirement` require a browser session. The delete request accepts JSON:
+`DELETE /api/auth/profile/retirement` require a browser session. GET and blocked DELETE responses use protobuf
+`AccountRetirementPlan`; DELETE accepts protobuf `AccountRetirementRequest` (maximum 1 KiB). Decoded fields:
 
 ```json
 {"confirmation":"alice"}
@@ -213,7 +216,8 @@ Administrator `DELETE /api/tokens/:name` follows the same permanent closure requ
 
 ## Public profile links
 
-PUT /api/auth/profile/links accepts JSON with website, Discord and custom links plus `visibility.github` and
+`PUT /api/auth/profile/links` accepts binary protobuf `UserProfileLinks` (at most 10 KiB) and returns the same schema.
+The decoded JSON example below shows website, Discord and custom links plus `visibility.github` and
 `visibility.gitlab`. Both flags default to false. GitHub URLs and `providers` are read-only: links come from current
 bound identities, and GitLab bindings must match the configured service authority. Visibility preferences are
 owner-only. Global-team GitHub URLs remain editable.

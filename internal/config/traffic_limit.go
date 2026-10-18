@@ -39,6 +39,12 @@ func MBToBytes(mb float64) int64 {
 	if rounded <= 0 {
 		return 0
 	}
+	if math.IsNaN(rounded) {
+		return 0
+	}
+	if math.IsInf(rounded, 1) || rounded >= float64(math.MaxInt64)/(1024*1024) {
+		return math.MaxInt64
+	}
 	return int64(math.Round(rounded * 1024.0 * 1024.0))
 }
 
@@ -75,60 +81,34 @@ func (t TrafficQuotaTier) DeepCopy() TrafficQuotaTier {
 
 // TrafficLimitConfig governs repository download rate limiting.
 type TrafficLimitConfig struct {
-	Unauthenticated       TrafficQuotaTier `json:"unauthenticated" yaml:"unauthenticated"`
-	Authenticated         TrafficQuotaTier `json:"authenticated" yaml:"authenticated"`
-	MultiThreadMultiplier float64          `json:"multi_thread_multiplier" yaml:"multi_thread_multiplier"`
+	Unauthenticated       TrafficQuotaTier      `json:"unauthenticated" yaml:"unauthenticated"`
+	Authenticated         TrafficQuotaTier      `json:"authenticated" yaml:"authenticated"`
+	MultiThreadMultiplier float64               `json:"multi_thread_multiplier" yaml:"multi_thread_multiplier"`
+	StreamTimeoutSeconds  int64                 `json:"stream_timeout_seconds" yaml:"stream_timeout_seconds"`
+	Enhanced              EnhancedTrafficConfig `json:"enhanced" yaml:"enhanced"`
 }
 
 func (c *TrafficLimitConfig) setDefaults() {
+	if *c == (TrafficLimitConfig{}) {
+		*c = DefaultTrafficLimitConfig()
+		return
+	}
+	if c.StreamTimeoutSeconds <= 0 {
+		c.StreamTimeoutSeconds = 30
+	}
+	c.Enhanced.setDefaults()
+	if c.Authenticated.IsUnlimited() && c.Unauthenticated.IsUnlimited() {
+		c.Enhanced.Enabled = false
+	}
 	if c.MultiThreadMultiplier <= 0 {
 		c.MultiThreadMultiplier = DefaultMultiThreadMultiplier
 	}
 
-	// Unauthenticated defaults
-	if c.Unauthenticated.HourlyLimitMB <= 0 && !c.Unauthenticated.HourlyEnabled {
-		c.Unauthenticated.HourlyLimitMB = DefaultUnauthenticatedHourlyMB
-		c.Unauthenticated.HourlyEnabled = true
-	}
-	if c.Unauthenticated.DailyLimitMB <= 0 && !c.Unauthenticated.DailyEnabled {
-		c.Unauthenticated.DailyLimitMB = DefaultUnauthenticatedDailyMB
-		c.Unauthenticated.DailyEnabled = true
-	}
-	if c.Unauthenticated.MonthlyLimitMB <= 0 && !c.Unauthenticated.MonthlyEnabled {
-		c.Unauthenticated.MonthlyLimitMB = DefaultUnauthenticatedMonthlyMB
-		c.Unauthenticated.MonthlyEnabled = true
-	}
-	if c.Unauthenticated.RecoveryIntervalS <= 0 {
-		c.Unauthenticated.RecoveryIntervalS = DefaultUnauthenticatedRecoverS
-	}
-	if c.Unauthenticated.RecoveryAmountMB <= 0 && c.Unauthenticated.RecoveryAmountMB != -1 {
-		c.Unauthenticated.RecoveryAmountMB = DefaultUnauthenticatedRecoverMB
-	}
 	if c.Unauthenticated.RecoveryAmountMB == -1 {
-		c.Unauthenticated.RecoveryAmountMB = 0 // explicitly disabled
-	}
-
-	// Authenticated defaults
-	if c.Authenticated.HourlyLimitMB <= 0 && !c.Authenticated.HourlyEnabled {
-		c.Authenticated.HourlyLimitMB = DefaultAuthenticatedHourlyMB
-		c.Authenticated.HourlyEnabled = true
-	}
-	if c.Authenticated.DailyLimitMB <= 0 && !c.Authenticated.DailyEnabled {
-		c.Authenticated.DailyLimitMB = DefaultAuthenticatedDailyMB
-		c.Authenticated.DailyEnabled = true
-	}
-	if c.Authenticated.MonthlyLimitMB <= 0 && !c.Authenticated.MonthlyEnabled {
-		c.Authenticated.MonthlyLimitMB = DefaultAuthenticatedMonthlyMB
-		c.Authenticated.MonthlyEnabled = true
-	}
-	if c.Authenticated.RecoveryIntervalS <= 0 {
-		c.Authenticated.RecoveryIntervalS = DefaultAuthenticatedRecoverS
-	}
-	if c.Authenticated.RecoveryAmountMB <= 0 && c.Authenticated.RecoveryAmountMB != -1 {
-		c.Authenticated.RecoveryAmountMB = DefaultAuthenticatedRecoverMB
+		c.Unauthenticated.RecoveryAmountMB = 0
 	}
 	if c.Authenticated.RecoveryAmountMB == -1 {
-		c.Authenticated.RecoveryAmountMB = 0 // explicitly disabled
+		c.Authenticated.RecoveryAmountMB = 0
 	}
 
 	c.Unauthenticated.HourlyLimitMB = RoundMB(c.Unauthenticated.HourlyLimitMB)
@@ -171,6 +151,8 @@ func DefaultTrafficLimitConfig() TrafficLimitConfig {
 			RecoveryIntervalS: DefaultAuthenticatedRecoverS,
 		},
 		MultiThreadMultiplier: DefaultMultiThreadMultiplier,
+		StreamTimeoutSeconds:  30,
+		Enhanced:              DefaultEnhancedTrafficConfig(),
 	}
 	return cfg
 }

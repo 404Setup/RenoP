@@ -31,6 +31,7 @@ import (
 	"renop/internal/service/nativepkg/apt"
 	"renop/internal/service/nativepkg/conda"
 	"renop/internal/service/nativepkg/rpm"
+	"renop/internal/storage/artifactpolicy"
 	"renop/internal/utils"
 )
 
@@ -197,11 +198,7 @@ func validateConanFile(relative string, reader io.ReaderAt, size int64) error {
 	for range 100000 {
 		entry, err := archive.Next()
 		if errors.Is(err, io.EOF) {
-			_, err = io.Copy(io.Discard, bounded)
-			if bounded.N <= 0 {
-				return core.ErrNativeInvalid
-			}
-			return err
+			return artifactpolicy.FinishTarArchive(bounded)
 		}
 		if err != nil || bounded.N <= 0 {
 			return core.ErrNativeInvalid

@@ -12,6 +12,7 @@
 package audit
 
 import (
+	"renop/internal/pbconv"
 	"strconv"
 	"strings"
 	"time"
@@ -20,8 +21,9 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/internal/httpx/protohttp"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 type AuditLogListResponse struct {
@@ -109,7 +111,7 @@ func GetSelfAuditLogs(c fiber.Ctx, state *core.AppState) error {
 		maskedLogs[i] = &lCopy
 	}
 
-	return protohttp.Write(c, pb.FromAuditLogList(maskedLogs, total, page, pageSize))
+	return protohttp.Write(c, pbconv.FromAuditLogList(maskedLogs, total, page, pageSize))
 }
 
 func DeleteSelfAuditLogs(c fiber.Ctx) error {
@@ -142,7 +144,7 @@ func GetUserAuditLogs(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Internal Server Error")
 	}
 
-	return protohttp.Write(c, pb.FromAuditLogList(logs, total, page, pageSize))
+	return protohttp.Write(c, pbconv.FromAuditLogList(logs, total, page, pageSize))
 }
 
 func DeleteUserAuditLogs(c fiber.Ctx, state *core.AppState) error {

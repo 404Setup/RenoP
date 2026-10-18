@@ -72,6 +72,10 @@ func (schema clickHouseTableSchema) dataColumns() ([]string, error) {
 
 func clickHouseSchemas() []clickHouseTableSchema {
 	return []clickHouseTableSchema{
+		{name: "oauth_server_records", keyColumns: []string{"record_id"}, columns: []string{
+			"`record_id` String", "`kind` String", "`owner_id` String", "`expires_at` Int64", "`payload` String",
+		}},
+		{name: "user_login_security", keyColumns: []string{"user_id"}, columns: []string{"`user_id` String", "`payload` String"}},
 		{name: "repository_settings", keyColumns: []string{"id"}, columns: []string{
 			"`id` Int64", "`payload` String",
 		}},
@@ -99,6 +103,7 @@ func clickHouseSchemas() []clickHouseTableSchema {
 			"`event_hash` String", "`provider_id` String", "`authority` String", "`subject` String", "`session_id` String", "`issued_at` Int64", "`expires_at` Int64",
 		}},
 		{name: "sessions", keyColumns: []string{"session_token"}, columns: []string{
+			"`environment` String DEFAULT ''",
 			"`session_token` String", "`public_id` String", "`username` String", "`ip` String", "`user_agent` String",
 			"`created_at` Int64", "`last_active` Int64", "`login_method` String DEFAULT 'password'",
 			"`oauth_provider` String DEFAULT ''", "`oauth_authority` String DEFAULT ''", "`oauth_subject` String DEFAULT ''", "`oauth_sid` String DEFAULT ''",
@@ -234,6 +239,10 @@ func clickHouseSchemas() []clickHouseTableSchema {
 			"`email` String", "`user_id` String", "`code_hash` String", "`credential_hash` String",
 			"`security_updated_at` Int64", "`attempts` Int32", "`created_at` Int64", "`expires_at` Int64",
 		}},
+		{name: "user_email_logins", keyColumns: []string{"email"}, columns: []string{
+			"`email` String", "`user_id` String", "`code_hash` String",
+			"`attempts` Int32", "`created_at` Int64", "`expires_at` Int64",
+		}},
 		{name: "account_registrations", keyColumns: []string{"id_hash"}, columns: []string{
 			"`id_hash` String", "`ip_hash` String", "`provider_key` String", "`email` String", "`code_hash` String",
 			"`profile_json` String", "`attempts` Int32", "`created_at` Int64", "`expires_at` Int64", "`cooldown_until` Int64",
@@ -276,6 +285,14 @@ func clickHouseSchemas() []clickHouseTableSchema {
 			"`id` String", "`user_id` String", "`username` String", "`repository` String", "`format` String",
 			"`namespace` String", "`package_name` String", "`version` String", "`download_count` Int64 DEFAULT 0",
 			"`download_bytes` Int64 DEFAULT 0", "`updated_at` Int64",
+		}},
+		{name: "download_statistics_daily", keyColumns: []string{"id"}, columns: []string{
+			"`id` String", "`day_ts` Int64", "`user_id` String", "`username` String", "`repository` String", "`format` String",
+			"`namespace` String", "`package_name` String", "`version` String", "`download_count` Int64 DEFAULT 0",
+			"`download_bytes` Int64 DEFAULT 0", "`updated_at` Int64",
+		}},
+		{name: "statistics_migrations", keyColumns: []string{"id"}, columns: []string{
+			"`id` String", "`migrated_rows` Int64 DEFAULT 0", "`migrated_at` Int64 DEFAULT 0",
 		}},
 		{name: "super_teams", keyColumns: []string{"prefix"}, columns: []string{
 			"`prefix` String", "`name` String", "`description` String", "`website_url` String DEFAULT ''",
@@ -350,7 +367,10 @@ func clickHouseSchemas() []clickHouseTableSchema {
 		}},
 		{name: "npm_versions", keyColumns: []string{"repository", "package_name", "version"}, columns: []string{
 			"`repository` String", "`package_name` String", "`version` String", "`manifest_json` String", "`publisher` String",
-			"`tarball_path` String", "`shasum` String", "`integrity` String", "`size` Int64 DEFAULT 0",
+			"`tarball_path` String", "`pnpr_path` String DEFAULT ''", "`shasum` String", "`integrity` String", "`size` Int64 DEFAULT 0",
+			"`tar_shasum` String DEFAULT ''", "`tar_integrity` String DEFAULT ''", "`tar_size` Int64 DEFAULT 0",
+			"`zst_size` Int64 DEFAULT 0", "`pnpr_ready` Int64 DEFAULT 0", "`signed` Int64 DEFAULT 0",
+			"`upstream_tarball` String DEFAULT ''", "`upstream_is_pnpr` Int64 DEFAULT 0",
 			"`deprecated` String", "`unpublished` Int64 DEFAULT 0", "`mirrored` Int64 DEFAULT 0", "`created_at` Int64",
 		}},
 		{name: "npm_dist_tags", keyColumns: []string{"repository", "package_name", "tag"}, columns: []string{
@@ -399,6 +419,42 @@ func clickHouseSchemas() []clickHouseTableSchema {
 		}},
 		{name: "maven_repository_upgrades", keyColumns: []string{"repository"}, columns: []string{
 			"`repository` String", "`completed_at` Int64",
+		}},
+		{name: "traffic_quota_user_overrides", keyColumns: []string{"username"}, columns: []string{
+			"`username` String", "`hourly_limit_bytes` Int64 DEFAULT -1", "`daily_limit_bytes` Int64 DEFAULT -1",
+			"`monthly_limit_bytes` Int64 DEFAULT -1", "`hourly_enabled` Int64 DEFAULT -1", "`daily_enabled` Int64 DEFAULT -1",
+			"`monthly_enabled` Int64 DEFAULT -1", "`recovery_amount_bytes` Int64 DEFAULT -1", "`recovery_interval_s` Int64 DEFAULT -1",
+			"`unlimited` Int64 DEFAULT 0", "`updated_at` Int64",
+		}},
+		{name: "traffic_subjects", keyColumns: []string{"subject"}, columns: []string{"`subject` String", "`payload` String"}},
+		{name: "traffic_reset_cards", keyColumns: []string{"id"}, columns: []string{"`id` String", "`code_hash` String", "`owner_id` String", "`payload` String", "`expires_at` Int64", "`used_at` Int64"}},
+		{name: "traffic_deduction_logs", keyColumns: []string{"id"}, columns: []string{"`id` String", "`payload` String", "`created_at` Int64"}},
+		{name: "network_traffic_totals", keyColumns: []string{"id"}, columns: []string{
+			"`id` String", "`inbound_bytes` Int64 DEFAULT 0", "`outbound_bytes` Int64 DEFAULT 0",
+			"`total_connections` Int64 DEFAULT 0", "`updated_at` Int64 DEFAULT 0",
+		}},
+		{name: "network_traffic_daily", keyColumns: []string{"day_ts"}, columns: []string{
+			"`day_ts` Int64", "`inbound_bytes` Int64 DEFAULT 0", "`outbound_bytes` Int64 DEFAULT 0",
+			"`total_connections` Int64 DEFAULT 0", "`updated_at` Int64 DEFAULT 0",
+		}},
+		{name: "storage_files", keyColumns: []string{"path_hash"}, columns: []string{
+			"`path_hash` String", "`path` String", "`size` Int64 DEFAULT 0",
+			"`mod_time` Int64 DEFAULT 0", "`updated_at` Int64 DEFAULT 0",
+		}},
+		{name: "storage_s3_contents", keyColumns: []string{"key_hash"}, columns: []string{
+			"`key_hash` String", "`key_path` String", "`digest` String DEFAULT ''", "`etag` String DEFAULT ''",
+			"`size` Int64 DEFAULT 0", "`object_size` Int64 DEFAULT 0", "`mod_time` Int64 DEFAULT 0",
+			"`reference` Int64 DEFAULT 0", "`preserved_time` Int64 DEFAULT 0", "`updated_at` Int64 DEFAULT 0",
+		}},
+		{name: "storage_s3_garbage", keyColumns: []string{"key_hash"}, columns: []string{
+			"`key_hash` String", "`garbage_key` String", "`since` Int64 DEFAULT 0",
+		}},
+		{name: "ip_query_cache", keyColumns: []string{"vendor", "ip"}, columns: []string{
+			"`security_json` Nullable(String)",
+			"`vendor` String", "`ip` String", "`country` String DEFAULT ''", "`country_code` String DEFAULT ''",
+			"`region` String DEFAULT ''", "`city` String DEFAULT ''", "`isp` String DEFAULT ''",
+			"`created_at` Int64", "`expires_at` Int64",
+			"`proxy` Int64 DEFAULT 0", "`abuse` Int64 DEFAULT 0", "`hosting` Int64 DEFAULT 0", "`network` String DEFAULT ''",
 		}},
 		{name: clickHouseTransactionJournal, keyColumns: []string{"transaction_id", "table_name"}, columns: []string{
 			"`transaction_id` String", "`table_name` String", "`snapshot_name` String", "`created_at` Int64",
@@ -552,6 +608,15 @@ func migrateClickHouseTableSchema(ctx context.Context, conn chdriver.Conn, datab
 		return fmt.Errorf("remove ClickHouse schema backup for %s: %w", schema.name, err)
 	}
 	return nil
+}
+
+func clickHouseKeyColumns(table string) ([]string, bool) {
+	for _, schema := range clickHouseSchemas() {
+		if schema.name == table {
+			return schema.keyColumns, true
+		}
+	}
+	return nil, false
 }
 
 func initializeClickHouseSchema(ctx context.Context, conn chdriver.Conn, database string) error {

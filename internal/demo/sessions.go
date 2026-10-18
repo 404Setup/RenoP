@@ -1,3 +1,5 @@
+//go:build demo
+
 /*
  * Copyright (c) 2026 404Setup. All rights reserved.
  *

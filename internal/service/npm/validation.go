@@ -154,11 +154,30 @@ func canonicalTarballPath(packageName, version string) string {
 	return path.Join(packageName, "-", baseName+"-"+version+".tgz")
 }
 
-// ClassifyTarballPath returns the npm package and version encoded by a canonical tarball path.
-func ClassifyTarballPath(value string) (packageName, version string, ok bool) {
+func canonicalPNPRTarballPath(packageName, version string) string {
+	baseName := packageName
+	if separator := strings.LastIndexByte(baseName, '/'); separator >= 0 {
+		baseName = baseName[separator+1:]
+	}
+	return path.Join(packageName, "-", baseName+"-"+version+".tar")
+}
+
+func pnprStoragePath(packageName, version string) string {
+	baseName := packageName
+	if separator := strings.LastIndexByte(baseName, '/'); separator >= 0 {
+		baseName = baseName[separator+1:]
+	}
+	return path.Join(packageName, "-", baseName+"-"+version+".tar.zst")
+}
+
+func classifyTarballPathExt(value string) (packageName, version, ext string, ok bool) {
+	return classifyTarballPathCase(value, false)
+}
+
+func classifyTarballPathCase(value string, ignoreExtCase bool) (packageName, version, ext string, ok bool) {
 	packageName, ok = packageFromTarballPath(value)
 	if !ok {
-		return "", "", false
+		return "", "", "", false
 	}
 	decoded, _ := decodeRegistryPath(value)
 	filename := path.Base(decoded)
@@ -167,14 +186,57 @@ func ClassifyTarballPath(value string) (packageName, version string, ok bool) {
 		baseName = baseName[separator+1:]
 	}
 	prefix := baseName + "-"
-	if !strings.HasPrefix(filename, prefix) || !strings.HasSuffix(filename, ".tgz") {
-		return "", "", false
+	matchName := filename
+	if ignoreExtCase {
+		matchName = strings.ToLower(filename)
 	}
-	version = strings.TrimSuffix(strings.TrimPrefix(filename, prefix), ".tgz")
-	if !validNPMVersion(version) {
+	if !strings.HasPrefix(matchName, prefix) {
+		return "", "", "", false
+	}
+	for _, suffix := range []string{".tar.zst", ".tgz", ".tar"} {
+		if strings.HasSuffix(matchName, suffix) {
+			candidate := filename[len(prefix) : len(filename)-len(suffix)]
+			if validNPMVersion(candidate) {
+				return packageName, candidate, suffix, true
+			}
+			return "", "", "", false
+		}
+	}
+	return "", "", "", false
+}
+
+// ClassifyTarballPath returns the npm package and version encoded by a canonical .tgz or .tar tarball path.
+func ClassifyTarballPath(value string) (packageName, version string, ok bool) {
+	packageName, version, ext, ok := classifyTarballPathExt(value)
+	if !ok || (ext != ".tgz" && ext != ".tar") {
 		return "", "", false
 	}
 	return packageName, version, true
+}
+
+// ClassifyPNPRTarballPath returns the npm package and version encoded by a canonical .tar pnpr path.
+func ClassifyPNPRTarballPath(value string) (packageName, version string, ok bool) {
+	packageName, version, ext, ok := classifyTarballPathExt(value)
+	if !ok || ext != ".tar" {
+		return "", "", false
+	}
+	return packageName, version, true
+}
+
+// ClassifyTarballPathWithStorage returns the npm package, version, and suffix (.tgz, .tar, .tar.zst).
+func ClassifyTarballPathWithStorage(value string) (packageName, version, ext string, ok bool) {
+	return classifyTarballPathExt(value)
+}
+
+// CompanionPathsForVersion returns all canonical storage paths for one npm package version.
+func CompanionPathsForVersion(packageName, version string) []string {
+	tgz := canonicalTarballPath(packageName, version)
+	return []string{
+		tgz,
+		pnprStoragePath(packageName, version),
+		canonicalPNPRTarballPath(packageName, version),
+		tgz + ".asc",
+	}
 }
 
 func escapedPackageName(packageName string) string {

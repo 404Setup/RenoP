@@ -1,7 +1,10 @@
 <component name="CopyrightManager">
   <settings default="MPL-2.0">
     <module2copyright>
-      <element module="All" copyright="MPL-2.0" />
+      <element module="tssdk" copyright="Apache-2.0" />
+      <element module="gosdk" copyright="Apache-2.0" />
+      <element module="web" copyright="LGPL-3.0" />
+      <element module="src" copyright="MPL-2.0" />
     </module2copyright>
   </settings>
 </component>

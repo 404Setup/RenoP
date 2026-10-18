@@ -18,7 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/goccy/go-json"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	"renop/pkg/hex"
 )
@@ -70,6 +70,7 @@ To ensure service availability, security, and integrity, we automatically record
 - Scoped API token identifiers and authorization logs
 - Audit logs for security-relevant actions (such as credential updates, role changes, and publication events)
 - Browser cookie preferences and legal consent timestamps
+- Security fingerprints derived from browser display language, language lists, client details and observed IP; login approval decisions, IP-provider risk classifications and common-address history
 
 ## 2. How We Use Information
 
@@ -90,6 +91,8 @@ We process your data strictly for the following operational and security purpose
 - Account data is retained for the active lifetime of your account.
 - In accordance with repository integrity standards, published public packages and release records may be preserved in an immutable or deprecated state to prevent breaking downstream software builds.
 - If you retire or delete your account, personal credentials are permanently erased, and associated email reservations are released after a cooldown period. Audit logs are retained for a limited retention window before automated pruning.
+- Common-address history expires after 90 days without use; exact approved login environments are trusted for 30 days. Unsafe proxy, hosting or abuse-classified IPs are not learned as common addresses. Administrators can inspect sensitive location and proxy observations; these observations do not prove a person's physical location.
+- For an eligible retirement request identified as originating in Europe by the configured IP information service, account email reservations, private security state and associated audit records are removed immediately rather than held for the usual cooldown. Public artifact history and minimal retirement tombstones remain where necessary for repository integrity. IP classification is not a legal residence test; operators must independently process applicable deletion rights, legal preservation obligations and backup expiry.
 
 ## 5. Your Rights and Contact
 
@@ -147,6 +150,18 @@ This service is operated by the instance administrator. Please update this docum
 ## Content Disclaimer
 
 This repository hosts software packages, source code, and container images authored and submitted by registered users and third-party upstream mirrors. While reasonable measures are taken to investigate reported violations, the operator assumes no liability for the content, correctness, or licensing of user-submitted artifacts.
+
+## Copyright and DMCA Notices
+
+Copyright complaints should be sent to [Copyright Contact Email / Designated Agent]. Before publication, the operator must replace this placeholder, identify the applicable jurisdiction, and assess whether registration of a designated agent is required. This template alone does not establish eligibility for any statutory safe harbor.
+
+Where the United States Digital Millennium Copyright Act applies, a notice should identify the copyrighted work and the allegedly infringing material, provide its precise repository URL and sufficient location information, include the complainant's contact details and physical or electronic signature, and include statements of good-faith belief and accuracy under penalty of perjury, including authority to act for the rights holder.
+
+The operator may restrict access while reviewing a valid notice and notify the affected publisher. A publisher may submit a counter-notification identifying the removed material and its former location, contact details and signature, a statement under penalty of perjury that removal resulted from mistake or misidentification, and the applicable consent to jurisdiction and acceptance of service of process. Restoration is subject to applicable statutory deadlines, any notice of court action, and other lawful restrictions; it is not automatic upon receipt of a counter-notification.
+
+## Repeat Infringement and Other Illegal Content
+
+The operator maintains a policy to terminate repeat infringers in appropriate circumstances, respects applicable standard technical measures, and reviews reports of illegal content under the laws applicable to this deployment. Complaints must not contain unnecessary sensitive personal information. Legal obligations and valid preservation orders may require limited retention; user data is otherwise handled under the Privacy Policy.
 `
 
 // UpdateLastUpdated updates or injects the Last updated line in a legal document.
@@ -181,8 +196,8 @@ func UpdateLastUpdated(content string, t time.Time, _ string) string {
 func DefaultLegalConfig() LegalConfig {
 	today := time.Now().UTC()
 	value := LegalConfig{
-		PrivacyPolicy:  UpdateLastUpdated(defaultPrivacyPolicy, today, "en"),
-		TermsOfService: UpdateLastUpdated(defaultTermsOfService, today, "en"),
+		PrivacyPolicy:  UpdateLastUpdated(defaultPrivacyPolicy, today, ""),
+		TermsOfService: UpdateLastUpdated(defaultTermsOfService, today, ""),
 		LegalNotice:    defaultLegalNotice,
 		CookieBanner:   true,
 	}

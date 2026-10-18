@@ -20,10 +20,10 @@ import (
 	"renop/pkg/id"
 
 	"renop/internal/core"
-	"renop/internal/repositorycapacity"
-	"renop/internal/service/index"
 	"renop/internal/service/status"
 	"renop/internal/service/storage/packagestore"
+	"renop/internal/storage/index"
+	"renop/internal/storage/repositorycapacity"
 )
 
 // packageStore adapts package protocols to the existing atomic storage pipeline.

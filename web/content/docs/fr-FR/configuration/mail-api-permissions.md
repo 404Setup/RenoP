@@ -45,7 +45,8 @@ droits nécessaires à l'exécution.
 RenoP appelle `POST /accounts/{account_id}/email/sending/send` sous `https://api.cloudflare.com/client/v4`.
 Il transmet des adresses structurées, du texte et du HTML, puis lit `message_id`, `delivered`, `permanent_bounces`,
 `queued` et `suppressed_recipients`.
-Après une soumission réussie, RenoP enregistre `accepted` et arrête le suivi si le connecteur ne permet pas une
+Après une soumission réussie sans résultat initial de livraison, RenoP enregistre `accepted` et arrête le suivi si le
+connecteur ne permet pas une
 consultation fiable par message, notamment Cloudflare et Alibaba Direct Mail. L’acceptation ne prouve pas la livraison.
 Les anciens enregistrements `queued_provider` sont affichés comme `accepted`, sans nouvel envoi.
 Consultez
@@ -164,7 +165,8 @@ L'action API reste `QueryAccountBalance`, version `2017-12-14` ; il ne s'agit pa
 
 RenoP utilise des requêtes RPC POST signées, version Direct Mail `2015-11-23`.
 `SingleSendMail` renvoie `EnvId` ; `DescAccountSummary` expose les quotas gratuits et l'état du compte.
-Après une soumission réussie, RenoP enregistre `accepted` et arrête le suivi si le connecteur ne permet pas une
+Après une soumission réussie sans résultat initial de livraison, RenoP enregistre `accepted` et arrête le suivi si le
+connecteur ne permet pas une
 consultation fiable par message, notamment Cloudflare et Alibaba Direct Mail. L’acceptation ne prouve pas la livraison.
 Les anciens enregistrements `queued_provider` sont affichés comme `accepted`, sans nouvel envoi.
 Limitez le nom affiché de l'expéditeur à 15 caractères. Choisissez le service de facturation selon la région commerciale

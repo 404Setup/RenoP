@@ -12,7 +12,6 @@ package maven
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +20,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -29,6 +29,8 @@ import (
 	"renop/internal/core"
 	"renop/internal/service/proxy/outbound"
 	"renop/internal/utils"
+	"renop/pkg/securenet"
+	"renop/pkg/securenet/dnssec"
 )
 
 const (
@@ -40,16 +42,41 @@ var verificationSemaphore = make(chan struct{}, 8)
 
 var errVerificationAccountMissing = errors.New("verification account was not found")
 
+type verificationClientKey struct {
+	proxyURL string
+	username string
+	password string
+}
+
+var (
+	verificationClientsMu  sync.Mutex
+	verificationClientsMap = make(map[verificationClientKey]*http.Client)
+)
+
 var verificationClient = func(proxyConfig *config.OutboundProxy) (*http.Client, error) {
+	var key verificationClientKey
+	if proxyConfig != nil {
+		key = verificationClientKey{
+			proxyURL: strings.TrimSpace(proxyConfig.URL),
+			username: proxyConfig.Username,
+			password: proxyConfig.Password,
+		}
+	}
+	verificationClientsMu.Lock()
+	defer verificationClientsMu.Unlock()
+	if client, ok := verificationClientsMap[key]; ok {
+		return client, nil
+	}
 	transport := &http.Transport{
-		Proxy: nil,
-		DialContext: (&net.Dialer{
-			Timeout:   4 * time.Second,
-			KeepAlive: -1,
-		}).DialContext,
-		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12},
+		Proxy:                  nil,
+		DialContext:            securenet.DialContext(4*time.Second, 30*time.Second),
+		TLSClientConfig:        utils.SecureTLSConfig(),
 		DisableCompression:     true,
-		DisableKeepAlives:      true,
+		DisableKeepAlives:      false,
+		MaxIdleConns:           8,
+		MaxIdleConnsPerHost:    2,
+		MaxConnsPerHost:        8,
+		IdleConnTimeout:        30 * time.Second,
 		TLSHandshakeTimeout:    4 * time.Second,
 		ResponseHeaderTimeout:  5 * time.Second,
 		MaxResponseHeaderBytes: 128 << 10,
@@ -59,13 +86,19 @@ var verificationClient = func(proxyConfig *config.OutboundProxy) (*http.Client, 
 			return nil, err
 		}
 	}
-	return &http.Client{
+	securenet.HardenTransport(transport)
+	client := &http.Client{
 		Transport: transport,
 		Timeout:   verificationTimeout,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		CheckRedirect: securenet.WrapCheckRedirect(func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
-		},
-	}, nil
+		}),
+	}
+	if len(verificationClientsMap) >= 16 {
+		clear(verificationClientsMap)
+	}
+	verificationClientsMap[key] = client
+	return client, nil
 }
 
 func readVerificationResponse[T any](response *http.Response, destination *T) error {
@@ -100,7 +133,6 @@ func getVerificationJSON[T any](ctx context.Context, client *http.Client, endpoi
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("User-Agent", "RenoP-Maven-Domain-Verifier/1")
 	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	request.Close = true
 	response, err := client.Do(request)
 	if err != nil {
 		return err
@@ -109,8 +141,11 @@ func getVerificationJSON[T any](ctx context.Context, client *http.Client, endpoi
 }
 
 func verifyDNS(ctx context.Context, host, code string) error {
-	records, err := net.DefaultResolver.LookupTXT(ctx, host)
+	records, err := securenet.LookupTXT(ctx, host)
 	if err != nil {
+		if dnssec.IsNoSuchHost(err) {
+			return core.ErrMavenVerificationFailed
+		}
 		var dnsError *net.DNSError
 		if errors.As(err, &dnsError) && dnsError.IsNotFound {
 			return core.ErrMavenVerificationFailed
@@ -226,9 +261,6 @@ func VerifyDomainProof(ctx context.Context, cfg *config.Config, domain *core.Mav
 	client, err := verificationClient(proxyConfig)
 	if err != nil {
 		return nil, err
-	}
-	if transport, ok := client.Transport.(*http.Transport); ok {
-		defer transport.CloseIdleConnections()
 	}
 	health, err := inspectDomainHealth(ctx, client, domain, domain.VerificationCode)
 	if err != nil {

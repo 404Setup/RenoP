@@ -8,11 +8,13 @@
  * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
  */
 
-package database
+package database_test
 
 import (
 	"database/sql"
 	"os"
+	"renop/internal/database"
+	"renop/internal/database/drivercheck"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +32,7 @@ import (
 func TestMySQLRequestControls(t *testing.T) {
 	db, _ := newMySQLTestDatabase(t)
 	now := time.Now().UnixMilli()
-	require.NoError(t, checkTickets(db, "mysql", now))
+	require.NoError(t, drivercheck.CheckTickets(db, "mysql", now))
 	profile, err := db.UpdateUserProfileLinks("ticket-reporter-mysql", core.UserProfileLinks{
 		Visibility: &core.ProfileLinkVisibility{GitHub: true, GitLab: true},
 	}, now)
@@ -54,7 +56,7 @@ func TestMySQLRequestControls(t *testing.T) {
 }
 
 // newMySQLTestDatabase owns a fresh utf8mb4 schema and removes only that schema after all handles close.
-func newMySQLTestDatabase(t *testing.T) (*DB, config.DatabaseConfig) {
+func newMySQLTestDatabase(t *testing.T) (*database.DB, config.DatabaseConfig) {
 	t.Helper()
 	dsn := os.Getenv("RENOP_TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -75,7 +77,7 @@ func newMySQLTestDatabase(t *testing.T) (*DB, config.DatabaseConfig) {
 	})
 	options.DBName = schema
 	cfg := config.DatabaseConfig{Driver: "mysql", Dsn: options.FormatDSN(), MaxOpenConns: 4}
-	db, err := InitDB(cfg)
+	db, err := database.InitDB(cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	return db, cfg

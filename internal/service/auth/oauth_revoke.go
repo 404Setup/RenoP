@@ -39,14 +39,13 @@ func revokeProviderTokens(ctx context.Context, cfg *config.Config, proof *oauthS
 	default:
 		return "failed"
 	}
-	if proof == nil || !currentOAuthProofConfiguration(cfg, proof) {
+	if cfg == nil || proof == nil || !currentOAuthProofConfiguration(cfg, proof) {
 		return "unavailable"
 	}
 	client, err := oauthHTTPClient(cfg)
 	if err != nil {
 		return "failed"
 	}
-	defer client.CloseIdleConnections()
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	if proof.ProviderID == "github" {
@@ -68,7 +67,25 @@ func revokeProviderTokens(ctx context.Context, cfg *config.Config, proof *oauthS
 		}
 		return sendProviderRevocation(client, req)
 	}
+	logoutFailed := false
+	if p.LogoutURL != "" {
+		logoutContext, cancelLogout := context.WithTimeout(ctx, 2*time.Second)
+		request, err := http.NewRequestWithContext(logoutContext, http.MethodPost, p.LogoutURL, nil)
+		if err != nil {
+			cancelLogout()
+			return "failed"
+		}
+		request.Header.Set("Authorization", "Bearer "+proof.Tokens.AccessToken)
+		logoutFailed = sendProviderRevocation(client, request) != "revoked"
+		cancelLogout()
+	}
 	if p.RevocationURL == "" {
+		if logoutFailed {
+			return "failed"
+		}
+		if p.LogoutURL != "" {
+			return "revoked"
+		}
 		return "unsupported"
 	}
 	// Revoking a refresh token need not revoke access tokens on every provider, so submit both when present.
@@ -94,6 +111,9 @@ func revokeProviderTokens(ctx context.Context, cfg *config.Config, proof *oauthS
 		if status := sendProviderRevocation(client, req); status != "revoked" {
 			return status
 		}
+	}
+	if logoutFailed {
+		return "failed"
 	}
 	return "revoked"
 }

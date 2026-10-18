@@ -26,10 +26,11 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/utils"
-	"renop/internal/utils/ratelimit"
+	"renop/internal/httpx"
 	"renop/pkg/hex"
-	"renop/pkg/pb"
+	"renop/pkg/ratelimit"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func isProviderRevocationPath(path string) bool {
@@ -39,11 +40,24 @@ func isProviderRevocationPath(path string) bool {
 }
 
 func setupOAuthRevocationRoutes(router fiber.Router, state *core.AppState) {
+	router.Post("/oauth/:provider/logout", func(c fiber.Ctx) error {
+		token := CurrentSessionToken(c)
+		session := state.GetSession(token)
+		if session == nil || c.Cookies(sessionCookieName) != token {
+			return fiber.ErrUnauthorized
+		}
+		method, _, _ := strings.Cut(session.LoginMethod, "+")
+		if strings.TrimPrefix(method, "oauth:") != c.Params("provider") {
+			return fiber.ErrConflict
+		}
+		return PostAuthLogout(c, state)
+	})
+	router.Post("/oauth/:provider/disconnect", func(c fiber.Ctx) error { return disconnectOAuth(c, state) })
 	gate := ratelimit.New(rate.Limit(2), 20, 4096)
 	slots := make(chan struct{}, 8)
 	admit := func(c fiber.Ctx) error {
 		setPrivateResponseHeaders(c)
-		if gate.Allow(ratelimit.NetworkKey(utils.ExtractIP(c, &state.Inner.Config.Load().Server))) > 0 {
+		if gate.Allow(ratelimit.NetworkKey(httpx.ExtractIP(c, &state.Inner.Config.Load().Server))) > 0 {
 			c.Set(fiber.HeaderRetryAfter, "1")
 			return fiber.ErrTooManyRequests
 		}
@@ -121,7 +135,7 @@ func receiveOAuthRevocation(c fiber.Ctx, state *core.AppState) error {
 	if !ok || len(p.RevocationSecret) < 32 {
 		return fiber.ErrNotFound
 	}
-	body, err := utils.ReadRequestBodyLimited(c, 16384)
+	body, err := httpx.ReadRequestBodyLimited(c, 16384)
 	if err != nil {
 		return err
 	}
@@ -152,7 +166,7 @@ func receiveOIDCLogout(c fiber.Ctx, state *core.AppState) error {
 	if !ok || p.Issuer == "" || p.JWKSURL == "" {
 		return fiber.ErrNotFound
 	}
-	body, err := utils.ReadRequestBodyLimited(c, 32768)
+	body, err := httpx.ReadRequestBodyLimited(c, 32768)
 	if err != nil {
 		return err
 	}
@@ -172,7 +186,7 @@ func receiveOIDCLogout(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return fiber.ErrServiceUnavailable
 	}
-	defer client.CloseIdleConnections()
+	// Reuse cached OAuth HTTP client connections.
 	ctx, cancel := context.WithTimeout(c.Context(), 8*time.Second)
 	defer cancel()
 	claims, err := parseOAuthJWT(ctx, client, p, raw)

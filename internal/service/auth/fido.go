@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"renop/internal/pbconv"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,14 +30,15 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
 	"renop/internal/service/captcha"
 	"renop/internal/service/legal"
 	"renop/internal/service/token"
-	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
 	"renop/pkg/id"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 type FidoUser struct {
@@ -188,36 +190,29 @@ func getWebAuthnEngine(c fiber.Ctx, state *core.AppState) (*webauthn.WebAuthn, e
 	}
 
 	originHeader := strings.TrimSpace(c.Get("Origin"))
-	refererHeader := strings.TrimSpace(c.Get("Referer"))
-	fwdHost := strings.TrimSpace(c.Get("X-Forwarded-Host"))
-	if before, _, ok := strings.Cut(fwdHost, ","); ok {
-		fwdHost = strings.TrimSpace(before)
-	}
 
 	scheme := "http"
 	if isSecure(c) {
 		scheme = "https"
 	}
 
-	var host string
-	if originHeader != "" {
-		if u, err := url.Parse(originHeader); err == nil && u.Host != "" {
-			scheme = u.Scheme
-			host = u.Host
+	host := string(c.Request().Header.Host())
+	if cfg != nil && cfg.Server.IsTrustedProxy(c.IP()) {
+		forwardedHost := strings.TrimSpace(c.Get("X-Forwarded-Host"))
+		if before, _, ok := strings.Cut(forwardedHost, ","); ok {
+			forwardedHost = strings.TrimSpace(before)
 		}
-	} else if refererHeader != "" {
-		if u, err := url.Parse(refererHeader); err == nil && u.Host != "" {
-			scheme = u.Scheme
-			host = u.Host
+		if forwarded, valid := validRequestOrigin(scheme + "://" + forwardedHost); valid {
+			host = forwarded.Host
 		}
 	}
-
-	if host == "" {
-		if fwdHost != "" {
-			host = fwdHost
-		} else {
-			host = string(c.Request().Header.Host())
+	if originHeader != "" {
+		origin, valid := validRequestOrigin(originHeader)
+		if !valid || !(origin.Scheme == scheme && strings.EqualFold(origin.Host, host)) &&
+			(cfg == nil || !cfg.Server.IsOriginAllowed(originHeader)) {
+			return nil, errors.New("browser origin is not authorized for Passkey authentication")
 		}
+		scheme, host = origin.Scheme, origin.Host
 	}
 	if host == "" {
 		host = "localhost"
@@ -262,10 +257,6 @@ func getWebAuthnEngine(c fiber.Ctx, state *core.AppState) (*webauthn.WebAuthn, e
 	if originHeader != "" {
 		addOrigin(originHeader)
 	}
-	if refererHeader != "" {
-		addOrigin(refererHeader)
-	}
-
 	addOrigin("http://" + rpID)
 	addOrigin("https://" + rpID)
 	if port != "" {
@@ -394,7 +385,7 @@ func PostFidoRegisterFinish(c fiber.Ctx, state *core.AppState) error {
 	user := userInt.(*config.User)
 
 	var req FidoRegisterFinishRequest
-	if err := utils.ReadJSONLimited(c, &req, utils.MaxJSONBodySize); err != nil {
+	if err := httpx.ReadJSONLimited(c, &req, httpx.MaxJSONBodySize); err != nil {
 		if errors.Is(err, fiber.ErrRequestEntityTooLarge) {
 			return err
 		}
@@ -495,7 +486,7 @@ func GetProfileFidoDevices(c fiber.Ctx, state *core.AppState) error {
 			CreatedAt: d.CreatedAt,
 		})
 	}
-	return protohttp.Write(c, pb.FromFidoDeviceList(dtos))
+	return protohttp.Write(c, pbconv.FromFidoDeviceList(dtos))
 }
 
 func DeleteProfileFidoDevice(c fiber.Ctx, state *core.AppState) error {
@@ -541,7 +532,7 @@ func GetUserFidoDevices(c fiber.Ctx, state *core.AppState) error {
 			CreatedAt: d.CreatedAt,
 		})
 	}
-	return protohttp.Write(c, pb.FromFidoDeviceList(dtos))
+	return protohttp.Write(c, pbconv.FromFidoDeviceList(dtos))
 }
 
 func DeleteUserFidoDevice(c fiber.Ctx, state *core.AppState) error {
@@ -576,7 +567,7 @@ func PostFidoLoginBegin(c fiber.Ctx, state *core.AppState) error {
 		return err
 	}
 	var req FidoLoginBeginRequest
-	if err := utils.ReadJSONLimited(c, &req, utils.MaxJSONBodySize); err != nil {
+	if err := httpx.ReadJSONLimited(c, &req, httpx.MaxJSONBodySize); err != nil {
 		if errors.Is(err, fiber.ErrRequestEntityTooLarge) {
 			return err
 		}
@@ -633,7 +624,7 @@ func PostFidoLoginFinish(c fiber.Ctx, state *core.AppState, opChan chan<- token.
 		return err
 	}
 	var req FidoLoginFinishRequest
-	if err := utils.ReadJSONLimited(c, &req, utils.MaxJSONBodySize); err != nil {
+	if err := httpx.ReadJSONLimited(c, &req, httpx.MaxJSONBodySize); err != nil {
 		if errors.Is(err, fiber.ErrRequestEntityTooLarge) {
 			return err
 		}
@@ -773,6 +764,6 @@ func PostFidoLoginFinish(c fiber.Ctx, state *core.AppState, opChan chan<- token.
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to create session")
 	}
 
-	details := CreateSessionDetails(authenticatedUser, "")
-	return protohttp.Write(c, pb.FromSessionDetails(details))
+	details := CreateSessionDetailsForState(state, authenticatedUser, "", CurrentSessionToken(c))
+	return protohttp.Write(c, pbconv.FromSessionDetails(details))
 }

@@ -170,9 +170,10 @@ func extractJavadoc(jarPath string, cacheDir string) error {
 }
 
 func EnsureJavadocExtractedBlocking(jarPath string) (string, error) {
+	hooks := currentS3Hooks()
 	isS3 := false
-	if IsS3Enabled != nil {
-		isS3 = IsS3Enabled(jarPath)
+	if hooks.IsS3Enabled != nil {
+		isS3 = hooks.IsS3Enabled(jarPath)
 	}
 
 	hash := utils.HashAndEncode([]byte(jarPath))
@@ -211,8 +212,8 @@ func EnsureJavadocExtractedBlocking(jarPath string) (string, error) {
 		}()
 
 		var copyErr error
-		if DownloadFromS3 != nil {
-			rc, info, downloadErr := DownloadFromS3(s3Key)
+		if hooks.DownloadFromS3 != nil {
+			rc, info, downloadErr := hooks.DownloadFromS3(s3Key)
 			if downloadErr != nil {
 				tempFile.Close()
 				return "", downloadErr
@@ -261,9 +262,10 @@ func ensureJavadocExtracted(state *core.AppState, repoName string, path string, 
 	var isDir bool
 	var isExist bool
 
+	hooks := currentS3Hooks()
 	isS3 := false
-	if IsS3Enabled != nil {
-		isS3 = IsS3Enabled(basePath)
+	if hooks.IsS3Enabled != nil {
+		isS3 = hooks.IsS3Enabled(basePath)
 	}
 
 	if isS3 {
@@ -311,8 +313,8 @@ func ensureJavadocExtracted(state *core.AppState, repoName string, path string, 
 
 	if requireJar {
 		isJarS3 := false
-		if IsS3Enabled != nil {
-			isJarS3 = IsS3Enabled(jarPath)
+		if hooks.IsS3Enabled != nil {
+			isJarS3 = hooks.IsS3Enabled(jarPath)
 		}
 		if isJarS3 {
 			if !state.Inner.FileIndex.HasFile(jarPath) {

@@ -15,8 +15,8 @@ import (
 	"crypto/subtle"
 	"errors"
 	"log"
+	"renop/internal/security"
 	"renop/pkg/hex"
-	"slices"
 	"strings"
 	"time"
 
@@ -24,9 +24,10 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/service/audit"
 	"renop/internal/service/captcha"
 	"renop/internal/service/legal"
-	"renop/internal/utils"
 )
 
 var InvalidCredentialsUser = &config.User{
@@ -50,6 +51,8 @@ var GuestUser = &config.User{
 const authTokenExpiresAtLocal = "auth_token_expires_at"
 
 type authResult struct {
+	Binding   string
+	IPPolicy  *security.IPPolicy
 	User      *config.User
 	Kind      string
 	Scheme    string
@@ -117,12 +120,18 @@ func ValidateAndRenewSession(state *core.AppState, sessionID string) string {
 	}
 
 	if now-session.LastActive.Load() > core.SessionRenewalIntervalMillis {
+		session.RenewalMu.Lock()
+		defer session.RenewalMu.Unlock()
+		if now-session.LastActive.Load() <= core.SessionRenewalIntervalMillis {
+			return session.Username
+		}
 		if db := state.GetDB(); db != nil {
 			if err := db.UpdateSessionLastActive(sessionID, now); err != nil {
 				log.Printf("Failed to persist session activity: %v", err)
+				return ""
 			}
 		}
-		session.LastActive.Store(now)
+		session.AdvanceLastActive(now)
 	}
 
 	return session.Username
@@ -215,6 +224,8 @@ func authResultFromCredential(credential *VerifiedCredential, scheme string) *au
 	return &authResult{
 		User: buildSynthUser(credential.Account), Kind: credential.Kind, Scheme: scheme,
 		TokenID: credential.TokenID, Scopes: append([]string(nil), credential.Scopes...),
+		Binding:   credential.Binding,
+		IPPolicy:  credential.IPPolicy,
 		Targets:   core.CloneAPITokenTargets(credential.Targets),
 		ExpiresAt: credential.ExpiresAt,
 	}
@@ -226,15 +237,15 @@ func extractClientIP(state *core.AppState, c fiber.Ctx) string {
 	}
 	if state != nil && state.Inner != nil && state.Inner.Config != nil {
 		if cfg := state.Inner.Config.Load(); cfg != nil {
-			return utils.ExtractIP(c, &cfg.Server)
+			return httpx.ExtractIP(c, &cfg.Server)
 		}
 	}
-	return utils.ExtractIP(c, nil)
+	return httpx.ExtractIP(c, nil)
 }
 
 func handleBasicAuth(state *core.AppState, authHeader string, c fiber.Ctx) (*authResult, error) {
 	basicAuth := strings.TrimPrefix(authHeader, "Basic ")
-	decoded, err := utils.DecodeB64(basicAuth)
+	decoded, err := httpx.DecodeB64(basicAuth)
 	if err != nil {
 		return nil, nil
 	}
@@ -257,10 +268,16 @@ func handleBasicAuth(state *core.AppState, authHeader string, c fiber.Ctx) (*aut
 		return nil, fiber.ErrForbidden
 	}
 	if err != nil || credential == nil {
+		ip := extractClientIP(state, c)
+		ua := c.Get(fiber.HeaderUserAgent, "Unknown")
+		audit.RecordAuthFailure(state, username, ip, "BasicAuth", ua)
 		return nil, err
 	}
 	if credential.Kind != credentialKindAPIToken {
 		return nil, fiber.ErrUnauthorized
+	}
+	if err := CheckCredentialIP(c, state, credential); err != nil {
+		return nil, err
 	}
 	result := authResultFromCredential(credential, "basic")
 	setAuthTokenExpiry(c, result.ExpiresAt)
@@ -274,6 +291,9 @@ func handleBasicAuth(state *core.AppState, authHeader string, c fiber.Ctx) (*aut
 
 func handleSessionAuth(state *core.AppState, authHeader string, c fiber.Ctx) (*authResult, error) {
 	sessionID := strings.TrimPrefix(authHeader, "Session ")
+	if err := validateSessionEnvironment(c, state, sessionID); err != nil {
+		return nil, err
+	}
 	username := ValidateAndRenewSession(state, sessionID)
 	if username == "" {
 		return nil, nil
@@ -314,9 +334,10 @@ func handleBearerAuth(state *core.AppState, authHeader string, c fiber.Ctx) (*au
 	}
 	var credential *VerifiedCredential
 	var err error
+	var username string
 	idx := strings.IndexByte(bearerAuth, ':')
 	if idx > 0 {
-		username := strings.ToLower(bearerAuth[:idx])
+		username = strings.ToLower(bearerAuth[:idx])
 		secret := bearerAuth[idx+1:]
 
 		accessToken := state.GetTokenByName(username)
@@ -332,6 +353,11 @@ func handleBearerAuth(state *core.AppState, authHeader string, c fiber.Ctx) (*au
 		return nil, fiber.ErrForbidden
 	}
 	if err != nil || credential == nil {
+		if username != "" {
+			ip := extractClientIP(state, c)
+			ua := c.Get(fiber.HeaderUserAgent, "Unknown")
+			audit.RecordAuthFailure(state, username, ip, "BearerAuth", ua)
+		}
 		return nil, err
 	}
 	result := authResultFromCredential(credential, "bearer")
@@ -365,6 +391,8 @@ func isStandardCredentialRequest(c fiber.Ctx, state *core.AppState) bool {
 
 func isSessionOnlyAPIPath(path string) bool {
 	for _, prefix := range []string{
+		"/api/oauth/",
+		"/api/settings/oauth-server",
 		"/api/tickets",
 		"/api/auth/logout",
 		"/api/auth/profile/security",
@@ -390,374 +418,13 @@ func isSessionOnlyAPIPath(path string) bool {
 	return false
 }
 
-type apiTokenRequirement struct {
-	Scope        string
-	Alternatives []string
-	Target       string
-	DeferTarget  bool
-}
-
-func (requirement apiTokenRequirement) allows(scopes []string, targets map[string][]string) bool {
-	if requirement.Scope == "" {
-		return true
-	}
-	if requirement.DeferTarget {
-		if slices.Contains(scopes, requirement.Scope) {
-			return true
-		}
-		for _, alternative := range requirement.Alternatives {
-			if slices.Contains(scopes, alternative) {
-				return true
-			}
-		}
-		return false
-	}
-	if apiTokenAuthorizationAllows(scopes, targets, requirement.Scope, requirement.Target) {
-		return true
-	}
-	for _, alternative := range requirement.Alternatives {
-		if apiTokenAuthorizationAllows(scopes, targets, alternative, requirement.Target) {
-			return true
-		}
-	}
-	return false
-}
-
-func requireAPITokenScope(scope string, alternatives ...string) apiTokenRequirement {
-	return apiTokenRequirement{Scope: scope, Alternatives: alternatives}
-}
-
-func requireAPITokenTarget(scope, target string, alternatives ...string) apiTokenRequirement {
-	return apiTokenRequirement{Scope: scope, Alternatives: alternatives, Target: target}
-}
-
-func requireAPITokenDeferredTarget(scope string, alternatives ...string) apiTokenRequirement {
-	return apiTokenRequirement{Scope: scope, Alternatives: alternatives, DeferTarget: true}
-}
-
-func repositoryTargetFromPath(path string) string {
-	path = strings.TrimPrefix(path, "/")
-	repository, _, _ := strings.Cut(path, "/")
-	return repository
-}
-
-func cargoPackageTarget(path string) string {
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) >= 5 && parts[1] == "api" && parts[2] == "v1" && parts[3] == "crates" {
-		return parts[0] + "/" + parts[4]
-	}
-	return ""
-}
-
-func packageAPIRepository(path string) string {
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) >= 4 && parts[0] == "api" &&
-		(parts[1] == "docker" || parts[1] == "npm") && parts[2] == "repositories" {
-		return parts[3]
-	}
-	return ""
-}
-
-func packageAPITarget(c fiber.Ctx) string {
-	repository := packageAPIRepository(c.Path())
-	if repository == "" {
-		return ""
-	}
-	image := strings.Trim(c.Query("image"), "/")
-	if image == "" {
-		image = strings.Trim(c.Query("package"), "/")
-	}
-	if image == "" {
-		parts := strings.Split(strings.Trim(c.Path(), "/"), "/")
-		if len(parts) >= 6 && (parts[4] == "images" || parts[4] == "manifests" || parts[4] == "tags") {
-			image = strings.Join(parts[5:], "/")
-		}
-	}
-	if image == "" {
-		return ""
-	}
-	return repository + "/" + image
-}
-
-func packageManagementRequirement(c fiber.Ctx) apiTokenRequirement {
-	path, method := c.Path(), c.Method()
-	repository := packageAPIRepository(path)
-	packageTarget := packageAPITarget(c)
-	if strings.Contains(path, "/owners") || strings.Contains(path, "/users/search") ||
-		strings.Contains(path, "/invitations/") {
-		teamTarget := ""
-		if packageTarget != "" {
-			teamTarget = "package/" + packageTarget
-		}
-		return requireAPITokenTarget(APITokenScopeTeamManage, teamTarget, APITokenScopePackageManage)
-	}
-	if strings.Contains(path, "/versions") || method == fiber.MethodDelete && strings.Contains(path, "/packages") {
-		return requireAPITokenTarget(APITokenScopePackageLifecycle, packageTarget, APITokenScopePackageManage)
-	}
-	switch method {
-	case fiber.MethodGet, fiber.MethodHead:
-		return requireAPITokenTarget(APITokenScopeRepositoryRead, repository)
-	case fiber.MethodDelete:
-		return requireAPITokenTarget(APITokenScopeRepositoryDelete, repository)
-	case fiber.MethodPost:
-		return requireAPITokenTarget(APITokenScopePackageCreate, repository, APITokenScopePackageManage)
-	default:
-		return requireAPITokenTarget(APITokenScopePackageMetadata, packageTarget, APITokenScopePackageManage)
-	}
-}
-
-func mavenPackageTarget(c fiber.Ctx) string {
-	parts := strings.Split(strings.Trim(c.Path(), "/"), "/")
-	if len(parts) < 5 || parts[0] != "api" || parts[1] != "maven" || parts[2] != "repositories" {
-		return ""
-	}
-	groupID := strings.Trim(c.Query("group"), "/")
-	artifactID := strings.Trim(c.Query("artifact"), "/")
-	if groupID == "" || artifactID == "" {
-		return ""
-	}
-	return parts[3] + "/" + groupID + "/" + artifactID
-}
-
-func mavenAPIRepository(path string) string {
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) >= 4 && parts[0] == "api" && parts[1] == "maven" && parts[2] == "repositories" {
-		return parts[3]
-	}
-	return ""
-}
-
-func mavenDomainTarget(path string) string {
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	for index, part := range parts {
-		if part == "domains" && index+1 < len(parts) {
-			return strings.ToLower(parts[index+1])
-		}
-	}
-	return ""
-}
-
-func mavenAPITokenRequirement(c fiber.Ctx) apiTokenRequirement {
-	path, method := c.Path(), c.Method()
-	if strings.HasPrefix(path, "/api/maven/details") ||
-		strings.HasPrefix(path, "/api/maven/repo-details") ||
-		strings.HasPrefix(path, "/api/maven/signatures") ||
-		strings.HasPrefix(path, "/api/maven/versions") ||
-		strings.HasPrefix(path, "/api/maven/latest/") ||
-		strings.HasPrefix(path, "/api/maven/generate/pom/") {
-		return requireAPITokenScope(APITokenScopeRepositoryRead)
-	}
-	if strings.Contains(path, "/invitations/") || strings.Contains(path, "/members") {
-		domain := mavenDomainTarget(path)
-		teamTarget := ""
-		if domain != "" {
-			teamTarget = "domain/" + domain
-		}
-		return requireAPITokenTarget(APITokenScopeTeamManage, teamTarget, APITokenScopeDomainManage)
-	}
-	if _, after, ok := strings.Cut(path, "/domains"); ok {
-		domainTail := strings.Trim(after, "/")
-		domain := mavenDomainTarget(path)
-		switch {
-		case strings.Contains(domainTail, "/verify"):
-			return requireAPITokenTarget(APITokenScopeDomainVerify, domain, APITokenScopeDomainManage)
-		case method == fiber.MethodDelete || strings.HasSuffix(domainTail, "/close") ||
-			strings.HasSuffix(domainTail, "/claim"):
-			return requireAPITokenTarget(APITokenScopeDomainLifecycle, domain,
-				APITokenScopeDomainDelete, APITokenScopeDomainManage)
-		case method == fiber.MethodPost && domainTail == "":
-			return requireAPITokenDeferredTarget(APITokenScopeDomainCreate, APITokenScopeDomainManage)
-		default:
-			return requireAPITokenTarget(APITokenScopeDomainRead, domain, APITokenScopeDomainManage)
-		}
-	}
-	if strings.HasPrefix(path, "/api/maven/repositories/") {
-		repository := mavenAPIRepository(path)
-		switch {
-		case method == fiber.MethodGet || method == fiber.MethodHead:
-			return requireAPITokenTarget(APITokenScopeRepositoryRead, repository)
-		case method == fiber.MethodDelete:
-			return requireAPITokenTarget(APITokenScopeRepositoryDelete, repository)
-		case strings.HasSuffix(path, "/package"):
-			return requireAPITokenTarget(APITokenScopePackageMetadata, mavenPackageTarget(c), APITokenScopePackageManage)
-		}
-	}
-	return requireAPITokenScope(APITokenScopeDomainRead, APITokenScopeDomainManage)
-}
-
-func superTeamAPITokenRequirement(c fiber.Ctx) apiTokenRequirement {
-	path, method := c.Path(), c.Method()
-	if path == "/api/super-teams/limits" {
-		return requireAPITokenScope(APITokenScopeAccountRead)
-	}
-	if path == "/api/super-teams/eligible" {
-		return requireAPITokenScope(APITokenScopeTeamManage)
-	}
-	if strings.HasPrefix(path, "/api/super-teams/users/") {
-		return requireAPITokenScope(APITokenScopeAdminUsers)
-	}
-	if path == "/api/super-teams" || path == "/api/super-teams/" {
-		if method == fiber.MethodPost {
-			return requireAPITokenDeferredTarget(APITokenScopeTeamManage)
-		}
-		return requireAPITokenScope(APITokenScopeTeamManage)
-	}
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) >= 3 && parts[0] == "api" && parts[1] == "super-teams" && parts[2] != "invitations" {
-		if prefix, ok := core.NormalizeSuperTeamPrefix(parts[2]); ok {
-			return requireAPITokenTarget(APITokenScopeTeamManage, "global/"+prefix)
-		}
-	}
-	return requireAPITokenScope(APITokenScopeTeamManage)
-}
-
-func publicationQuotaAPITokenRequirement(c fiber.Ctx) apiTokenRequirement {
-	path, method := c.Path(), c.Method()
-	if path == "/api/publication-quota" || path == "/api/publication-quota/" {
-		return requireAPITokenScope(APITokenScopeAccountRead)
-	}
-	if strings.HasPrefix(path, "/api/publication-quota/users/") {
-		if method == fiber.MethodGet || method == fiber.MethodHead {
-			return requireAPITokenScope(APITokenScopeAccountRead, APITokenScopeAdminUsers)
-		}
-		return requireAPITokenScope(APITokenScopeAdminUsers)
-	}
-	if strings.HasPrefix(path, "/api/publication-quota/super-teams/") {
-		if method != fiber.MethodGet && method != fiber.MethodHead {
-			return requireAPITokenScope(APITokenScopeAdminSettings)
-		}
-		prefix := strings.TrimPrefix(path, "/api/publication-quota/super-teams/")
-		if normalized, valid := core.NormalizeSuperTeamPrefix(prefix); valid {
-			return requireAPITokenTarget(APITokenScopeTeamManage, "global/"+normalized)
-		}
-		return requireAPITokenScope(APITokenScopeTeamManage)
-	}
-	return requireAPITokenScope(APITokenScopeAccountRead)
-}
-
-func requiredAPITokenScope(c fiber.Ctx, state *core.AppState) apiTokenRequirement {
-	path := c.Path()
-	method := c.Method()
-	if isRepositoryRequest(c, state) {
-		lowerPath := strings.ToLower(c.Path())
-		repository := repositoryTargetFromPath(c.Path())
-		cfg := state.Inner.Config.Load()
-		repo := cfg.Maven.Repositories[repository]
-		if repo != nil && repo.NormalizedFormat() == config.RepositoryFormatNPM {
-			switch method {
-			case fiber.MethodGet, fiber.MethodHead:
-				return requireAPITokenTarget(APITokenScopeRepositoryRead, repository)
-			case fiber.MethodPut:
-				return requireAPITokenScope(APITokenScopeRepositoryPublish,
-					APITokenScopePackageLifecycle, APITokenScopePackageManage)
-			case fiber.MethodDelete:
-				return requireAPITokenScope(APITokenScopePackageLifecycle, APITokenScopePackageManage)
-			}
-		}
-		packageTarget := cargoPackageTarget(c.Path())
-		if strings.Contains(lowerPath, "/api/v1/invitations/") || strings.Contains(lowerPath, "/owners") {
-			teamTarget := ""
-			if packageTarget != "" {
-				teamTarget = "package/" + packageTarget
-			}
-			return requireAPITokenTarget(APITokenScopeTeamManage, teamTarget, APITokenScopePackageManage)
-		}
-		if strings.HasSuffix(lowerPath, "/archive") || strings.HasSuffix(lowerPath, "/yank") ||
-			strings.HasSuffix(lowerPath, "/unyank") {
-			return requireAPITokenTarget(APITokenScopePackageLifecycle, packageTarget, APITokenScopePackageManage)
-		}
-		switch method {
-		case fiber.MethodGet, fiber.MethodHead:
-			return requireAPITokenTarget(APITokenScopeRepositoryRead, repository)
-		case fiber.MethodDelete:
-			return requireAPITokenTarget(APITokenScopeRepositoryDelete, repository)
-		default:
-			return requireAPITokenTarget(APITokenScopeRepositoryPublish, repository)
-		}
-	}
-	switch {
-	case strings.HasPrefix(path, "/v2") || path == "/api/status/instance":
-		return apiTokenRequirement{}
-	case strings.HasPrefix(path, "/api/settings/repositories") ||
-		strings.HasPrefix(path, "/api/settings/maven/repositories") ||
-		strings.HasPrefix(path, "/api/settings/index/"):
-		return requireAPITokenScope(APITokenScopeAdminRepositories)
-	case strings.HasPrefix(path, "/api/settings") || strings.HasPrefix(path, "/api/debug"):
-		return requireAPITokenScope(APITokenScopeAdminSettings)
-	case path == "/api/auth/logs" || (strings.HasPrefix(path, "/api/auth/users/") && strings.Contains(path, "/audit-logs")):
-		return requireAPITokenScope(APITokenScopeAdminAudit)
-	case isUserManagementPath(path) || strings.HasPrefix(path, "/api/auth/users/"):
-		return requireAPITokenScope(APITokenScopeAdminUsers)
-	case strings.HasPrefix(path, "/api/updater"):
-		return requireAPITokenScope(APITokenScopeAdminUpdates)
-	case path == "/api/status/snapshots" ||
-		strings.HasPrefix(path, "/api/status/storage") ||
-		strings.HasPrefix(path, "/api/status/database") ||
-		strings.HasPrefix(path, "/api/status/cache"):
-		return requireAPITokenScope(APITokenScopeAdminAudit)
-	case strings.HasPrefix(path, "/api/messages/admin"):
-		return requireAPITokenScope(APITokenScopeAdminNotifications)
-	case strings.HasPrefix(path, "/api/messages"):
-		return requireAPITokenScope(APITokenScopeMessagesRead)
-	case strings.HasPrefix(path, "/api/statistics/admin") || strings.HasPrefix(path, "/api/statistics/system"):
-		return requireAPITokenScope(APITokenScopeAdminStatistics)
-	case strings.HasPrefix(path, "/api/statistics"):
-		return requireAPITokenScope(APITokenScopeStatisticsRead)
-	case strings.HasPrefix(path, "/api/super-teams"):
-		return superTeamAPITokenRequirement(c)
-	case strings.HasPrefix(path, "/api/publication-quota"):
-		return publicationQuotaAPITokenRequirement(c)
-	case strings.HasPrefix(path, "/api/maven"):
-		return mavenAPITokenRequirement(c)
-	case strings.HasPrefix(path, "/api/native/repositories/"):
-		if method == fiber.MethodGet || method == fiber.MethodHead {
-			parts := strings.Split(strings.Trim(path, "/"), "/")
-			if len(parts) >= 4 {
-				return requireAPITokenTarget(APITokenScopeRepositoryRead, parts[3])
-			}
-		}
-		return requireAPITokenScope(APITokenScopeRepositoryPublish)
-	case strings.HasPrefix(path, "/api/cargo") || strings.HasPrefix(path, "/api/docker") ||
-		strings.HasPrefix(path, "/api/npm"):
-		return packageManagementRequirement(c)
-	case strings.HasPrefix(path, "/api/upload/chunked"):
-		return requireAPITokenDeferredTarget(APITokenScopeRepositoryPublish)
-	case path == "/api/auth/me":
-		return requireAPITokenScope(APITokenScopeAccountRead)
-	case path == "/api/auth/profile" && (method == fiber.MethodGet || method == fiber.MethodHead):
-		return requireAPITokenScope(APITokenScopeAccountRead)
-	case path == "/api/auth/profile":
-		return requireAPITokenScope(APITokenScopeAccountWrite)
-	case strings.HasPrefix(path, "/api/auth/profile/audit-logs"):
-		if method == fiber.MethodGet || method == fiber.MethodHead {
-			return requireAPITokenScope(APITokenScopeAccountRead)
-		}
-		return requireAPITokenScope(APITokenScopeAccountWrite)
-	case strings.HasPrefix(path, "/api/repositories"):
-		if method == fiber.MethodGet || method == fiber.MethodHead {
-			return requireAPITokenScope(APITokenScopeRepositoryRead)
-		}
-		return requireAPITokenScope(APITokenScopeAdminRepositories)
-	case method == fiber.MethodGet || method == fiber.MethodHead:
-		return requireAPITokenScope(APITokenScopeRepositoryRead)
-	default:
-		return requireAPITokenScope(APITokenScopeRepositoryPublish)
-	}
-}
-
-func sendInsufficientScope(c fiber.Ctx, scope string) error {
-	c.Set("X-Renop-Required-Scope", scope)
-	c.Set(fiber.HeaderWWWAuthenticate, `Bearer error="insufficient_scope", scope="`+scope+`"`)
-	return c.Status(fiber.StatusForbidden).SendString("API token scope is insufficient")
-}
-
 func authorizeCredential(c fiber.Ctx, state *core.AppState, result *authResult) (bool, error) {
 	if result == nil {
 		return true, nil
 	}
 	if result.Kind == credentialKindPassword && !isStandardCredentialRequest(c, state) {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
 		}
 		return false, c.Status(fiber.StatusForbidden).SendString("Password credentials are limited to package protocols")
 	}
@@ -765,21 +432,15 @@ func authorizeCredential(c fiber.Ctx, state *core.AppState, result *authResult) 
 		return true, nil
 	}
 	if isSessionOnlyAPIPath(c.Path()) {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
 		}
 		return false, c.Status(fiber.StatusForbidden).SendString("A browser session is required")
 	}
-	if (result.Scheme == "basic" || result.Scheme == "cargo") && !isStandardCredentialRequest(c, state) {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
-		}
-		return false, c.Status(fiber.StatusForbidden).SendString("Basic credentials are limited to package protocols")
-	}
 	required := requiredAPITokenScope(c, state)
 	if !required.allows(result.Scopes, result.Targets) {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
 		}
 		return false, sendInsufficientScope(c, required.Scope)
 	}
@@ -822,8 +483,8 @@ func authorizeRequest(c fiber.Ctx, user *config.User) error {
 		strings.HasPrefix(path, "/api/status/cache") ||
 		path == "/api/status/snapshots"
 	if restricted && !isManager(user) {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
 		}
 		if user.Username == "guest" {
 			return c.Status(fiber.StatusUnauthorized).SendString("Unauthorized")
@@ -844,7 +505,11 @@ func credentialCacheKey(authHeader string, opaqueCargo bool) string {
 
 func AuthMiddleware(state *core.AppState) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		if c.Path() == "/api/auth/login" || captcha.IsPublicPath(c.Path()) ||
+		c.Set("Accept-CH", "Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform, Sec-CH-UA-Platform-Version, Sec-CH-UA-Arch, Sec-CH-UA-Bitness, Sec-CH-UA-Model, Sec-CH-UA-Full-Version-List")
+		if err := checkCookieRequestOrigin(c, state); err != nil {
+			return err
+		}
+		if c.Path() == "/api/auth/login" || c.Path() == "/api/auth/login-approval" || captcha.IsPublicPath(c.Path()) ||
 			(c.Method() == fiber.MethodPost && isProviderRevocationPath(c.Path())) ||
 			((c.Method() == fiber.MethodGet || c.Method() == fiber.MethodHead) && legal.IsPublicPath(c.Path())) {
 			c.Locals("user", GuestUser)
@@ -852,6 +517,12 @@ func AuthMiddleware(state *core.AppState) fiber.Handler {
 		}
 
 		explicitAuthHeader := c.Get(fiber.HeaderAuthorization, "")
+		if len(explicitAuthHeader) > 16384 {
+			if httpx.HasUploadBody(c) {
+				httpx.RejectUploadEarly(c)
+			}
+			return c.Status(fiber.StatusRequestHeaderFieldsTooLarge).SendString("Authorization exceeds size limit")
+		}
 		if strings.HasPrefix(explicitAuthHeader, "Session ") {
 			return c.Status(fiber.StatusUnauthorized).SendString("Session credentials must use the browser cookie")
 		}
@@ -877,7 +548,9 @@ func AuthMiddleware(state *core.AppState) fiber.Handler {
 						authenticated = &authResult{
 							User: val.User, Kind: val.CredentialKind, Scheme: val.AuthScheme,
 							TokenID: val.APITokenID, Scopes: append([]string(nil), val.Scopes...),
-							Targets: core.CloneAPITokenTargets(val.Targets),
+							Binding:  val.CredentialBinding,
+							IPPolicy: val.IPPolicy,
+							Targets:  core.CloneAPITokenTargets(val.Targets),
 						}
 					} else {
 						state.DeleteAuthCache(authCacheKey)
@@ -890,7 +563,7 @@ func AuthMiddleware(state *core.AppState) fiber.Handler {
 				if strings.HasPrefix(authHeader, "Basic ") {
 					authenticated, err = handleBasicAuth(state, authHeader, c)
 				} else if strings.HasPrefix(authHeader, "Session ") {
-					authenticated, err = handleSessionAuth(state, authHeader, c)
+					authenticated, authHeader, err = handleSessionAuthWithGuestFallback(state, c, explicitAuthHeader, authHeader)
 				} else if strings.HasPrefix(authHeader, "Bearer ") {
 					authenticated, err = handleBearerAuth(state, authHeader, c)
 				} else if isOpaqueCargoAuth {
@@ -901,8 +574,8 @@ func AuthMiddleware(state *core.AppState) fiber.Handler {
 						authenticated.Scheme = "cargo"
 					}
 				} else {
-					if utils.HasUploadBody(c) {
-						utils.RejectUploadEarly(c)
+					if httpx.HasUploadBody(c) {
+						httpx.RejectUploadEarly(c)
 					}
 					return c.Status(fiber.StatusUnauthorized).SendString("Unauthorized")
 				}
@@ -916,9 +589,11 @@ func AuthMiddleware(state *core.AppState) fiber.Handler {
 						state.StoreAuthCacheIfCurrent(authCacheKey, core.AuthCacheEntry{
 							User: authenticated.User, CredentialKind: authenticated.Kind,
 							AuthScheme: authenticated.Scheme, APITokenID: authenticated.TokenID,
-							Scopes:    append([]string(nil), authenticated.Scopes...),
-							Targets:   core.CloneAPITokenTargets(authenticated.Targets),
-							ExpiredAt: authCacheExpiry(c, time.Now().UnixMilli()),
+							CredentialBinding: authenticated.Binding,
+							IPPolicy:          authenticated.IPPolicy,
+							Scopes:            append([]string(nil), authenticated.Scopes...),
+							Targets:           core.CloneAPITokenTargets(authenticated.Targets),
+							ExpiredAt:         authCacheExpiry(c, time.Now().UnixMilli()),
 						}, authCacheGeneration)
 					}
 				} else if cacheCredential {
@@ -929,8 +604,8 @@ func AuthMiddleware(state *core.AppState) fiber.Handler {
 				}
 			} else if authenticated.User == InvalidCredentialsUser || authenticated.Kind == credentialKindInvalid {
 				if isCargoRequest {
-					if utils.HasUploadBody(c) {
-						utils.RejectUploadEarly(c)
+					if httpx.HasUploadBody(c) {
+						httpx.RejectUploadEarly(c)
 					}
 					return sendInvalidCargoCredentials(c)
 				}
@@ -938,8 +613,8 @@ func AuthMiddleware(state *core.AppState) fiber.Handler {
 					c.Locals("user", GuestUser)
 					return c.Next()
 				}
-				if utils.HasUploadBody(c) {
-					utils.RejectUploadEarly(c)
+				if httpx.HasUploadBody(c) {
+					httpx.RejectUploadEarly(c)
 				}
 				return c.Status(fiber.StatusUnauthorized).SendString("Unauthorized")
 			}
@@ -948,8 +623,8 @@ func AuthMiddleware(state *core.AppState) fiber.Handler {
 		isLogout := c.Path() == "/api/auth/logout"
 		if authHeader != "" && authenticated == nil && !isLogout {
 			if isCargoRequest {
-				if utils.HasUploadBody(c) {
-					utils.RejectUploadEarly(c)
+				if httpx.HasUploadBody(c) {
+					httpx.RejectUploadEarly(c)
 				}
 				return sendInvalidCargoCredentials(c)
 			}
@@ -957,8 +632,8 @@ func AuthMiddleware(state *core.AppState) fiber.Handler {
 				c.Locals("user", GuestUser)
 				return c.Next()
 			}
-			if utils.HasUploadBody(c) {
-				utils.RejectUploadEarly(c)
+			if httpx.HasUploadBody(c) {
+				httpx.RejectUploadEarly(c)
 			}
 			return c.Status(fiber.StatusUnauthorized).SendString("Unauthorized")
 		}
@@ -966,6 +641,9 @@ func AuthMiddleware(state *core.AppState) fiber.Handler {
 		user := GuestUser
 		if authenticated != nil && authenticated.User != nil {
 			user = authenticated.User
+			if err := checkIPPolicy(c, state, user.Username, authenticated.TokenID, authenticated.IPPolicy); err != nil {
+				return err
+			}
 			setCredentialLocals(c, authenticated)
 			allowed, err := authorizeCredential(c, state, authenticated)
 			if err != nil {
@@ -1027,8 +705,8 @@ func GetUser(c fiber.Ctx) *config.User {
 func RequireManager(c fiber.Ctx) error {
 	user := GetUser(c)
 	if !isManager(user) {
-		if utils.HasUploadBody(c) {
-			utils.RejectUploadEarly(c)
+		if httpx.HasUploadBody(c) {
+			httpx.RejectUploadEarly(c)
 		}
 		if user.Username == "guest" {
 			return c.Status(fiber.StatusUnauthorized).SendString("Unauthorized")

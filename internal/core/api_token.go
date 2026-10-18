@@ -14,9 +14,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
+	"renop/internal/security"
 	"renop/pkg/hex"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 )
 
 const (
@@ -77,13 +78,15 @@ var (
 
 // APIToken is non-secret metadata for one fine-grained durable credential.
 type APIToken struct {
-	ID        string              `json:"id"`
-	Name      string              `json:"name"`
-	Scopes    []string            `json:"scopes"`
-	Targets   map[string][]string `json:"targets,omitempty"`
-	CreatedAt int64               `json:"created_at"`
-	ExpiresAt *int64              `json:"expires_at,omitempty"`
-	Disabled  bool                `json:"disabled"`
+	CredentialBinding string              `json:"-"`
+	IPPolicy          *security.IPPolicy  `json:"ip_policy,omitempty"`
+	ID                string              `json:"id"`
+	Name              string              `json:"name"`
+	Scopes            []string            `json:"scopes"`
+	Targets           map[string][]string `json:"targets,omitempty"`
+	CreatedAt         int64               `json:"created_at"`
+	ExpiresAt         *int64              `json:"expires_at,omitempty"`
+	Disabled          bool                `json:"disabled"`
 }
 
 // APITokenCredential combines token metadata with its owning account during authentication.

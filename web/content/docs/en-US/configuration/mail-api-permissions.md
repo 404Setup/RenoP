@@ -44,7 +44,8 @@ sending permission.
 RenoP calls `POST /accounts/{account_id}/email/sending/send` under `https://api.cloudflare.com/client/v4`.
 It submits structured addresses plus text/HTML and reads `message_id`, `delivered`, `permanent_bounces`, `queued`, and
 `suppressed_recipients`.
-After a successful submission, RenoP records `accepted` and stops status polling for connectors without a supported
+After a successful submission without an initial delivery result, RenoP records `accepted` and stops status polling for
+connectors without a supported
 per-message lookup. This includes Cloudflare and Alibaba Direct Mail; acceptance does not prove delivery. Existing
 `queued_provider` records are displayed as `accepted` and are not retried.
 See [setup and token permissions](https://developers.cloudflare.com/email-service/get-started/send-emails/) and
@@ -156,7 +157,8 @@ The billing action name remains `QueryAccountBalance`, version `2017-12-14`; it 
 
 RenoP uses signed RPC POST requests with Direct Mail version `2015-11-23`.
 `SingleSendMail` returns `EnvId`; `DescAccountSummary` exposes free allowances and account status.
-After a successful submission, RenoP records `accepted` and stops status polling for connectors without a supported
+After a successful submission without an initial delivery result, RenoP records `accepted` and stops status polling for
+connectors without a supported
 per-message lookup. This includes Cloudflare and Alibaba Direct Mail; acceptance does not prove delivery. Existing
 `queued_provider` records are displayed as `accepted` and are not retried.
 Use a sender alias of at most 15 characters. Choose the billing endpoint for the account's commercial region,

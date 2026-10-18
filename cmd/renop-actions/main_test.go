@@ -19,9 +19,10 @@ import (
 	"path/filepath"
 	"reflect"
 	"renop/pkg/hex"
-	"renop/pkg/pb"
 	"strings"
 	"testing"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"github.com/goccy/go-json"
 	"google.golang.org/protobuf/proto"
@@ -217,5 +218,46 @@ func TestReadDirectories(t *testing.T) {
 				t.Fatalf("got %v, %v; want %v, error=%v", got, err, test.want, test.wantError)
 			}
 		})
+	}
+}
+
+func TestDisposableDomainsStep(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "disposable-domains-test-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	outPath := filepath.Join(tempDir, "disposable_domains.txt")
+	repoMailData := filepath.Join("..", "..", "internal", "mail", "data", "disposable_domains.txt")
+	if data, err := os.ReadFile(repoMailData); err == nil {
+		if err := os.WriteFile(outPath, data, 0644); err == nil {
+			err = runUpdateDisposableDomains([]string{"-output", outPath})
+			if err != nil {
+				t.Fatalf("runUpdateDisposableDomains with valid existing file failed: %v", err)
+			}
+		}
+	}
+}
+
+func TestCountLocStep(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "count-test-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	goFile := filepath.Join(tempDir, "test.go")
+	if err := os.WriteFile(goFile, []byte("package main\n\nfunc main() {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	jsFile := filepath.Join(tempDir, "test.js")
+	if err := os.WriteFile(jsFile, []byte("console.log('hi');\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	err = runCount([]string{"-dir", tempDir})
+	if err != nil {
+		t.Fatalf("runCount failed: %v", err)
 	}
 }

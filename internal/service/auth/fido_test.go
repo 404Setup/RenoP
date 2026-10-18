@@ -235,6 +235,7 @@ func TestGetWebAuthnEngine(t *testing.T) {
 	state := core.NewAppState()
 	cfg := config.DefaultConfig()
 	cfg.Server.Domains = []string{"renop.example.com"}
+	cfg.Server.CorsOrigins = []string{"https://mvnc.pkg.one:8443"}
 	state.Inner.Config.Store(cfg)
 
 	testCases := []webAuthnEngineTestCase{
@@ -267,10 +268,10 @@ func TestGetWebAuthnEngine(t *testing.T) {
 			expectRpID: "mvnc.pkg.one",
 		},
 		{
-			name:       "X-Forwarded-Host Header",
-			headers:    map[string]string{"X-Forwarded-Host": "proxy.example.com:443", "Host": "127.0.0.1:3000"},
+			name:       "Untrusted X-Forwarded-Host Header",
+			headers:    map[string]string{"X-Forwarded-Host": "proxy.example.com:443", "Host": "localhost:3000"},
 			wantStatus: http.StatusOK,
-			expectRpID: "proxy.example.com",
+			expectRpID: "localhost",
 		},
 	}
 

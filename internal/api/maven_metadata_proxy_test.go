@@ -28,11 +28,12 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/service/index"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/storage"
-	"renop/internal/testutil"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func TestMavenLockedMetadataCacheAndLatestFileRespectViewer(t *testing.T) {

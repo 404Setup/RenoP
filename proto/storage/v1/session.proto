@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package renop.storage.v1;
 
-option go_package = "renop/pkg/pb";
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
 
 message StoredSession {
   string public_id = 1;
@@ -13,6 +13,7 @@ message StoredSession {
   int64 created_at = 6;
   int64 last_active = 7;
   string login_method = 8;
+  string environment = 9;
 }
 
 message SessionStore {

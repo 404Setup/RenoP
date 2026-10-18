@@ -1,0 +1,4 @@
+/content/docs/zh-CN/* /content/docs/zh-Hans/:splat 301
+/content/docs/zh-TW/* /content/docs/zh-Hant/:splat 301
+/content/docs/zh-HK/* /content/docs/zh-Hant/:splat 301
+/content/docs/zh-YUE/* /content/docs/zh-Hant/:splat 301

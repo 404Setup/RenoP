@@ -51,7 +51,9 @@ Passkey, ожидающие ответы входа и восстановлен�
 - **Доступность GitHub**: `GET /api/auth/github/status`
 
 GitHub отображается только после настройки OAuth администратором. RenoP запрашивает чтение пользователя и организаций,
-сохраняет неизменяемые Provider ID и снимки principals, но не сохраняет OAuth Access Token.
+сохраняет неизменяемые Provider ID и снимки principals, а авторизацию провайдера — в зашифрованных данных сессии
+для выхода и отзыва. Эти данные проверяются с привязкой к публичному ID сессии и текущей конфигурации провайдера.
+Публичные профили и списки сессий никогда не возвращают секреты OAuth.
 
 Непривязанные идентичности GitHub требуют [регистрации](../security/registration.md) и пароля. OAuth запрашивает
 `read:user read:org user:email`; обратный вызов требует cookie браузера, начавшего авторизацию.
@@ -177,7 +179,8 @@ Microsoft, Google, GitLab, Cloudflare, Stack Exchange и собственные 
 ## Окончательное закрытие учётной записи
 
 `GET /api/auth/profile/retirement` возвращает условия закрытия текущей учётной записи. Этот маршрут и
-`DELETE /api/auth/profile/retirement` требуют сеанса браузера. Запрос закрытия принимает JSON:
+`DELETE /api/auth/profile/retirement` требуют сеанса браузера. GET и отказ `409` возвращают `AccountRetirementPlan`,
+DELETE принимает protobuf `AccountRetirementRequest`. Ниже показан декодированный пример, а не JSON-тело HTTP:
 
 ```json
 {"confirmation":"alice"}
@@ -214,7 +217,8 @@ Microsoft, Google, GitLab, Cloudflare, Stack Exchange и собственные 
 
 ## Ссылки публичного профиля
 
-PUT /api/auth/profile/links принимает JSON с сайтом, Discord, пользовательскими ссылками и `visibility.github` /
+`PUT /api/auth/profile/links` принимает бинарный protobuf `UserProfileLinks` размером до 10 КиБ и возвращает тот же тип.
+Пример JSON ниже показывает декодированные поля сайта, Discord, пользовательских ссылок и `visibility.github` /
 `visibility.gitlab`. Оба флага по умолчанию выключены. URL GitHub и `providers` доступны только для чтения: ссылки
 строятся из текущих привязок, а GitLab должен соответствовать настроенному источнику авторизации. Настройки видимости
 доступны только владельцу. URL GitHub глобальной команды можно редактировать.

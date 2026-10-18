@@ -14,8 +14,10 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,16 +27,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/goccy/go-json"
+	"github.com/deepteams/webp"
+	"github.com/gen2brain/gav1d/avif"
+	"github.com/gen2brain/jxl"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/xogas/apng"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/service/publicationquota"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func avatarPNG(t *testing.T, width, height int) []byte {
@@ -54,34 +62,85 @@ func TestNormalizeAvatarRejectsContainersAndDimensions(t *testing.T) {
 	valid := avatarPNG(t, minAvatarDimension, minAvatarDimension)
 	avatar, err := normalizeAvatar(valid, "image/png", int64(config.DefaultAvatarMaxSizeBytes))
 	require.NoError(t, err)
-	require.Equal(t, "image/png", avatar.ContentType)
+	require.Equal(t, "image/webp", avatar.ContentType)
 	require.NotContains(t, string(avatar.Data), "PK\x03\x04")
-	_, err = png.Decode(bytes.NewReader(avatar.Data))
+	decodedWebp, err := webp.Decode(bytes.NewReader(avatar.Data))
 	require.NoError(t, err)
+	require.Equal(t, minAvatarDimension, decodedWebp.Bounds().Dx())
+	require.Equal(t, minAvatarDimension, decodedWebp.Bounds().Dy())
 
+	// Reject trailing garbage
 	_, err = normalizeAvatar(append(append([]byte(nil), valid...), []byte("PK\x03\x04archive")...),
 		"image/png", int64(config.DefaultAvatarMaxSizeBytes))
 	require.ErrorIs(t, err, errAvatarUnsafe)
+
+	// Reject mismatched declared format
 	_, err = normalizeAvatar(valid, "image/jpeg", int64(config.DefaultAvatarMaxSizeBytes))
 	require.ErrorIs(t, err, errAvatarType)
-	_, err = normalizeAvatar(avatarPNG(t, 256, 300), "image/png", int64(config.DefaultAvatarMaxSizeBytes))
-	require.ErrorIs(t, err, errAvatarDimensions)
-	_, err = normalizeAvatar(avatarPNG(t, 128, 128), "image/png", int64(config.DefaultAvatarMaxSizeBytes))
-	require.ErrorIs(t, err, errAvatarDimensions)
-	_, err = normalizeAvatar([]byte("GIF89a"), "image/gif", int64(config.DefaultAvatarMaxSizeBytes))
-	require.ErrorIs(t, err, errAvatarType)
 
+	// Non-square avatars are now supported
+	nonSquare, err := normalizeAvatar(avatarPNG(t, 256, 300), "image/png", int64(config.DefaultAvatarMaxSizeBytes))
+	require.NoError(t, err)
+	require.Equal(t, "image/webp", nonSquare.ContentType)
+
+	// Oversized avatars (> 1024x1024) are downscaled
+	oversized, err := normalizeAvatar(avatarPNG(t, 1200, 800), "image/png", int64(config.DefaultAvatarMaxSizeBytes))
+	require.NoError(t, err)
+	decOversized, err := webp.Decode(bytes.NewReader(oversized.Data))
+	require.NoError(t, err)
+	require.LessOrEqual(t, decOversized.Bounds().Dx(), 1024)
+	require.LessOrEqual(t, decOversized.Bounds().Dy(), 1024)
+
+	// Reject invalid/corrupted gif
+	_, err = normalizeAvatar([]byte("GIF89a"), "image/gif", int64(config.DefaultAvatarMaxSizeBytes))
+	require.ErrorIs(t, err, errAvatarUnsafe)
+
+	// Valid JPEG converts to WebP
 	jpegImage := image.NewRGBA(image.Rect(0, 0, minAvatarDimension, minAvatarDimension))
 	var jpegBytes bytes.Buffer
 	require.NoError(t, jpeg.Encode(&jpegBytes, jpegImage, &jpeg.Options{Quality: 85}))
 	jpegAvatar, err := normalizeAvatar(jpegBytes.Bytes(), "image/jpeg", int64(config.DefaultAvatarMaxSizeBytes))
 	require.NoError(t, err)
-	require.Equal(t, "image/jpeg", jpegAvatar.ContentType)
+	require.Equal(t, "image/webp", jpegAvatar.ContentType)
+
+	// Valid WebP is preserved
 	webpBytes, err := os.ReadFile(filepath.Join("testdata", "avatar.webp"))
 	require.NoError(t, err)
 	webpAvatar, err := normalizeAvatar(webpBytes, "image/webp", int64(config.DefaultAvatarMaxSizeBytes))
 	require.NoError(t, err)
-	require.Equal(t, "image/png", webpAvatar.ContentType)
+	require.Equal(t, "image/webp", webpAvatar.ContentType)
+
+	// Valid animated GIF converts to WebP
+	var gifBytes bytes.Buffer
+	g := &gif.GIF{
+		Image: []*image.Paletted{
+			image.NewPaletted(image.Rect(0, 0, 256, 256), color.Palette{color.White, color.Black}),
+			image.NewPaletted(image.Rect(0, 0, 256, 256), color.Palette{color.White, color.Black}),
+		},
+		Delay:     []int{10, 10},
+		LoopCount: 0,
+	}
+	require.NoError(t, gif.EncodeAll(&gifBytes, g))
+	gifAvatar, err := normalizeAvatar(gifBytes.Bytes(), "image/gif", int64(config.DefaultAvatarMaxSizeBytes))
+	require.NoError(t, err)
+	require.Equal(t, "image/webp", gifAvatar.ContentType)
+
+	// Reject dimension < 256
+	smallPng := avatarPNG(t, 200, 200)
+	_, err = normalizeAvatar(smallPng, "image/png", int64(config.DefaultAvatarMaxSizeBytes))
+	require.ErrorIs(t, err, errAvatarDimensions)
+
+	// Reject transparent avatar
+	transparentImg := image.NewNRGBA(image.Rect(0, 0, 256, 256))
+	for y := range 256 {
+		for x := range 256 {
+			transparentImg.SetNRGBA(x, y, color.NRGBA{R: 100, G: 100, B: 100, A: 200})
+		}
+	}
+	var transBuf bytes.Buffer
+	require.NoError(t, png.Encode(&transBuf, transparentImg))
+	_, err = normalizeAvatar(transBuf.Bytes(), "image/png", int64(config.DefaultAvatarMaxSizeBytes))
+	require.ErrorIs(t, err, errAvatarTransparent)
 }
 
 func TestAvatarUploadQuotaServingAndManualGitHubSync(t *testing.T) {
@@ -132,10 +191,12 @@ func TestAvatarUploadQuotaServingAndManualGitHubSync(t *testing.T) {
 	response, err := app.Test(request)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var uploadedProfile userProfileResponse
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&uploadedProfile))
-	assert.Contains(t, uploadedProfile.AvatarURL, "/api/users/alice/avatar?v=")
-	assert.Equal(t, config.DefaultAvatarMaxSizeBytes, uploadedProfile.AvatarMaxSizeBytes)
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	var uploadedProfile pb.UserProfileDto
+	require.NoError(t, proto.Unmarshal(body, &uploadedProfile))
+	assert.Contains(t, uploadedProfile.AvatarUrl, "/api/users/alice/avatar?v=")
+	assert.EqualValues(t, config.DefaultAvatarMaxSizeBytes, uploadedProfile.AvatarMaxSizeBytes)
 	require.NoError(t, response.Body.Close())
 	status, err := publicationquota.Status(state, core.PublicationQuotaSubject{
 		OwnerType: core.PublicationQuotaOwnerUser, OwnerKey: "alice",
@@ -151,7 +212,7 @@ func TestAvatarUploadQuotaServingAndManualGitHubSync(t *testing.T) {
 	getResponse, err := app.Test(getRequest)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, getResponse.StatusCode)
-	assert.Equal(t, "image/png", getResponse.Header.Get("Content-Type"))
+	assert.Equal(t, "image/webp", getResponse.Header.Get("Content-Type"))
 	assert.Equal(t, "nosniff", getResponse.Header.Get("X-Content-Type-Options"))
 	assert.Equal(t, "no-store", getResponse.Header.Get("Cache-Control"), "profile privacy changes must take effect even when the avatar hash is unchanged")
 	require.NoError(t, getResponse.Body.Close())
@@ -190,4 +251,81 @@ func TestAvatarUploadQuotaServingAndManualGitHubSync(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusBadRequest, response.StatusCode)
 	require.NoError(t, response.Body.Close())
+}
+
+func opaqueImage(width, height int) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, width, height))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i] = 120
+		img.Pix[i+1] = 150
+		img.Pix[i+2] = 200
+		img.Pix[i+3] = 255
+	}
+	return img
+}
+
+func TestAvatarFormatConversionAndCompressionTiers(t *testing.T) {
+	// 1. APNG -> WebP
+	ap := &apng.APNG{
+		Width: 256, Height: 256,
+		LoopCount: 0,
+		Frames: []apng.Frame{
+			{Image: opaqueImage(256, 256), DelayNum: 10, DelayDen: 100},
+			{Image: opaqueImage(256, 256), DelayNum: 10, DelayDen: 100},
+		},
+	}
+	var apngBuf bytes.Buffer
+	require.NoError(t, apng.Encode(ap, &apngBuf))
+	apngAvatar, err := processAvatarFull(apngBuf.Bytes(), "image/apng", "webp", 1247805)
+	require.NoError(t, err)
+	require.Equal(t, "image/webp", apngAvatar.ContentType)
+
+	// 2. AVIF -> WebP
+	var avifBuf bytes.Buffer
+	img := opaqueImage(256, 256)
+	require.NoError(t, avif.Encode(&avifBuf, img, avif.EncodeOptions{Quality: 50}))
+	avifAvatar, err := processAvatarFull(avifBuf.Bytes(), "image/avif", "webp", 1247805)
+	require.NoError(t, err)
+	require.Equal(t, "image/webp", avifAvatar.ContentType)
+
+	// 3. JXL -> WebP
+	var jxlBuf bytes.Buffer
+	require.NoError(t, jxl.Encode(&jxlBuf, img, jxl.EncodeOptions{Quality: 50}))
+	jxlAvatar, err := processAvatarFull(jxlBuf.Bytes(), "image/jxl", "webp", 1247805)
+	require.NoError(t, err)
+	require.Equal(t, "image/webp", jxlAvatar.ContentType)
+
+	// 4. Target format switched to AVIF, JXL, APNG
+	toAvif, err := processAvatarFull(avifBuf.Bytes(), "image/avif", "avif", 1247805)
+	require.NoError(t, err)
+	require.Equal(t, "image/avif", toAvif.ContentType)
+
+	toJxl, err := processAvatarFull(avifBuf.Bytes(), "image/avif", "jxl", 1247805)
+	require.NoError(t, err)
+	require.Equal(t, "image/jxl", toJxl.ContentType)
+
+	toApng, err := processAvatarFull(avifBuf.Bytes(), "image/avif", "apng", 1247805)
+	require.NoError(t, err)
+	require.Equal(t, "image/png", toApng.ContentType)
+
+	// 5. WebP bypass when within limits
+	var webpBuf bytes.Buffer
+	require.NoError(t, webp.Encode(&webpBuf, img, &webp.Options{Quality: 80}))
+	origWebpBytes := webpBuf.Bytes()
+	bypassed, err := processAvatarFull(origWebpBytes, "image/webp", "webp", 1247805)
+	require.NoError(t, err)
+	require.Equal(t, "image/webp", bypassed.ContentType)
+	require.Equal(t, origWebpBytes, bypassed.Data)
+
+	// 6. WebP re-compressed when exceeding dimensions (> 1024)
+	bigImg := opaqueImage(1200, 1200)
+	var bigWebpBuf bytes.Buffer
+	require.NoError(t, webp.Encode(&bigWebpBuf, bigImg, &webp.Options{Quality: 80}))
+	recompressed, err := processAvatarFull(bigWebpBuf.Bytes(), "image/webp", "webp", 1247805)
+	require.NoError(t, err)
+	require.Equal(t, "image/webp", recompressed.ContentType)
+	decBig, err := webp.Decode(bytes.NewReader(recompressed.Data))
+	require.NoError(t, err)
+	require.LessOrEqual(t, decBig.Bounds().Dx(), 1024)
+	require.LessOrEqual(t, decBig.Bounds().Dy(), 1024)
 }

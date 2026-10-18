@@ -23,7 +23,7 @@ description: リポジトリ直接操作と制限付き再開可能アップロ�
 ### アップロード
 
 - **要求**: `PUT /{repo}/{path}`
-- **認証**: パスワード、または `repository:publish` を持つ API Token と現在の書き込み/ドメイン権限。
+- **認証**: `repository:publish` を持つ API トークンと現在の書き込み・ドメイン権限。Basic はアカウントのパスワードを拒否します。
 - Maven は検証済みドメイン下の有効な座標とメタデータのみ受理します。`files` は安全化した任意パスと
   上書きを許可します。
 
@@ -40,8 +40,11 @@ description: リポジトリ直接操作と制限付き再開可能アップロ�
 ### 初期化
 
 - **パス**: `POST /api/upload/chunked/`
-- **Content-Type**: `ChunkedUploadInitRequest` の `application/x-protobuf` / `application/json`。
+- **Content-Type**: バイナリの `ChunkedUploadInitRequest` を `application/x-protobuf` で送信します。JSON は受け付けません。
 - `purpose` は `storage` または `updater`。storage の `path` はリポジトリ名から始めます。
+
+以下は復号後のフィールド例であり、JSON リクエストではありません。成功時は `upload_id`、`chunk_size`、
+`chunk_count`、`purpose` を含むバイナリの `ChunkedUploadInitResponse` が返ります。
 
 ```json
 {
@@ -67,6 +70,9 @@ description: リポジトリ直接操作と制限付き再開可能アップロ�
 - **中止**: `DELETE /api/upload/chunked/{upload_id}`
 - 完了処理は 1 件だけ成功し、全 part と権限を再確認してリポジトリゲート経由で確定します。
 
+成功時はバイナリの `ChunkedUploadCompleteResponse` が返ります。以下は復号後のフィールド例です。
+中止時は `204 No Content` が返ります。
+
 ```json
 {
   "status": "created",
@@ -77,7 +83,10 @@ description: リポジトリ直接操作と制限付き再開可能アップロ�
 ```
 
 Maven で GPG が必須の場合、隔離中は `release_id` を含む `202 Accepted` になることがあります。
-`purpose=updater` の成功はリポジトリパスではなく `ready_to_restart` を返します。
+
+`purpose=updater` では、検証済み候補に対してリポジトリパスなしの `ready_to_restart` が返ります。実行ファイルの署名が
+欠落・無効・期限切れ、または現行バイナリと不一致の場合は `400` と `signature_verification_failed` を返して拒否します。
+状態は `GET /api/updater/status` で確認でき、詳細は [アップデータ API](./updater.md) を参照してください。
 
 ## 管理対象ネイティブリソース API
 
@@ -99,3 +108,17 @@ APK、apt、Conan、Conda/Conda native、rpm/yum の公開リソースを管理�
 RPM は設定した公開鍵による署名検証が必須です。Conan は `scripts/conan/sign.py` の署名マニフェストを必要とします。APT
 はリポジトリインデックスを署名し、Conda は追加の分離署名を要求しません。[リポジトリ設定](/docs/configuration/repositories)
 を参照してください。
+
+APT の送信時には制御用と本体用の TAR 全体、圧縮末尾、ar 内の項目境界を検証します。制御用は展開後 64 MiB、
+4,096 項目までで、制御ファイルは 1 MiB に制限します。本体は展開後 8 GiB、100,000 項目までです。本体の後にある
+有効な追加 ar 項目は引き続き利用できます。Conda の旧形式 bzip2 TAR も末尾まで検証します。`.conda` には形式 2 の
+`metadata.json`、情報用 TAR、本体 TAR が一つずつ必要です。ZIP の全項目を読み切り、検査値を確認します。
+ZIP 内は階層のない 16 項目まで、項目の総量は 8 GiB までです。情報用 TAR は 64 MiB、4,096 項目、本体と旧形式
+TAR は 8 GiB、100,000 項目に制限します。APK の署名用・制御用 gzip TAR 断片は独立したまま扱いますが、最後の
+本体には完全な TAR と正しい gzip 末尾が必要です。制御用は 64 MiB、4,096 項目、本体は 8 GiB、100,000 項目まで
+です。TAR の後にはゼロ埋めだけを許可し、隠れた連結 TAR は拒否します。これらの公開前検証は署名検証の代わりではありません。
+
+RPM の受け入れではメタデータのヘッダーだけでなく、制限付き CPIO ペイロード全体を読みます。`070701`、`070702`、`07070X` に対応し、
+省略形式のファイル番号とハードリンク、CPIO チェックサム、必須の `TRAILER!!!` または省略形式の終端を検証します。
+非圧縮、gzip、bzip2、XZ、旧 LZMA、Zstandard のペイロードは展開後 8 GiB、項目数 `100000` 以下です。辞書容量は 64 MiB 以下に制限します。
+終端後にはゼロ埋めだけを許可します。旧 LZMA にはチェックサムがなく、形式確認はネイティブ署名や元のペイロードのダイジェスト検証を置き換えません。

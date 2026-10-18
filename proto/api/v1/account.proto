@@ -1,0 +1,247 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+import "api/v1/system.proto";
+
+message AccessTokenIdentifier {
+  string type = 1;
+  int32 value = 2;
+}
+
+message AccountBan {
+  string reason = 1;
+  int64 created_at = 2;
+  optional int64 expires_at = 3;
+  string reason_code = 4;
+}
+
+message AccessTokenDto {
+  AccessTokenIdentifier identifier = 1;
+  string name = 2;
+  string created_at = 3;
+  string description = 4;
+  optional int64 expires_at = 5;
+  repeated string tokens = 6;
+  repeated string permissions = 7;
+  AccountBan ban = 8;
+  int64 deleted_at = 9;
+}
+
+message AccessTokenPermission {
+  string identifier = 1;
+  string shortcut = 2;
+}
+
+message RoutePermission {
+  string identifier = 1;
+  string shortcut = 2;
+}
+
+message Route {
+  string path = 1;
+  RoutePermission permission = 2;
+}
+
+message ProfileLinkVisibility {
+  bool github = 1;
+  bool gitlab = 2;
+}
+
+message ProviderProfileLink {
+  string name = 1;
+  string url = 2;
+}
+
+message UserProfileLinks {
+  string website = 1;
+  string github = 2;
+  string discord = 3;
+  string custom_name = 4;
+  string custom_url = 5;
+  repeated ProviderProfileLink providers = 6;
+  optional ProfileLinkVisibility visibility = 7;
+}
+
+message GitHubProfileStatus {
+  string github_login = 1;
+  int64 authorized_at = 2;
+  int32 principal_count = 3;
+  bool configured = 4;
+  bool linked = 5;
+  bool can_disconnect = 6;
+}
+
+message SuperTeamLimitStatus {
+  int32 create_limit = 1;
+  int32 join_limit = 2;
+  int32 created_count = 3;
+  int32 joined_count = 4;
+  bool create_limit_inherited = 5;
+  bool join_limit_inherited = 6;
+}
+
+message SuperTeamLimitOverrideRequest {
+  optional int32 create_limit = 1;
+  optional int32 join_limit = 2;
+}
+
+message UserProfileDto {
+  bool private = 1;
+  string user_id = 2;
+  string username = 3;
+  string nickname = 4;
+  string created_at = 5;
+  bool own_profile = 6;
+  bool private_details = 7;
+  bool administrator_view = 8;
+  int32 username_changes_remaining = 9;
+  int64 username_change_window_resets_at = 10;
+  int32 maven_domain_count = 11;
+  int32 cargo_package_count = 12;
+  int32 docker_image_count = 13;
+  int32 npm_package_count = 14;
+  UserProfileLinks links = 15;
+  string avatar_url = 16;
+  uint32 avatar_max_size_bytes = 17;
+  int64 deleted_at = 18;
+  GitHubProfileStatus github = 19;
+  SuperTeamLimitStatus super_team_limits = 20;
+  PublicationQuotaStatus publication_quota = 21;
+}
+
+message SessionDetails {
+  AccessTokenDto access_token = 1;
+  repeated AccessTokenPermission permissions = 2;
+  repeated Route routes = 3;
+  string session_token = 4;
+  UserProfileDto profile = 5;
+  string user_id = 6;
+  string locale = 7;
+  optional int64 unread_count = 8;
+}
+
+// SessionDto is a browser login session (not Basic/Bearer). Session secret is never exposed.
+message SessionDto {
+  string public_id = 1;
+  string username = 2;
+  string ip = 3;
+  string user_agent = 4;
+  // Unix milliseconds
+  int64 created_at = 5;
+  // Unix milliseconds — last activity used for idle timeout
+  int64 last_active = 6;
+  // Unix milliseconds — last_active + idle timeout (typically 7 days)
+  int64 expires_at = 7;
+  // True when this session is the one making the request
+  bool current = 8;
+  // Login method used to create this session (e.g. "password", "fido")
+  string login_method = 9;
+  repeated string recent_ips = 10;
+  string os = 11;
+  string os_version = 12;
+  string browser = 13;
+  string browser_version = 14;
+  string device_model = 15;
+  string architecture = 16;
+}
+
+message SessionList {
+  repeated SessionDto sessions = 1;
+  string next_cursor = 2;
+}
+
+message AccessTokenList {
+  repeated AccessTokenDto tokens = 1;
+}
+
+message UserProfileLocaleResponse {
+  string user_id = 1;
+  string username = 2;
+  string locale = 3;
+}
+
+message UpdateUserProfileLocaleRequest {
+  string user_id = 1;
+  string locale = 2;
+}
+
+message FidoDeviceDto {
+  string id = 1;
+  string username = 2;
+  string name = 3;
+  int64 created_at = 4;
+}
+
+message FidoDeviceList {
+  repeated FidoDeviceDto devices = 1;
+}
+
+message AccountRetirementRequest {
+  string confirmation = 1;
+}
+
+message AccountRetirementPlan {
+  string username = 1;
+  bool eligible = 2;
+  bool protected_role = 3;
+  int32 super_team_owner_count = 4;
+  int32 maven_domain_owner_count = 5;
+  int32 package_owner_count = 6;
+  int32 pending_review_count = 7;
+}
+
+message UserProfilesResponse {
+  repeated UserProfileDto profiles = 1;
+}
+
+message UserSearchResponse {
+  repeated string users = 1;
+}
+
+message AccountBanStatus {
+  AccountBan ban = 1;
+  int32 ip_count = 2;
+  bool protected_role = 3;
+}
+
+message AccountBanRequest {
+  string reason_code = 1;
+  string reason = 2;
+  optional int64 expires_at = 3;
+  optional bool ban_ip = 4;
+}
+
+message AccountBanResponse {
+  AccountBan ban = 1;
+}
+
+message AccountRetirementStatus {
+  string username = 1;
+  int64 deleted_at = 2;
+  int64 email_release_at = 3;
+  optional int64 email_released_at = 4;
+  int64 audit_purge_at = 5;
+  optional int64 audit_purged_at = 6;
+}
+
+message AccountIPBansResponse {
+  repeated string ips = 1;
+}
+
+message BanAccountIPRequest {
+  string ip = 1;
+  string username = 2;
+}
+
+message UpdateUserProfileRequest {
+  optional string username = 1;
+  optional string nickname = 2;
+}
+
+message UpdateProfilePrivacyRequest {
+  string user_id = 1;
+  bool private = 2;
+}

@@ -19,9 +19,9 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
-	"renop/internal/utils"
 )
 
 func requireLifecycleScope(c fiber.Ctx, repository, packageName string) bool {
@@ -79,7 +79,7 @@ func handleDistTags(c fiber.Ctx, state *core.AppState, repo *config.Repository, 
 			return npmError(c, fiber.StatusBadRequest, "invalid dist-tag", "a dist-tag name is required")
 		}
 		var version string
-		if err := utils.ReadJSONLimited(c, &version, 1024); err != nil || !validNPMVersion(version) {
+		if err := httpx.ReadJSONLimited(c, &version, 1024); err != nil || !validNPMVersion(version) {
 			return npmError(c, fiber.StatusBadRequest, "invalid version", "dist-tag target must be an existing semantic version")
 		}
 		err = state.GetDB().SetNPMDistTag(repo.Name, packageName, tag, version,

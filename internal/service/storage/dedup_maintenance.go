@@ -21,9 +21,10 @@ import (
 	"strings"
 	"time"
 
-	"renop/internal/artifactstore"
 	"renop/internal/core"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/artifactstore"
+	"renop/internal/storage/index"
+	"renop/internal/storage/repositorygate"
 )
 
 // DeduplicateExisting runs as one cancellable scheduler callback. Directory
@@ -83,7 +84,15 @@ func DeduplicateExisting(ctx context.Context, state *core.AppState) {
 				unlock()
 				return context.Canceled
 			}
-			_, err = artifactstore.DefaultDisk.ReuseExisting(ctx, filename)
+			changed, err := artifactstore.DefaultDisk.ReuseExisting(ctx, filename)
+			if err == nil && changed && state.Inner.FileIndex != nil {
+				if updatedStat, statErr := os.Stat(filename); statErr == nil {
+					state.Inner.FileIndex.InsertFile(filepath.ToSlash(filename), index.FileInfo{
+						Size:    updatedStat.Size(),
+						ModTime: updatedStat.ModTime().UnixNano(),
+					})
+				}
+			}
 			unlock()
 			if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, context.Canceled) {
 				log.Printf("Artifact deduplication skipped %q: %v", filename, err)

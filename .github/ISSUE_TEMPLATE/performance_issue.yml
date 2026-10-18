@@ -1,0 +1,51 @@
+name: Performance or Resource Issue
+description: Report excessive memory usage, CPU contention, slow database queries, or transfer bottlenecks.
+title: "[Perf]: "
+labels: [ "performance" ]
+body:
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Mandatory Checks
+      description: You must confirm all three items before submitting this report.
+      options:
+        - label: "I did not generate this issue entirely with AI, and I personally measured and verified the data below."
+          required: true
+        - label: "I have confirmed this issue is valid and reproducible on a supported RenoP build."
+          required: true
+        - label: "I have searched existing open and closed issues and confirmed this has not already been reported."
+          required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: RenoP Version / Commit
+      description: Output of `renop --version` or commit SHA.
+      placeholder: "e.g. v2.1.0 (linux/amd64v4)"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Hardware, OS, Database, and Storage
+      description: CPU/RAM allocation, OS, database driver, cache backend (Memory/Redis/Valkey), and storage backend (Disk/S3).
+      placeholder: "e.g. 4 vCPU / 8 GiB RAM, Debian 13, PostgreSQL 17, Valkey 8, local NVMe"
+    validations:
+      required: true
+
+  - type: textarea
+    id: workload
+    attributes:
+      label: Workload & Reproduction
+      description: What operations, repository sizes, or concurrency levels trigger the slowdown or resource spike?
+    validations:
+      required: true
+
+  - type: textarea
+    id: measurements
+    attributes:
+      label: Observed Metrics / Profiles
+      description: Include concrete numbers (latency, RSS memory, CPU %, query timings, or pprof/trace output if available).
+    validations:
+      required: true

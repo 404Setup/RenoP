@@ -21,7 +21,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"

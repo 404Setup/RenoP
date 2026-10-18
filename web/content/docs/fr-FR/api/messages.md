@@ -7,9 +7,14 @@ description: Notifications, compteurs, actions de workflow et annonces administr
 
 # API du centre de messages
 
-Toutes les routes exigent une authentification. Les réponses utilisent protobuf par défaut et ne sont jamais mises en
+Toutes les routes exigent une authentification. Les réponses réussies utilisent le protobuf binaire et ne sont jamais
+mises en
 cache. Un API Token requiert `messages:read`; la composition exige aussi `admin:notifications` et le rôle
 administrateur.
+
+Les réponses réussies utilisent le protobuf binaire `application/x-protobuf`. Envoyez les annonces avec
+`SendNotificationRequest` binaire ; les exemples JSON ci-dessous représentent uniquement des champs décodés, pas le
+format réseau.
 
 ## Lister ou effacer les messages
 

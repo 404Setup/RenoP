@@ -1,3 +1,6 @@
+/*
+  Link: </css/style.css>; rel=preload; as=style, </js/main.js>; rel=modulepreload, </content/docs-index.json>; rel=prefetch; as=fetch
+
 /assets/i18n/*
   Content-Type: application/x-protobuf
   Content-Disposition: inline

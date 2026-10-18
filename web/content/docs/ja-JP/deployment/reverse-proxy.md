@@ -7,8 +7,8 @@ description: Nginx と Caddy による TLS 終端、ストリーミング転送�
 
 # リバースプロキシ
 
-本番環境では TLS 終端、ルーティング、ネットワーク保護のため RenoP を Nginx、Caddy、ロードバランサーの背後に配置します。
-大容量のアップロードやブロブをメモリやディスクに全量バッファせず、ストリーミング転送できる設定にしてください。
+リバースプロキシで HTTPS を終端し、RenoP に転送できます。以下の Nginx と Caddy の例はストリーム送信を保持します。転送された接続元
+IP のヘッダーは、設定したプロキシのアドレスだけを信頼してください。
 
 ## Nginx
 
@@ -26,7 +26,7 @@ server {
     ssl_certificate     /etc/ssl/certs/renop.example.com.crt;
     ssl_certificate_key /etc/ssl/private/renop.example.com.key;
 
-    # 大容量成果物のアップロードを許可
+    # Allow large artifact uploads
     client_max_body_size 0;
 
     location / {
@@ -38,7 +38,7 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # リアルタイムストリーミングのためバッファリングを無効化
+        # Disable buffering for real-time streaming
         proxy_request_buffering off;
         proxy_buffering off;
 
@@ -66,13 +66,14 @@ Caddy は TLS 証明書を自動管理します。`flush_interval -1` はスト�
 ### 自動設定
 
 RenoP の配置ディレクトリから自動構成コマンドを実行します。標準的な配置場所の Caddyfile を検出し、Caddy バイナリで
-新しいサイト定義を検証してから、両方の設定を不可分（トランザクション）に更新して Caddy を再読み込みします。`renop-settings.db` には公開
+新しいサイト定義を検証してから、両方の設定を不可分（トランザクション）に更新して Caddy を再読み込みします。
+`renop-settings.db` には公開
 ホスト名、ループバック待受設定、Caddy が管理する TLS 設定が同期されます。
 
 ```bash
 ./renop --install-caddy --hostname renop.example.com
 
-# 明示的なパス指定またはオフライン準備
+# Explicit paths or offline preparation
 ./renop --install-caddy --hostname renop.example.com \
   --caddyfile /etc/caddy/Caddyfile \
   --settings-db /opt/renop/renop-settings.db \
@@ -93,7 +94,7 @@ server:
   trusted_proxies:
     - "127.0.0.1"
     - "10.0.0.0/8"
-  cdn_ip_header: "X-Forwarded-For" # または Cloudflare の場合は "CF-Connecting-IP"
+  cdn_ip_header: "X-Forwarded-For" # or "CF-Connecting-IP" for Cloudflare
 ```
 
 直接の接続元が信頼されたプロキシでなければ、RenoP は転送元 IP ヘッダーを無視します。信頼する範囲を不必要に広げると、

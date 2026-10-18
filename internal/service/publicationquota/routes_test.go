@@ -12,21 +12,25 @@ package publicationquota
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/internal/httpx/protohttp"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func setupPublicationQuotaApp(t *testing.T) (*fiber.App, *core.AppState) {
@@ -45,7 +49,7 @@ func setupPublicationQuotaApp(t *testing.T) (*fiber.App, *core.AppState) {
 	state := core.NewAppState()
 	state.Inner.DB = db
 	state.Inner.Config.Store(config.DefaultConfig())
-	app := fiber.New(fiber.Config{JSONEncoder: json.Marshal, JSONDecoder: json.Unmarshal})
+	app := fiber.New()
 	app.Use(func(c fiber.Ctx) error {
 		username := c.Get("X-Test-User")
 		roles := []string{"base"}
@@ -62,17 +66,17 @@ func setupPublicationQuotaApp(t *testing.T) (*fiber.App, *core.AppState) {
 	return app, state
 }
 
-func quotaRequest(t *testing.T, app *fiber.App, method, path, username string, body any) *http.Response {
+func quotaRequest(t *testing.T, app *fiber.App, method, path, username string, body proto.Message) *http.Response {
 	t.Helper()
 	var encoded []byte
 	if body != nil {
 		var err error
-		encoded, err = json.MarshalOf(body)
+		encoded, err = proto.Marshal(body)
 		require.NoError(t, err)
 	}
 	request := httptest.NewRequest(method, path, bytes.NewReader(encoded))
 	if body != nil {
-		request.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		request.Header.Set(fiber.HeaderContentType, protohttp.ContentType)
 	}
 	if username != "" {
 		request.Header.Set("X-Test-User", username)
@@ -82,12 +86,14 @@ func quotaRequest(t *testing.T, app *fiber.App, method, path, username string, b
 	return response
 }
 
-func decodeQuotaStatus(t *testing.T, response *http.Response) core.PublicationQuotaStatus {
+func decodeQuotaStatus(t *testing.T, response *http.Response) *pb.PublicationQuotaStatus {
 	t.Helper()
 	defer response.Body.Close()
-	var status core.PublicationQuotaStatus
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&status))
-	return status
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	var status pb.PublicationQuotaStatus
+	require.NoError(t, proto.Unmarshal(body, &status))
+	return &status
 }
 
 func TestPublicationQuotaRoutesEnforceVisibilityAndAdministratorOverrides(t *testing.T) {
@@ -112,13 +118,24 @@ func TestPublicationQuotaRoutesEnforceVisibilityAndAdministratorOverrides(t *tes
 	assert.Equal(t, http.StatusForbidden, response.StatusCode)
 	response.Body.Close()
 
-	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/users/bob", "alice", map[string]any{
-		"file_limit": 10,
+	file10 := int64(10)
+	byte2048 := int64(2048)
+	pub3 := int64(3)
+	week := "week"
+	trueVal := true
+	falseVal := false
+	zero64 := int64(0)
+	day := "day"
+	lifetime := "lifetime"
+	year := "year"
+
+	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/users/bob", "alice", &pb.PublicationQuotaOverrideRequest{
+		FileLimit: &file10,
 	})
 	assert.Equal(t, http.StatusForbidden, response.StatusCode)
 	response.Body.Close()
-	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/users/bob", "admin", map[string]any{
-		"file_limit": 10, "byte_limit": 2048, "publication_limit": 3, "period": "week", "unlimited": true,
+	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/users/bob", "admin", &pb.PublicationQuotaOverrideRequest{
+		FileLimit: &file10, ByteLimit: &byte2048, PublicationLimit: &pub3, Period: &week, Unlimited: &trueVal,
 	})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	status = decodeQuotaStatus(t, response)
@@ -127,14 +144,14 @@ func TestPublicationQuotaRoutesEnforceVisibilityAndAdministratorOverrides(t *tes
 	assert.EqualValues(t, 10, status.FileLimit)
 	assert.Equal(t, "week", status.Period)
 
-	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/users/bob", "admin", map[string]any{})
+	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/users/bob", "admin", &pb.PublicationQuotaOverrideRequest{})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	status = decodeQuotaStatus(t, response)
 	assert.True(t, status.Inherited)
 	assert.False(t, status.Unlimited)
 
-	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/users/bob", "admin", map[string]any{
-		"period": "lifetime",
+	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/users/bob", "admin", &pb.PublicationQuotaOverrideRequest{
+		Period: &lifetime,
 	})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	status = decodeQuotaStatus(t, response)
@@ -143,16 +160,16 @@ func TestPublicationQuotaRoutesEnforceVisibilityAndAdministratorOverrides(t *tes
 	assert.Zero(t, status.PeriodEnd)
 	assert.False(t, status.Unlimited)
 
-	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/super-teams/platform", "admin", map[string]any{
-		"file_limit": 0, "byte_limit": 0, "publication_limit": 0, "period": "day", "unlimited": false,
+	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/super-teams/platform", "admin", &pb.PublicationQuotaOverrideRequest{
+		FileLimit: &zero64, ByteLimit: &zero64, PublicationLimit: &zero64, Period: &day, Unlimited: &falseVal,
 	})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	status = decodeQuotaStatus(t, response)
 	assert.Zero(t, status.FileLimit)
 	assert.Equal(t, "day", status.Period)
 
-	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/users/bob", "admin", map[string]any{
-		"period": "year",
+	response = quotaRequest(t, app, http.MethodPut, "/api/publication-quota/users/bob", "admin", &pb.PublicationQuotaOverrideRequest{
+		Period: &year,
 	})
 	assert.Equal(t, http.StatusBadRequest, response.StatusCode)
 	response.Body.Close()

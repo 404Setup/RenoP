@@ -20,7 +20,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 
 	"github.com/gofiber/fiber/v3"
 )

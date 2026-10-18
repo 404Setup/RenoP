@@ -16,7 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"renop/pkg/hex"
+	"strconv"
 	"strings"
+	"time"
 
 	"renop/internal/config"
 	"renop/internal/core"
@@ -29,6 +31,18 @@ func downloadStatisticID(event *core.DownloadStatisticDelta, userID string) stri
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{
 		identity, event.Repository, event.Format, event.Namespace, event.Package, event.Version,
+	}, "\x00")))
+	return hex.EncodeToString(sum[:])
+}
+
+func downloadStatisticDailyID(event *core.DownloadStatisticDelta, userID string, dayTS int64) string {
+	identity := userID
+	if identity == "" {
+		identity = "username:" + event.Username
+	}
+	sum := sha256.Sum256([]byte(strings.Join([]string{
+		identity, strconv.FormatInt(dayTS, 10),
+		event.Repository, event.Format, event.Namespace, event.Package, event.Version,
 	}, "\x00")))
 	return hex.EncodeToString(sum[:])
 }
@@ -70,38 +84,45 @@ func resolveDownloadStatisticNamespace(tx *Tx, event *core.DownloadStatisticDelt
 	return domain, nil
 }
 
-func incrementDownloadStatistic(tx *Tx, id, userID string, event *core.DownloadStatisticDelta) error {
+func upsertDownloadStatisticRow(tx *Tx, table string, dayTS *int64, id, userID string, event *core.DownloadStatisticDelta) error {
+	columns := "id, user_id, username, repository, format, namespace, package_name, version, download_count, download_bytes, updated_at"
+	placeholders := "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
 	insertArgs := []any{
 		id, userID, event.Username, event.Repository, event.Format, event.Namespace, event.Package,
 		event.Version, event.Count, event.Bytes, event.UpdatedAt,
 	}
-	switch tx.db.Dialect.Name() {
+	if dayTS != nil {
+		columns = "id, day_ts, user_id, username, repository, format, namespace, package_name, version, download_count, download_bytes, updated_at"
+		placeholders = "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
+		insertArgs = append([]any{id, *dayTS}, insertArgs[1:]...)
+	}
+
+	switch tx.DialectName() {
 	case "sqlite", "postgres":
-		_, err := tx.Exec(`INSERT INTO download_statistics
-			(id, user_id, username, repository, format, namespace, package_name, version,
-			download_count, download_bytes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		query := fmt.Sprintf(`INSERT INTO %s (%s) VALUES (%s)
 			ON CONFLICT(id) DO UPDATE SET username = excluded.username,
-			download_count = download_statistics.download_count + excluded.download_count,
-			download_bytes = download_statistics.download_bytes + excluded.download_bytes,
-			updated_at = CASE WHEN excluded.updated_at > download_statistics.updated_at
-				THEN excluded.updated_at ELSE download_statistics.updated_at END`, insertArgs...)
+			download_count = %s.download_count + excluded.download_count,
+			download_bytes = %s.download_bytes + excluded.download_bytes,
+			updated_at = CASE WHEN excluded.updated_at > %s.updated_at
+				THEN excluded.updated_at ELSE %s.updated_at END`,
+			table, columns, placeholders, table, table, table, table)
+		_, err := tx.Exec(query, insertArgs...)
 		return err
 	case "mysql":
-		_, err := tx.Exec(`INSERT INTO download_statistics
-			(id, user_id, username, repository, format, namespace, package_name, version,
-			download_count, download_bytes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		query := fmt.Sprintf(`INSERT INTO %s (%s) VALUES (%s)
 			ON DUPLICATE KEY UPDATE username = VALUES(username),
 			download_count = download_count + VALUES(download_count),
 			download_bytes = download_bytes + VALUES(download_bytes),
 			updated_at = CASE WHEN VALUES(updated_at) > updated_at THEN VALUES(updated_at) ELSE updated_at END`,
-			insertArgs...)
+			table, columns, placeholders)
+		_, err := tx.Exec(query, insertArgs...)
 		return err
 	}
 
 	update := func() (int64, error) {
-		result, err := tx.Exec(`UPDATE download_statistics SET username = ?,
+		result, err := tx.Exec(fmt.Sprintf(`UPDATE %s SET username = ?,
 			download_count = download_count + ?, download_bytes = download_bytes + ?,
-			updated_at = CASE WHEN ? > updated_at THEN ? ELSE updated_at END WHERE id = ?`,
+			updated_at = CASE WHEN ? > updated_at THEN ? ELSE updated_at END WHERE id = ?`, table),
 			event.Username, event.Count, event.Bytes, event.UpdatedAt, event.UpdatedAt, id)
 		if err != nil {
 			return 0, err
@@ -115,10 +136,7 @@ func incrementDownloadStatistic(tx *Tx, id, userID string, event *core.DownloadS
 	if changed > 0 {
 		return nil
 	}
-	_, insertErr := tx.Exec(`INSERT INTO download_statistics
-		(id, user_id, username, repository, format, namespace, package_name, version,
-		download_count, download_bytes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		insertArgs...)
+	_, insertErr := tx.Exec(fmt.Sprintf(`INSERT INTO %s (%s) VALUES (%s)`, table, columns, placeholders), insertArgs...)
 	if insertErr == nil {
 		return nil
 	}
@@ -129,6 +147,14 @@ func incrementDownloadStatistic(tx *Tx, id, userID string, event *core.DownloadS
 	return errors.Join(insertErr, retryErr)
 }
 
+func incrementDownloadStatistic(tx *Tx, id, userID string, event *core.DownloadStatisticDelta) error {
+	return upsertDownloadStatisticRow(tx, "download_statistics", nil, id, userID, event)
+}
+
+func incrementDownloadStatisticDaily(tx *Tx, id string, dayTS int64, userID string, event *core.DownloadStatisticDelta) error {
+	return upsertDownloadStatisticRow(tx, "download_statistics_daily", &dayTS, id, userID, event)
+}
+
 // BatchIncrementDownloadStatistics persists a bounded in-memory counter batch atomically.
 func (db *DB) BatchIncrementDownloadStatistics(events []*core.DownloadStatisticDelta) error {
 	if db == nil || db.SQLDB == nil {
@@ -137,16 +163,26 @@ func (db *DB) BatchIncrementDownloadStatistics(events []*core.DownloadStatisticD
 	if len(events) == 0 {
 		return nil
 	}
+	db.statsWriteMu.Lock()
+	defer db.statsWriteMu.Unlock()
+
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin download-statistics batch: %w", err)
 	}
 	defer tx.Rollback()
+	if _, err := ensureDownloadStatisticsMigratedTx(tx, true); err != nil {
+		return fmt.Errorf("migrate legacy download statistics before batch: %w", err)
+	}
 	userIDs := make(map[string]string)
 	namespaces := make(map[string]string)
+	nowMs := time.Now().UnixMilli()
 	for _, event := range events {
 		if event == nil || event.Count <= 0 || event.Repository == "" || event.Format == "" {
 			continue
+		}
+		if event.UpdatedAt <= 0 {
+			event.UpdatedAt = nowMs
 		}
 		userID, known := userIDs[event.Username]
 		if !known {
@@ -171,6 +207,11 @@ func (db *DB) BatchIncrementDownloadStatistics(events []*core.DownloadStatisticD
 		if err := incrementDownloadStatistic(tx, downloadStatisticID(event, userID), userID, event); err != nil {
 			return fmt.Errorf("increment download statistics for %s: %w", event.Repository, err)
 		}
+		dayTS := core.UTCStartOfDayMillis(event.UpdatedAt)
+		dailyID := downloadStatisticDailyID(event, userID, dayTS)
+		if err := incrementDownloadStatisticDaily(tx, dailyID, dayTS, userID, event); err != nil {
+			return fmt.Errorf("increment daily download statistics for %s: %w", event.Repository, err)
+		}
 		if event.Format == config.RepositoryFormatDocker && event.Package != "" {
 			if _, err := tx.Exec(`UPDATE docker_images SET pull_count = pull_count + ?
 				WHERE repository = ? AND image_name = ?`, event.Count, event.Repository, event.Package); err != nil {
@@ -193,6 +234,9 @@ func (db *DB) ResetDownloadStatistics(repository string) error {
 	if repository == "" {
 		return errors.New("download-statistics repository is required")
 	}
+	db.statsWriteMu.Lock()
+	defer db.statsWriteMu.Unlock()
+
 	tx, err := db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin download-statistics reset: %w", err)
@@ -200,6 +244,9 @@ func (db *DB) ResetDownloadStatistics(repository string) error {
 	defer tx.Rollback()
 	if _, err := tx.Exec(`DELETE FROM download_statistics WHERE repository = ?`, repository); err != nil {
 		return fmt.Errorf("reset repository download statistics: %w", err)
+	}
+	if _, err := tx.Exec(`DELETE FROM download_statistics_daily WHERE repository = ?`, repository); err != nil {
+		return fmt.Errorf("reset daily repository download statistics: %w", err)
 	}
 	if _, err := tx.Exec(`UPDATE docker_images SET pull_count = 0 WHERE repository = ?`, repository); err != nil {
 		return fmt.Errorf("reset Docker pull counts: %w", err)

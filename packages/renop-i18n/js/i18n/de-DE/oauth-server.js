@@ -1,0 +1,66 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+export default Object.freeze({
+    "oauthServer.title": "OAuth-Anwendungen",
+    "oauthServer.name": "Anwendungsname",
+    "oauthServer.nameHint": "Anzeigename für autorisierende Benutzer (bis zu 144 Zeichen).",
+    "oauthServer.description": "Beschreibung",
+    "oauthServer.descriptionHint": "Kurze Beschreibung des Zwecks für die Überprüfung.",
+    "oauthServer.website": "Website der Anwendung (URL)",
+    "oauthServer.websiteHint": "Startseite oder Dokumentations-URL der Anwendung (HTTPS erforderlich).",
+    "oauthServer.privacy": "Datenschutzerklärung der Anwendung (URL)",
+    "oauthServer.privacyHint": "Datenschutzerklärung für autorisierende Benutzer (HTTPS erforderlich).",
+    "oauthServer.redirects": "Rückleitungsadressen (Redirect URIs)",
+    "oauthServer.redirectsHint": "Erlaubte Rückleitungs-URLs nach der Autorisierung, eine pro Zeile (max. 8). Keine Abfragen oder Fragmente.",
+    "oauthServer.publicClient": "Öffentlicher Client (kein Client-Geheimnis)",
+    "oauthServer.publicClientHint": "Für SPAs, mobile Apps oder CLIs ohne sichere Geheimnisspeicherung. Erzwingt PKCE (S256). Nachträglich nicht änderbar.",
+    "oauthServer.scope.profile": "Benutzername und Anzeigename freigeben",
+    "oauthServer.scope.email": "Bestätigte E-Mail-Adresse freigeben",
+    "oauthServer.submit": "Genehmigung beantragen",
+    "oauthServer.create": "Anwendung registrieren",
+    "oauthServer.edit": "Antrag bearbeiten",
+    "oauthServer.settings": "OAuth-Autorisierungsserver",
+    "oauthServer.enable": "OAuth-Autorisierungsserver aktivieren",
+    "oauthServer.settingsHint": "Drittanbieter-Anwendungen die Autorisierung mit RenoP-Konten erlauben.",
+    "oauthServer.issuerHint": "Öffentlicher Basis-Origin dieses Servers (z. B. https://renop.example.com). Muss HTTPS verwenden (HTTP für localhost erlaubt), ohne Pfad oder Abfrage. Leer lassen, um den aktuellen Ursprung zu verwenden.",
+    "oauthServer.issuer": "Aussteller-Basis-URL (Issuer URL)",
+    "oauthServer.review": "Anwendungsprüfung",
+    "oauthServer.empty": "Keine Anwendungen",
+    "oauthServer.grants": "Autorisierte Anwendungen",
+    "oauthServer.noGrants": "Keine aktiven Autorisierungen",
+    "oauthServer.pending": "Wartet auf Administratorgenehmigung",
+    "oauthServer.approved": "Genehmigt",
+    "oauthServer.disabled": "Deaktiviert",
+    "oauthServer.approve": "Genehmigen",
+    "oauthServer.reject": "Ablehnen",
+    "oauthServer.disable": "Deaktivieren",
+    "oauthServer.delete": "Löschen",
+    "oauthServer.rotate": "Client-Geheimnis erneuern",
+    "oauthServer.revoke": "Autorisierung widerrufen",
+    "oauthServer.secret": "Kopieren Sie dieses Client-Geheimnis jetzt. Es wird nur einmal angezeigt und darf nicht in Browser-Anwendungen gespeichert werden.",
+    "oauthServer.consent": "Diese Anwendung fordert die folgenden Informationen an. Die Genehmigung gewährt keinen Repository-Zugriff. Danach kehren Sie zur exakt angegebenen Adresse zurück.",
+    "oauthServer.allow": "Zulassen",
+    "oauthServer.deny": "Ablehnen",
+    "oauthServer.failed": "Der OAuth-Vorgang konnte nicht abgeschlossen werden. Laden Sie die Anfrage erneut und versuchen Sie es noch einmal.",
+    "oauthServer.subtitle": "OAuth 2.0-Anwendungen und -Autorisierungen registrieren und verwalten.",
+    "oauthServer.clientID": "Client-ID",
+    "oauthServer.clientSecret": "Client-Geheimnis",
+    "oauthServer.scopes": "Angeforderte Berechtigungen",
+    "oauthServer.scopesHint": "Berechtigungen, die vom Benutzer angefordert werden. Werden im Zustimmungsdialog abgefragt.",
+    "oauthServer.myApps": "Meine Anwendungen",
+    "oauthServer.allApps": "Alle Anwendungen",
+    "oauthServer.applicant": "Antragsteller",
+    "oauthServer.pendingUpdate": "Ausstehende Änderung",
+    "oauthServer.confidentialClient": "Vertraulicher Client",
+    "oauthServer.createdAt": "Erstellt",
+    "oauthServer.noPending": "Keine ausstehenden Anträge",
+    "oauthServer.noAllApps": "Keine registrierten Anwendungen auf diesem Server",
+});

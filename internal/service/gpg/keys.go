@@ -14,7 +14,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +24,7 @@ import (
 	"renop/pkg/hex"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -34,6 +34,8 @@ import (
 	"renop/internal/core"
 	"renop/internal/service/proxy/outbound"
 	"renop/internal/utils"
+	"renop/pkg/securenet"
+	"renop/pkg/securenet/hsts"
 )
 
 const (
@@ -52,6 +54,19 @@ var (
 	errKeyNotFound         = errors.New("GPG key was not found on configured key servers")
 	errAmbiguousKey        = errors.New("GPG key ID matches multiple public keys; use a full fingerprint")
 	keyFetchSemaphore      = make(chan struct{}, 8)
+)
+
+type keyServerClientKey struct {
+	proxyURL string
+	username string
+	password string
+}
+
+type pinnedKeyServerAddrsKey struct{}
+
+var (
+	keyServerClientsMu  sync.Mutex
+	keyServerClientsMap = make(map[keyServerClientKey]*http.Client)
 )
 
 func NormalizeKeyReference(value string) (string, error) {
@@ -264,7 +279,7 @@ func ValidatePublicSigningKeys(data []byte) error {
 
 func resolveKeyServerAddresses(ctx context.Context, parsed *url.URL) ([]string, error) {
 	host := parsed.Hostname()
-	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+	ips, err := securenet.LookupIP(ctx, host)
 	if err != nil || len(ips) == 0 {
 		return nil, errors.New("could not resolve GPG key server")
 	}
@@ -309,7 +324,7 @@ func dialPinnedAddresses(ctx context.Context, network string, addresses []string
 		return nil, errors.New("no public GPG key server address is available")
 	}
 	perAddressTimeout := max(pinnedDialTimeout/time.Duration(len(addresses)), 750*time.Millisecond)
-	dialer := &net.Dialer{Timeout: perAddressTimeout, KeepAlive: -1}
+	dialer := &net.Dialer{Timeout: perAddressTimeout, KeepAlive: 30 * time.Second}
 	errList := make([]error, 0, len(addresses))
 	for _, address := range addresses {
 		attemptCtx, cancel := context.WithTimeout(ctx, perAddressTimeout)
@@ -326,40 +341,58 @@ func dialPinnedAddresses(ctx context.Context, network string, addresses []string
 	return nil, errors.Join(errList...)
 }
 
-func makeKeyServerClient(ctx context.Context, parsed *url.URL, proxyConfig *config.OutboundProxy) (*http.Client, error) {
-	var addresses []string
-	if proxyConfig == nil {
-		var err error
-		addresses, err = resolveKeyServerAddresses(ctx, parsed)
-		if err != nil {
-			return nil, err
+func cachedKeyServerClient(proxyConfig *config.OutboundProxy) (*http.Client, error) {
+	var key keyServerClientKey
+	if proxyConfig != nil {
+		key = keyServerClientKey{
+			proxyURL: strings.TrimSpace(proxyConfig.URL),
+			username: proxyConfig.Username,
+			password: proxyConfig.Password,
 		}
 	}
+	keyServerClientsMu.Lock()
+	defer keyServerClientsMu.Unlock()
+	if client, ok := keyServerClientsMap[key]; ok {
+		return client, nil
+	}
+
 	transport := &http.Transport{
-		Proxy: nil,
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-		},
+		Proxy:                  nil,
+		TLSClientConfig:        utils.SecureTLSConfig(),
 		DisableCompression:     true,
-		DisableKeepAlives:      true,
+		DisableKeepAlives:      false,
+		MaxIdleConns:           8,
+		MaxIdleConnsPerHost:    2,
+		MaxConnsPerHost:        8,
+		IdleConnTimeout:        30 * time.Second,
 		TLSHandshakeTimeout:    4 * time.Second,
 		ResponseHeaderTimeout:  5 * time.Second,
 		MaxResponseHeaderBytes: 128 << 10,
 	}
 	if proxyConfig == nil {
-		transport.DialContext = func(dialCtx context.Context, network, _ string) (net.Conn, error) {
-			return dialPinnedAddresses(dialCtx, network, addresses)
-		}
+		transport.DialContext = hsts.WrapDialContext(func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+			if pinned, ok := dialCtx.Value(pinnedKeyServerAddrsKey{}).([]string); ok && len(pinned) > 0 {
+				return dialPinnedAddresses(dialCtx, network, pinned)
+			}
+			return securenet.DialContext(4*time.Second, 30*time.Second)(dialCtx, network, addr)
+		}, securenet.DefaultHSTSPolicy())
 	} else if err := outboundproxy.ConfigureTransport(transport, proxyConfig); err != nil {
 		return nil, err
 	}
-	return &http.Client{
+	securenet.HardenTransport(transport)
+
+	client := &http.Client{
 		Timeout:   keyFetchTimeout,
 		Transport: transport,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		CheckRedirect: securenet.WrapCheckRedirect(func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
-		},
-	}, nil
+		}),
+	}
+	if len(keyServerClientsMap) >= 16 {
+		clear(keyServerClientsMap)
+	}
+	keyServerClientsMap[key] = client
+	return client, nil
 }
 
 func fetchKeyFromServer(ctx context.Context, server, reference string, proxyConfig *config.OutboundProxy) (*core.GPGPublicKey, []string, error) {
@@ -374,12 +407,17 @@ func fetchKeyFromServer(ctx context.Context, server, reference string, proxyConf
 	if err != nil {
 		return nil, nil, err
 	}
-	client, err := makeKeyServerClient(ctx, base, proxyConfig)
+	reqCtx := ctx
+	if proxyConfig == nil {
+		addresses, err := resolveKeyServerAddresses(ctx, base)
+		if err != nil {
+			return nil, nil, err
+		}
+		reqCtx = context.WithValue(ctx, pinnedKeyServerAddrsKey{}, addresses)
+	}
+	client, err := cachedKeyServerClient(proxyConfig)
 	if err != nil {
 		return nil, nil, err
-	}
-	if transport, ok := client.Transport.(*http.Transport); ok {
-		defer transport.CloseIdleConnections()
 	}
 	lookup := *base
 	lookup.Path = "/pks/lookup"
@@ -389,13 +427,12 @@ func fetchKeyFromServer(ctx context.Context, server, reference string, proxyConf
 	query.Set("search", "0x"+reference)
 	lookup.RawQuery = query.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, lookup.String(), nil)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, lookup.String(), nil)
 	if err != nil {
 		return nil, nil, err
 	}
 	req.Header.Set("Accept", "application/pgp-keys, application/pgp, text/plain;q=0.8")
 	req.Header.Set("User-Agent", "RenoP-GPG-Key-Resolver/1")
-	req.Close = true
 
 	resp, err := client.Do(req)
 	if err != nil {

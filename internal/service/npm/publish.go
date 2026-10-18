@@ -11,14 +11,12 @@
 package npm
 
 import (
-	"archive/tar"
 	"bytes"
 	"crypto/sha1"
 	"crypto/sha512"
 	"errors"
 	"fmt"
 	"io"
-	"path"
 	"path/filepath"
 	"renop/pkg/hex"
 	"strings"
@@ -27,7 +25,7 @@ import (
 
 	"github.com/klauspost/compress/gzip"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
@@ -36,6 +34,7 @@ import (
 	"renop/internal/core"
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
+	"renop/internal/service/gpg"
 	"renop/internal/service/publicationquota"
 	"renop/internal/service/status"
 	"renop/internal/utils"
@@ -115,10 +114,11 @@ func publishVersion(document *publishDocument, packageName string) (string, map[
 	return "", nil, errors.New("npm package version is missing")
 }
 
-func tarballAttachment(document *publishDocument) (publishAttachment, error) {
+func tarballAttachment(document *publishDocument) (string, publishAttachment, error) {
 	if document == nil {
-		return publishAttachment{}, errors.New("npm tarball attachment is missing")
+		return "", publishAttachment{}, errors.New("npm tarball attachment is missing")
 	}
+	var selectedName string
 	var selected publishAttachment
 	found := false
 	for name, attachment := range document.Attachments {
@@ -126,19 +126,20 @@ func tarballAttachment(document *publishDocument) (publishAttachment, error) {
 			continue
 		}
 		if found {
-			return publishAttachment{}, errors.New("npm publish contains multiple tarballs")
+			return "", publishAttachment{}, errors.New("npm publish contains multiple tarballs")
 		}
 		if attachment.Length <= 0 || attachment.Length > maxTarballSize ||
 			len(attachment.Data) == 0 || len(attachment.Data) > maxPublishAttachmentData+8 {
-			return publishAttachment{}, errors.New("npm tarball exceeds the size limit")
+			return "", publishAttachment{}, errors.New("npm tarball exceeds the size limit")
 		}
+		selectedName = name
 		selected = attachment
 		found = true
 	}
 	if !found {
-		return publishAttachment{}, errors.New("npm tarball attachment is missing")
+		return "", publishAttachment{}, errors.New("npm tarball attachment is missing")
 	}
-	return selected, nil
+	return selectedName, selected, nil
 }
 
 func stageAttachment(staged StagedFile, attachment publishAttachment) (int64, string, string, error) {
@@ -171,52 +172,7 @@ func validateTarball(staged StagedFile, packageName, version string) error {
 		return errors.New("npm tarball is not valid gzip data")
 	}
 	defer gzipReader.Close()
-	tarReader := tar.NewReader(gzipReader)
-	fileCount := 0
-	var unpackedSize int64
-	manifestFound := false
-	for {
-		header, nextErr := tarReader.Next()
-		if errors.Is(nextErr, io.EOF) {
-			break
-		}
-		if nextErr != nil {
-			return errors.New("npm tarball is invalid")
-		}
-		fileCount++
-		if fileCount > maxTarballFiles || header.Size < 0 || header.Size > maxUnpackedTarballSize-unpackedSize {
-			return errors.New("npm tarball exceeds unpacked limits")
-		}
-		unpackedSize += header.Size
-		cleanName := path.Clean(strings.ReplaceAll(header.Name, `\`, "/"))
-		if cleanName == "." || strings.HasPrefix(cleanName, "/") || cleanName == ".." ||
-			strings.HasPrefix(cleanName, "../") || cleanName != "package" && !strings.HasPrefix(cleanName, "package/") {
-			return errors.New("npm tarball contains an unsafe path")
-		}
-		if cleanName != "package/package.json" || header.Typeflag != tar.TypeReg && header.Typeflag != tarTypeRegularAlt {
-			continue
-		}
-		if header.Size > maxPackageManifestSize {
-			return errors.New("npm package.json exceeds the size limit")
-		}
-		contents, readErr := io.ReadAll(io.LimitReader(tarReader, maxPackageManifestSize+1))
-		if readErr != nil || int64(len(contents)) != header.Size {
-			return errors.New("npm package.json is invalid")
-		}
-		var manifest npmTarballManifest
-		if err := json.UnmarshalOf(contents, &manifest); err != nil {
-			return errors.New("npm package.json is invalid")
-		}
-		normalizedName, valid := NormalizePackageName(manifest.Name)
-		if !valid || normalizedName != packageName || manifest.Version != version {
-			return errors.New("npm tarball package.json does not match the published package")
-		}
-		manifestFound = true
-	}
-	if !manifestFound {
-		return errors.New("npm tarball does not contain package/package.json")
-	}
-	return nil
+	return validateTarStream(gzipReader, packageName, version)
 }
 
 func manifestDescription(manifest map[string]any, fallback string) string {
@@ -333,7 +289,7 @@ func publish(c fiber.Ctx, state *core.AppState, repo *config.Repository, store S
 	if len(document.DistTags) == 0 {
 		document.DistTags = map[string]string{"latest": version}
 	}
-	attachment, err := tarballAttachment(document)
+	tgzName, attachment, err := tarballAttachment(document)
 	if err != nil {
 		return npmError(c, fiber.StatusBadRequest, "invalid tarball", err.Error())
 	}
@@ -376,6 +332,20 @@ func publish(c fiber.Ctx, state *core.AppState, repo *config.Repository, store S
 	if err := validateTarball(staged, packageName, version); err != nil {
 		return npmError(c, fiber.StatusBadRequest, "invalid tarball", err.Error())
 	}
+	verifiedGPG, ascBytes, signed, err := verifyNPMPublishSignature(c.Context(), state, repo, user.Username,
+		packageName, version, tarballPath, tgzName, manifest, staged, integrity, document)
+	if err != nil {
+		switch {
+		case errors.Is(err, errNPMSignatureRequired),
+			errors.Is(err, errNPMSignatureInvalid),
+			errors.Is(err, gpg.ErrSignatureInvalid),
+			errors.Is(err, gpg.ErrSigningKeyUnregistered):
+			return npmError(c, fiber.StatusForbidden, "ESIGNATURE", err.Error())
+		default:
+			return npmError(c, fiber.StatusInternalServerError, "signature verification failure",
+				"failed to verify npm package signature")
+		}
+	}
 	setCanonicalDist(manifest, "", repo.Name, packageName, version, tarballPath,
 		shasum, integrity, user.Username, size)
 	manifestJSON, err := json.MarshalOf(manifest)
@@ -390,7 +360,7 @@ func publish(c fiber.Ctx, state *core.AppState, repo *config.Repository, store S
 	versionMetadata := &core.NPMVersion{
 		Repository: repo.Name, Package: packageName, Version: version, ManifestJSON: string(manifestJSON),
 		Publisher: user.Username, TarballPath: tarballPath, Shasum: shasum, Integrity: integrity,
-		Size: size, Deprecated: manifestDeprecated(manifest), CreatedAt: now,
+		Size: size, Signed: signed, Deprecated: manifestDeprecated(manifest), CreatedAt: now,
 	}
 	reviewPolicy := repo.PublicationReviewPolicy()
 	reviewRequired := reviewPolicy == config.PublicationReviewEveryVersion
@@ -471,6 +441,19 @@ func publish(c fiber.Ctx, state *core.AppState, repo *config.Repository, store S
 		default:
 			return npmError(c, fiber.StatusInternalServerError, "metadata failure", "failed to record npm package metadata")
 		}
+	}
+	if len(ascBytes) > 0 {
+		if ascErr := writeStagedBytes(state, store, targetPath+".asc", ascBytes); ascErr != nil {
+			state.Inner.FailuresCount.Add(1)
+		}
+	}
+	if verifiedGPG != nil {
+		if sigErr := state.GetDB().SaveGPGSignature(verifiedGPG); sigErr != nil {
+			state.Inner.FailuresCount.Add(1)
+		}
+	}
+	if repo.PNPREnabled && !signed {
+		SchedulePNPRGeneration(state, store, repo.Name)
 	}
 	succeeded = true
 	logNPMAudit(c, state, audit.ActionNPMPublish,

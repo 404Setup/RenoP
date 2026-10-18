@@ -43,8 +43,8 @@ func encodeBlocks(dst, src []byte) int {
 		x := archsimd.LoadUint8x32(src)
 		hi := x.ReshapeToUint16s().ShiftAllRight(4).ReshapeToUint8s().And(mask)
 		lo := x.And(mask)
-		hi = table.PermuteOrZeroGrouped(hi.BitsToInt8())
-		lo = table.PermuteOrZeroGrouped(lo.BitsToInt8())
+		hi = table.LookupModOrZeroGrouped(hi.BitsToInt8())
+		lo = table.LookupModOrZeroGrouped(lo.BitsToInt8())
 		a, b := hi.InterleaveLoGrouped(lo), hi.InterleaveHiGrouped(lo)
 		// Interleaves operate within each 128-bit lane; restore byte order.
 		a.ConcatPermute128Scalars(0, 2, b).Store(dst)
@@ -56,8 +56,8 @@ func encodeBlocks(dst, src []byte) int {
 		x := archsimd.LoadUint8x16(src)
 		hi := x.ReshapeToUint16s().ShiftAllRight(4).ReshapeToUint8s().And(mask.GetLo())
 		lo := x.And(mask.GetLo())
-		hi = table.GetLo().PermuteOrZero(hi.BitsToInt8())
-		lo = table.GetLo().PermuteOrZero(lo.BitsToInt8())
+		hi = table.GetLo().LookupModOrZero(hi.BitsToInt8())
+		lo = table.GetLo().LookupModOrZero(lo.BitsToInt8())
 		hi.InterleaveLo(lo).Store(dst)
 		hi.InterleaveHi(lo).Store(dst[16:])
 		n += 16
@@ -90,7 +90,7 @@ func decodeBlocks(dst, src []byte) int {
 		}
 		values := digits.IfElse(isDigit, letters.Add(ten))
 		// Narrow by shuffling: SaturateToUint8 requires AVX-512, not AVX2.
-		packed := values.DotProductPairsSaturated(pairs).ToBits().ReshapeToUint8s().PermuteOrZeroGrouped(pack)
+		packed := values.DotProductPairsSaturated(pairs).ToBits().ReshapeToUint8s().LookupModOrZeroGrouped(pack)
 		packed.GetLo().ReshapeToUint64s().InterleaveLo(packed.GetHi().ReshapeToUint64s()).ReshapeToUint8s().Store(dst)
 		src, dst = src[32:], dst[16:]
 		n += 32

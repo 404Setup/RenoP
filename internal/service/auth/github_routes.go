@@ -18,13 +18,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -257,9 +256,6 @@ func finishGitHubOAuth(c fiber.Ctx, state *core.AppState, opChan chan<- token.To
 	if err != nil {
 		log.Printf("Failed to configure GitHub OAuth client: %v", err)
 		return oauthResultRedirect(c, record.ReturnTo, "exchange_failed")
-	}
-	if transport, transportOK := client.Transport.(*http.Transport); transportOK {
-		defer transport.CloseIdleConnections()
 	}
 	ctx, cancel := context.WithTimeout(c.Context(), 30*time.Second)
 	defer cancel()

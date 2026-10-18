@@ -1,0 +1,151 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+import "api/v1/account.proto";
+
+message ResourceLockDto {
+  string format = 1;
+  string repository = 2;
+  string name = 3;
+  string version = 4;
+  string source = 5;
+  string mode = 6;
+  string reason = 7;
+  string reason_text = 8;
+  int64 locked_at = 9;
+  bool inherited = 10;
+}
+
+message SuperTeamDto {
+  string prefix = 1;
+  string name = 2;
+  string description = 3;
+  UserProfileLinks links = 4;
+  string created_by = 5;
+  int32 role_level = 6;
+  int32 member_count = 7;
+  int64 created_at = 8;
+  int64 updated_at = 9;
+  repeated ResourceLockDto locks = 10;
+}
+
+message SuperTeamListResponse {
+  repeated SuperTeamDto teams = 1;
+  int64 total = 2;
+  int64 limit = 3;
+  int64 offset = 4;
+  bool administrator = 5;
+}
+
+message SuperTeamMemberDto {
+  string username = 1;
+  int32 level = 2;
+  bool visible = 3;
+  int64 added_at = 4;
+}
+
+message SuperTeamDetailsResponse {
+  SuperTeamDto team = 1;
+  repeated SuperTeamMemberDto members = 2;
+  bool moderator = 3;
+  bool administrator = 4;
+}
+
+message CreateSuperTeamRequest {
+  string prefix = 1;
+  string name = 2;
+  string description = 3;
+  UserProfileLinks links = 4;
+}
+
+message UpdateSuperTeamRequest {
+  string name = 1;
+  string description = 2;
+  UserProfileLinks links = 3;
+}
+
+message SuperTeamMembersRequest {
+  repeated string users = 1;
+  int32 level = 2;
+}
+
+message SuperTeamMemberLevelRequest {
+  int32 level = 1;
+}
+
+message SuperTeamMembershipVisibilityRequest {
+  bool visible = 1;
+}
+
+message SuperTeamResourceDto {
+  string format = 1;
+  string repository = 2;
+  string name = 3;
+  string description = 4;
+  bool archived = 5;
+}
+
+message SuperTeamResourcesResponse {
+  repeated SuperTeamResourceDto resources = 1;
+  int64 total = 2;
+  int64 limit = 3;
+  int64 offset = 4;
+}
+
+message SuperTeamEligibleTeamDto {
+  string prefix = 1;
+  string name = 2;
+  string description = 3;
+  int32 role_level = 4;
+  int32 member_count = 5;
+}
+
+message SuperTeamEligibleResponse {
+  repeated SuperTeamEligibleTeamDto teams = 1;
+  int64 total = 2;
+  int64 limit = 3;
+  int64 offset = 4;
+}
+
+message SuperTeamUserSearchResponse {
+  repeated string users = 1;
+}
+
+message ResourceLockRequest {
+  string name = 1;
+  string version = 2;
+  string mode = 3;
+  string reason = 4;
+  string reason_text = 5;
+}
+
+message UserSuperTeamMembershipDto {
+  string prefix = 1;
+  string name = 2;
+  string description = 3;
+  int32 level = 4;
+  bool visible = 5;
+}
+
+message UserSuperTeamsResponse {
+  repeated UserSuperTeamMembershipDto teams = 1;
+  int64 total = 2;
+  int64 limit = 3;
+  int64 offset = 4;
+}
+
+message UserPackageMembershipDto {
+  string format = 1;
+  string repository = 2;
+  string name = 3;
+  int32 permission_level = 4;
+  string description = 5;
+  bool archived = 6;
+}
+
+message UserPackageMembershipsResponse {
+  repeated UserPackageMembershipDto memberships = 1;
+}

@@ -16,7 +16,7 @@ import (
 	"io/fs"
 	"os"
 
-	"renop/internal/artifactstore"
+	"renop/internal/storage/artifactstore"
 )
 
 type diskBackend struct{}

@@ -4,3 +4,13 @@
 !container-bin/**
 !LICENSE
 !THIRD_PARTY_NOTICES.md
+license.zip
+.idea
+.pnpm-store
+*.exe
+*.db
+tmp/
+storage/
+node_modules/
+licenses/
+dist/

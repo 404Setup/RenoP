@@ -48,21 +48,10 @@ The default listener is `0.0.0.0:3000`. Follow the
 [production checklist](https://renop.pkg.one/docs/deployment/production-checklist) before exposing the instance.
 See [Quickstart](https://renop.pkg.one/docs/getting-started/quickstart) for repository setup.
 
-## Documentation
-
-| Topic           | Guides                                                                                                                                                                                                                                                                           |
-|-----------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Package clients | [Maven](https://renop.pkg.one/docs/guides/maven-client), [Cargo](https://renop.pkg.one/docs/guides/cargo-registry), [npm](https://renop.pkg.one/docs/guides/npm-registry), [Docker/OCI](https://renop.pkg.one/docs/guides/docker-registry)                                       |
-| Configuration   | [Overview](https://renop.pkg.one/docs/configuration/overview), [repositories](https://renop.pkg.one/docs/configuration/repositories), [databases](https://renop.pkg.one/docs/configuration/database)                                                                             |
-| Deployment      | [Containers](https://renop.pkg.one/docs/deployment/containers), [services](https://renop.pkg.one/docs/deployment/daemon), [reverse proxy](https://renop.pkg.one/docs/deployment/reverse-proxy), [backup and recovery](https://renop.pkg.one/docs/deployment/backup-and-recovery) |
-| Security        | [Security model](https://renop.pkg.one/docs/security/security-model), [tokens and keys](https://renop.pkg.one/docs/security/tokens-and-keys)                                                                                                                                     |
-| API             | [Reference](https://renop.pkg.one/api/README), [OpenAPI](https://renop.pkg.one/assets/openapi.yaml)                                                                                                                                                                              |
-| Support         | [Troubleshooting](https://renop.pkg.one/docs/guides/troubleshooting), [issues](https://github.com/404Setup/RenoP/issues)                                                                                                                                                         |
-
 ## Building from source
 
 Use the [Illium Go](https://github.com/404Setup/go/releases) matching [go.mod](go.mod), PowerShell 7, Node.js
-24+,
+26+,
 the pnpm version pinned in [package.json](package.json), `protoc`, and `protoc-gen-go`.
 
 ```powershell
@@ -72,9 +61,14 @@ pwsh ./build.ps1 c nb
 
 This generates protobuf bindings, builds the embedded frontend, and compiles an unpackaged binary for the current
 platform. Use `pwsh ./build.ps1 c` for a raw Brotli release package or `pwsh ./build.ps1` for all targets.
-See [AGENTS.md](AGENTS.md) for contribution and verification guidance.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution rules and [SECURITY.md](SECURITY.md) for vulnerability
+reporting.
 
 ## License
 
-[Mozilla Public License 2.0](LICENSE), incompatible with secondary licenses.
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency licenses.
+Source code and art assets are licensed under [MPL-2.0](LICENSE) ("Incompatible With Secondary Licenses"), except:
+
+- [`proto/`](proto/), [`pkg/pb/`](pkg/pb/), [`pkg/sdk/`](pkg/sdk/), [`packages/renop-proto/`](packages/renop-proto/), [`packages/renop-ts-sdk/`](packages/renop-ts-sdk/): [Apache-2.0](pkg/sdk/LICENSE)
+- [`pkg/base32/`](pkg/base32/LICENSE), [`pkg/hex/`](pkg/hex/LICENSE): BSD-3-Clause
+- [`web/`](web/) code: [LGPL-3.0-only](web/LICENSE) (UI code moved into [`packages/renop-ui/`](packages/renop-ui/) is relicensed under [MPL-2.0](LICENSE))
+- [`web/content/docs/`](web/content/docs/), [`web/assets/openapi.yaml`](web/assets/openapi.yaml): [CC-BY-SA-4.0](https://creativecommons.org/licenses/by-sa/4.0/)

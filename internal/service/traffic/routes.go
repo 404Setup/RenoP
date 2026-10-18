@@ -12,23 +12,24 @@ package traffic
 
 import (
 	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/auth"
-	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	renopPb "renop/pkg/pb"
+
+	renopPb "github.com/404Setup/RenoP/pkg/pb"
 )
 
 func writeTrafficStatus(c fiber.Ctx, status *renopPb.TrafficQuotaStatus) error {
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	if strings.Contains(c.Get(fiber.HeaderAccept), protohttp.ContentType) {
-		return protohttp.Write(c, status)
-	}
-	return c.JSON(status)
+	return protohttp.Write(c, status)
 }
 
 func isManagerUser(user *config.User) bool {
@@ -74,14 +75,8 @@ func putUserQuota(c fiber.Ctx, state *core.AppState) error {
 	}
 
 	var req renopPb.TrafficQuotaUserOverrideRequest
-	if strings.Contains(c.Get(fiber.HeaderContentType), protohttp.ContentType) {
-		if err := protohttp.Read(c, &req); err != nil {
-			return c.Status(fiber.StatusBadRequest).SendString("Invalid request payload")
-		}
-	} else {
-		if err := c.Bind().Body(&req); err != nil {
-			return c.Status(fiber.StatusBadRequest).SendString("Invalid request payload")
-		}
+	if err := protohttp.Read(c, &req); err != nil {
+		return c.Status(fiber.StatusBadRequest).SendString("Invalid request payload")
 	}
 
 	tm := GetManager(state)
@@ -102,7 +97,7 @@ func getIPQuota(c fiber.Ctx, state *core.AppState) error {
 	targetIP := strings.TrimSpace(c.Params("ip"))
 	if targetIP == "" {
 		cfg := state.Inner.Config.Load()
-		targetIP = utils.ExtractIP(c, &cfg.Server)
+		targetIP = httpx.ExtractIP(c, &cfg.Server)
 	}
 
 	tm := GetManager(state)
@@ -113,6 +108,46 @@ func getIPQuota(c fiber.Ctx, state *core.AppState) error {
 // SetupRoutes registers /api/traffic-quota endpoints.
 func SetupRoutes(router fiber.Router, state *core.AppState) {
 	group := router.Group("/traffic-quota")
+	group.Get("/logs", auth.RequireManager, func(c fiber.Ctx) error {
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		if !isManagerUser(auth.GetUser(c)) {
+			return fiber.ErrForbidden
+		}
+		if cardUser(c) == "" {
+			return fiber.ErrForbidden
+		}
+		manager := GetManager(state)
+		if manager.store() == nil {
+			return fiber.ErrServiceUnavailable
+		}
+		cursor := c.Query("cursor")
+		if len(cursor) > 64 {
+			return fiber.ErrBadRequest
+		}
+		records, err := manager.store().ListTrafficLogs(cursor, 100, time.Now().Add(-logRetention).UnixMilli())
+		if err != nil {
+			return fiber.ErrServiceUnavailable
+		}
+		result := &renopPb.TrafficLogList{}
+		for _, record := range records {
+			entry := &renopPb.TrafficDeductionLog{}
+			if err := proto.Unmarshal(record.Payload, entry); err != nil {
+				return err
+			}
+			result.Logs = append(result.Logs, entry)
+		}
+		if len(records) == 100 {
+			result.NextCursor = records[len(records)-1].ID
+		}
+		return protohttp.Write(c, result)
+	})
+	group.Get("/cards", func(c fiber.Ctx) error { return listResetCards(c, GetManager(state)) })
+	group.Post("/cards", func(c fiber.Ctx) error { return createResetCards(c, GetManager(state)) })
+	group.Post("/cards/claim", func(c fiber.Ctx) error { return claimResetCard(c, GetManager(state)) })
+	group.Post("/cards/:card/use", func(c fiber.Ctx) error { return useResetCard(c, GetManager(state)) })
+	group.Delete("/cards/:card", auth.RequireManager, func(c fiber.Ctx) error { return revokeResetCard(c, GetManager(state)) })
+	group.Post("/cards/:card/regenerate-key", auth.RequireManager, func(c fiber.Ctx) error { return regenerateResetCardKey(c, GetManager(state)) })
+	group.Post("/cards/:card/assign", auth.RequireManager, func(c fiber.Ctx) error { return assignResetCard(c, GetManager(state)) })
 	// Public / no auth required: returns IP quota if guest, or user quota if authenticated
 	group.Get("", func(c fiber.Ctx) error { return getOwnOrIPQuota(c, state) })
 	group.Get("/users/:username", func(c fiber.Ctx) error { return getUserQuota(c, state) })

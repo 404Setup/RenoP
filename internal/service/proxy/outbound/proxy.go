@@ -12,6 +12,7 @@
 package outboundproxy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -24,6 +25,7 @@ import (
 	xproxy "golang.org/x/net/proxy"
 
 	"renop/internal/config"
+	"renop/pkg/securenet"
 )
 
 const MaxProxies = 16
@@ -34,6 +36,18 @@ const (
 	// MirrorProxyInherit is the wire-level default for following global state.
 	MirrorProxyInherit = ""
 )
+
+type dialerAdapter struct {
+	dialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+func (d dialerAdapter) Dial(network, addr string) (net.Conn, error) {
+	return d.dialContext(context.Background(), network, addr)
+}
+
+func (d dialerAdapter) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return d.dialContext(ctx, network, addr)
+}
 
 func parse(proxyConfig *config.OutboundProxy) (*url.URL, error) {
 	if proxyConfig == nil {
@@ -166,7 +180,11 @@ func ResolveMirrorSelection(selection string, proxyConfig config.ProxyConfig) (*
 // ConfigureTransport routes a dedicated outbound HTTP transport through the
 // supplied proxy. It does not alter the mirror proxy transport or its cache.
 func ConfigureTransport(transport *http.Transport, proxyConfig *config.OutboundProxy) error {
-	if transport == nil || proxyConfig == nil {
+	if transport == nil {
+		return nil
+	}
+	if proxyConfig == nil {
+		securenet.HardenTransport(transport)
 		return nil
 	}
 	proxyURL, err := parse(proxyConfig)
@@ -179,14 +197,15 @@ func ConfigureTransport(transport *http.Transport, proxyConfig *config.OutboundP
 
 	switch proxyURL.Scheme {
 	case "http", "https":
-		transport.Proxy = http.ProxyURL(proxyURL)
-		transport.DialContext = (&net.Dialer{Timeout: 4 * time.Second, KeepAlive: -1}).DialContext
+		transport.Proxy = securenet.WrapProxyFunc(http.ProxyURL(proxyURL))
+		transport.DialContext = securenet.DialContext(4*time.Second, -1)
 	case "socks5":
 		var auth *xproxy.Auth
 		if proxyConfig.Username != "" || proxyConfig.Password != "" {
 			auth = &xproxy.Auth{User: proxyConfig.Username, Password: proxyConfig.Password}
 		}
-		dialer, err := xproxy.SOCKS5("tcp", proxyURL.Host, auth, &net.Dialer{Timeout: 4 * time.Second, KeepAlive: -1})
+		baseDialer := dialerAdapter{dialContext: securenet.DialContext(4*time.Second, -1)}
+		dialer, err := xproxy.SOCKS5("tcp", proxyURL.Host, auth, baseDialer)
 		if err != nil {
 			return fmt.Errorf("create SOCKS5 global proxy: %w", err)
 		}
@@ -195,7 +214,8 @@ func ConfigureTransport(transport *http.Transport, proxyConfig *config.OutboundP
 			return errors.New("SOCKS5 global proxy does not support cancellation")
 		}
 		transport.Proxy = nil
-		transport.DialContext = contextDialer.DialContext
+		transport.DialContext = securenet.WrapProxyDialContext(contextDialer.DialContext)
 	}
+	securenet.HardenTransport(transport)
 	return nil
 }

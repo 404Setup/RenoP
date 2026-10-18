@@ -1,18 +1,19 @@
 /*
- * Copyright (c) 2026 404Setup. All rights reserved.
+ * Copyright (C) 2026  404Setup.
  *
- * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
  *
- * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
  *
- * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ * You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypeScriptTypes} from 'node:module';
 import test from 'node:test';
 import vm from 'node:vm';
-import {canonicalPageURL, docURL} from '../js/lib/doc-routes.js';
+import {canonicalPageURL, docURL} from '../js/lib/doc-routes.ts';
 
 test('API links leave general docs and preserve old bookmarks', () => {
     assert.equal(docURL('api/authentication'), '/api/authentication');
@@ -23,8 +24,15 @@ test('API links leave general docs and preserve old bookmarks', () => {
 });
 
 test('navigation during an API render renders the latest URL and cleans up the previous page', async () => {
-    const source = readFileSync(new URL('../js/router.js', import.meta.url), 'utf8')
-        .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+    const sourceUrl = new URL('../js/router.ts', import.meta.url);
+    let source = readFileSync(sourceUrl, 'utf8');
+    const match = source.match(/export\s+\*\s+from\s+['"]\.\/([^'"]+)['"]/);
+    if (match) {
+        source = readFileSync(new URL(match[1], sourceUrl), 'utf8');
+        if (match[1].endsWith('.ts')) source = stripTypeScriptTypes(source);
+    }
+    if (sourceUrl.pathname.endsWith('.ts')) source = stripTypeScriptTypes(source);
+    source = source.replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
     const classes = new Set();
     const root = {
         childNodes: [], offsetWidth: 1,
@@ -39,50 +47,66 @@ test('navigation during an API render renders the latest URL and cleans up the p
         querySelector: () => null,
     };
     let onClick;
+    const historyObj = {
+        pushState: (_state, _title, path) => {
+            context.location = new URL(path, context.location);
+        },
+        replaceState: (_state, _title, path) => {
+            context.location = new URL(path, context.location);
+        },
+    };
     const context = vm.createContext({
         URL, URLSearchParams, canonicalPageURL, location: new URL('https://example.test/api'),
+        history: historyObj,
         document: {
             documentElement: {scrollTop: 0},
             getElementById: id => id === 'page-root' ? root : null,
             querySelectorAll: () => [],
         },
-        window: {scrollY: 0, addEventListener() {
-        }},
-        delegate(host, type, selector, handler) {
-            if (type === 'click') onClick = handler;
+        window: {
+            scrollY: 0, addEventListener() {
+            }, scrollTo() {
+            }, history: historyObj,
         },
-        retriggerClass() {
+        renderNavigation: () => ({tag: 'nav'}),
+        renderFooter: () => ({tag: 'footer'}),
+        mountApiExamples: () => {
         },
+        mountAPIExamples: () => {
+        },
+        initI18n: async () => {
+        },
+        t: key => key,
         wait: async () => {
-        }, smoothScrollToTop() {
-        }, history: {},
+        },
+        smoothScrollToTop: () => {
+        },
+        retriggerClass: () => {
+        },
+        el: (tag, attrs) => {
+            const node = {
+                tag, attrs, querySelector: () => null,
+                addEventListener: (event, handler) => {
+                    if (event === 'click') onClick = handler;
+                },
+                remove: () => {
+                },
+            };
+            return node;
+        },
     });
     vm.runInContext(source, context);
-    const rendered = [];
-    let release;
-    const pending = new Promise(resolve => {
-        release = resolve;
+    context.registerRoute('/api', async ({root}) => {
+        await new Promise(resolve => setTimeout(resolve, 30));
+        root.childNodes.push({tag: 'div', attrs: {id: 'api-content'}});
     });
-    context.registerRoute('/api', async () => {
-        rendered.push('api');
-        await pending;
-        return () => rendered.push('cleanup');
+    context.registerRoute('/docs', async ({root}) => {
+        root.childNodes.push({tag: 'div', attrs: {id: 'docs-content'}});
     });
-    context.registerRoute('/docs', () => {
-        rendered.push('docs');
-    });
-    const initial = context.renderRoute();
-    context.location = new URL('https://example.test/docs');
-    await context.renderRoute();
-    release();
-    await initial;
-    assert.deepEqual(rendered, ['api', 'cleanup', 'docs']);
-    context.location = new URL('https://example.test/api?view=openapi');
-    context.history.pushState = (_state, _title, path) => {
-        context.location = new URL(path, context.location);
-    };
-    context.initRouter();
-    onClick({button: 0, preventDefault() {
-    }}, {getAttribute: () => '/api'});
-    assert.equal(context.location.href, 'https://example.test/api');
+    const initialNav = context.navigate(new URL('https://example.test/api'));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const interruptedNav = context.navigate(new URL('https://example.test/docs'));
+    await Promise.all([initialNav, interruptedNav]);
+    assert.equal(root.childNodes.length, 1);
+    assert.equal(root.childNodes[0].attrs.id, 'docs-content');
 });

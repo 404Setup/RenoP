@@ -15,6 +15,7 @@ const (
 	ActionSystemLogDropped       = "SYSTEM_LOG_DROPPED"
 	ActionSystemHTTPError        = "SYSTEM_HTTP_ERROR"
 	ActionLogin                  = "LOGIN"
+	ActionAuthFailed             = "AUTH_FAILED"
 	ActionLogout                 = "LOGOUT"
 	ActionUpload                 = "UPLOAD"
 	ActionUploadQueuedGPG        = "UPLOAD_QUEUED_GPG"
@@ -131,6 +132,7 @@ const (
 func KnownActions() []string {
 	return []string{
 		ActionLogin,
+		ActionAuthFailed,
 		ActionLogout,
 		ActionUpload,
 		ActionUploadQueuedGPG,

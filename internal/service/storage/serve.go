@@ -21,6 +21,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/traffic"
 	"renop/internal/utils"
 )
@@ -58,6 +59,7 @@ func serveLocalFile(c fiber.Ctx, state *core.AppState, localFilePath, pathStr, c
 
 	c.Set(fiber.HeaderContentDisposition, contentDisposition)
 	setArtifactContentType(c, localFilePath)
+	SetChecksumHeaders(c, localFilePath, state)
 	c.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set("X-Frame-Options", "SAMEORIGIN")
@@ -78,7 +80,11 @@ func serveLocalFile(c fiber.Ctx, state *core.AppState, localFilePath, pathStr, c
 	tm := traffic.GetManager(state)
 	subject, _ := tm.ExtractSubject(c)
 	if reqRange := c.Get(fiber.HeaderRange); reqRange != "" && fileSize > 0 {
-		start, _, ok := utils.ParseRange(reqRange, uint64(fileSize))
+		start, _, ok := httpx.ParseRange(reqRange, uint64(fileSize))
+		if !ok {
+			c.Set(fiber.HeaderContentRange, "bytes */"+strconv.FormatInt(fileSize, 10))
+			return c.SendStatus(fiber.StatusRequestedRangeNotSatisfiable)
+		}
 		if ok && start > 0 && tm.IsBreakpointRevoked(subject, pathStr) {
 			c.Set(fiber.HeaderContentRange, "bytes */"+strconv.FormatInt(fileSize, 10))
 			return c.Status(fiber.StatusRequestedRangeNotSatisfiable).SendString("Breakpoint resumption not permitted. Please restart download from the beginning.")
@@ -92,7 +98,7 @@ func serveLocalFile(c fiber.Ctx, state *core.AppState, localFilePath, pathStr, c
 
 	requestedSize := fileSize
 	if reqRange := c.Get(fiber.HeaderRange); reqRange != "" && fileSize > 0 {
-		start, end, ok := utils.ParseRange(reqRange, uint64(fileSize))
+		start, end, ok := httpx.ParseRange(reqRange, uint64(fileSize))
 		if ok {
 			requestedSize = int64(end - start + 1)
 		}
@@ -120,7 +126,7 @@ func serveLocalFile(c fiber.Ctx, state *core.AppState, localFilePath, pathStr, c
 			}
 		}
 		if reqRange := c.Get(fiber.HeaderRange); reqRange != "" {
-			start, end, ok := utils.ParseRange(reqRange, uint64(fileSize))
+			start, end, ok := httpx.ParseRange(reqRange, uint64(fileSize))
 			if !ok {
 				c.Set(fiber.HeaderContentRange, "bytes */"+strconv.FormatInt(fileSize, 10))
 				return c.Status(fiber.StatusRequestedRangeNotSatisfiable).SendString("")
@@ -148,6 +154,7 @@ func serveLocalFile(c fiber.Ctx, state *core.AppState, localFilePath, pathStr, c
 						lmVal = *lastModifiedHeader
 					}
 					state.Inner.FileCache.Set(pathStr, encodeCacheEntry(etagVal, lmVal, data))
+					session.CompleteBuffered()
 					return c.Send(data)
 				}
 			}
@@ -175,6 +182,7 @@ func serveLocalFile(c fiber.Ctx, state *core.AppState, localFilePath, pathStr, c
 					lmVal = *lastModifiedHeader
 				}
 				state.Inner.FileCache.Set(pathStr, encodeCacheEntry(etagVal, lmVal, data))
+				session.CompleteBuffered()
 				return c.Send(data)
 			}
 		}
@@ -190,7 +198,7 @@ func serveLocalFile(c fiber.Ctx, state *core.AppState, localFilePath, pathStr, c
 		}
 	}
 	if reqRange := c.Get(fiber.HeaderRange); reqRange != "" && fileSize > 0 {
-		start, end, ok := utils.ParseRange(reqRange, uint64(fileSize))
+		start, end, ok := httpx.ParseRange(reqRange, uint64(fileSize))
 		if !ok {
 			_ = f.Close()
 			c.Set(fiber.HeaderContentRange, "bytes */"+strconv.FormatInt(fileSize, 10))

@@ -20,10 +20,11 @@ import (
 const MaxAccountBanReasonRunes = 512
 
 var (
-	ErrAccountBanned       = errors.New("account is banned")
-	ErrAccountBanInvalid   = errors.New("account ban is invalid")
-	ErrAccountBanProtected = errors.New("administrator or moderator account cannot be banned")
-	ErrAccountBanIPUnknown = errors.New("account has no recorded login IP addresses")
+	ErrAccountBanned         = errors.New("account is banned")
+	ErrAccountBanInvalid     = errors.New("account ban is invalid")
+	ErrAccountBanProtected   = errors.New("administrator or moderator account cannot be banned")
+	ErrAccountBanIPUnknown   = errors.New("account has no recorded login IP addresses")
+	ErrAccountBanIPProtected = errors.New("cannot ban protected local or CDN IP address")
 )
 
 // AccountBan is a durable administrator suspension. A nil ExpiresAt is permanent.

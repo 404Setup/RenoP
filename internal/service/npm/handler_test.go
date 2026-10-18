@@ -24,7 +24,7 @@ import (
 
 	"github.com/klauspost/compress/gzip"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
@@ -34,9 +34,9 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/service/index"
-	"renop/internal/testutil"
-	"renop/internal/testutil/tickettest"
+	"renop/internal/service/ticket/tickettest"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
 )
 
 type memoryStore struct {
@@ -131,6 +131,44 @@ func npmTestTarball(t *testing.T, packageName, version string) []byte {
 	require.NoError(t, tarWriter.Close())
 	require.NoError(t, gzipWriter.Close())
 	return buffer.Bytes()
+}
+
+func TestValidateTarballRequiresCompleteGzip(t *testing.T) {
+	valid := npmTestTarball(t, "demo", "1.0.0")
+	corrupt := bytes.Clone(valid)
+	corrupt[len(corrupt)-8] ^= 1
+	decompressed, err := gzip.NewReader(bytes.NewReader(valid))
+	require.NoError(t, err)
+	var padded bytes.Buffer
+	compressor := gzip.NewWriter(&padded)
+	_, err = io.Copy(compressor, decompressed)
+	require.NoError(t, err)
+	require.NoError(t, decompressed.Close())
+	_, err = compressor.Write(make([]byte, 64<<10))
+	require.NoError(t, err)
+	require.NoError(t, compressor.Close())
+	validStage := &memoryStagedFile{}
+	_, err = validStage.Write(padded.Bytes())
+	require.NoError(t, err)
+	require.NoError(t, validateTarball(validStage, "demo", "1.0.0"))
+	corruptPadding := bytes.Clone(padded.Bytes())
+	corruptPadding[len(corruptPadding)-8] ^= 1
+	for _, testCase := range []struct {
+		name    string
+		archive []byte
+	}{
+		{name: "checksum", archive: corrupt},
+		{name: "checksum after padding", archive: corruptPadding},
+		{name: "truncated trailer", archive: valid[:len(valid)-4]},
+		{name: "concatenated archive", archive: append(bytes.Clone(valid), valid...)},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			staged := &memoryStagedFile{}
+			_, err := staged.Write(testCase.archive)
+			require.NoError(t, err)
+			require.Error(t, validateTarball(staged, "demo", "1.0.0"), "accepted an incomplete or concatenated gzip archive")
+		})
+	}
 }
 
 func setupNPMTestApp(t *testing.T) (*fiber.App, *core.AppState, *memoryStore) {
@@ -493,6 +531,26 @@ func TestNPMPublishEnforcesPublicationQuotaBeforeStorageCommit(t *testing.T) {
 	defer response.Body.Close()
 	assert.Equal(t, fiber.StatusTooManyRequests, response.StatusCode)
 	assert.Equal(t, "publication_file_quota", response.Header.Get("X-Renop-Error-Code"))
+	corrupt := bytes.Clone(tarball)
+	corrupt[len(corrupt)-8] ^= 1
+	for _, archive := range [][]byte{corrupt, tarball[:len(tarball)-4], append(bytes.Clone(tarball), tarball...)} {
+		document["_attachments"] = map[string]any{"demo-1.0.0.tgz": map[string]any{
+			"length": len(archive), "data": base64.StdEncoding.EncodeToString(archive),
+		}}
+		body, err := json.MarshalOf(document)
+		require.NoError(t, err)
+		request := httptest.NewRequest(http.MethodPut, "http://registry.example/npm/demo", bytes.NewReader(body))
+		request.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		response, err := app.Test(request)
+		require.NoError(t, err)
+		assert.Equal(t, fiber.StatusBadRequest, response.StatusCode, "archive validation must precede quota admission")
+		require.NoError(t, response.Body.Close())
+	}
+	details, err := state.GetDB().GetNPMPackageDetails("npm", "demo", "alice")
+	require.NoError(t, err)
+	require.NotNil(t, details)
+	assert.Empty(t, details.Versions)
+	assert.Empty(t, details.DistTags)
 	store.mu.Lock()
 	assert.Empty(t, store.files)
 	store.mu.Unlock()

@@ -26,9 +26,10 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/auth"
 	"renop/internal/service/proxy"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
 )
 
@@ -54,8 +55,8 @@ var abbreviatedVersionFields = map[string]struct{}{
 }
 
 func npmError(c fiber.Ctx, status int, code, reason string) error {
-	if (status == fiber.StatusUnauthorized || status == fiber.StatusForbidden) && utils.HasUploadBody(c) {
-		utils.RejectUploadEarly(c)
+	if (status == fiber.StatusUnauthorized || status == fiber.StatusForbidden) && httpx.HasUploadBody(c) {
+		httpx.RejectUploadEarly(c)
 	}
 	c.Set(fiber.HeaderContentType, "application/json; charset=utf-8")
 	return c.Status(status).JSON(registryError{Error: code, Reason: reason})
@@ -80,7 +81,7 @@ func abbreviatedManifest(manifest map[string]any) map[string]any {
 	return filtered
 }
 
-func packument(details *core.NPMPackageDetails, baseURL string, abbreviated bool) (map[string]any, error) {
+func packument(details *core.NPMPackageDetails, repo *config.Repository, baseURL string, abbreviated, pnprClient bool) (map[string]any, error) {
 	if details == nil || details.Package == nil {
 		return nil, core.ErrNPMPackageNotFound
 	}
@@ -100,8 +101,21 @@ func packument(details *core.NPMPackageDetails, baseURL string, abbreviated bool
 		if err := json.UnmarshalOf([]byte(version.ManifestJSON), &manifest); err != nil {
 			return nil, fmt.Errorf("decode npm version %s: %w", version.Version, err)
 		}
-		setCanonicalDist(manifest, baseURL, pkg.Repository, pkg.Name, version.Version,
-			version.TarballPath, version.Shasum, version.Integrity, version.Publisher, version.Size)
+		if shouldServePNPR(repo, version, pnprClient) {
+			tarShasum := version.TarShasum
+			if tarShasum == "" {
+				tarShasum = version.Shasum
+			}
+			tarSize := version.TarSize
+			if tarSize <= 0 {
+				tarSize = version.Size
+			}
+			setCanonicalDist(manifest, baseURL, pkg.Repository, pkg.Name, version.Version,
+				canonicalPNPRTarballPath(pkg.Name, version.Version), tarShasum, version.TarIntegrity, version.Publisher, tarSize)
+		} else {
+			setCanonicalDist(manifest, baseURL, pkg.Repository, pkg.Name, version.Version,
+				version.TarballPath, version.Shasum, version.Integrity, version.Publisher, version.Size)
+		}
 		if version.Deprecated != "" {
 			manifest["deprecated"] = version.Deprecated
 		} else {
@@ -230,15 +244,21 @@ func servePackument(c fiber.Ctx, state *core.AppState, repo *config.Repository, 
 		return npmError(c, fiber.StatusServiceUnavailable, "metadata failure", "npm package access is unavailable")
 	}
 	abbreviated := strings.Contains(strings.ToLower(c.Get(fiber.HeaderAccept)), abbreviatedMetadataType)
-	document, err := packument(details, c.BaseURL(), abbreviated)
+	pnprClient := repo != nil && repo.PNPREnabled &&
+		isSupportedPNPRClient(c.Get(fiber.HeaderUserAgent), c.Get(fiber.HeaderAcceptEncoding))
+	document, err := packument(details, repo, c.BaseURL(), abbreviated, pnprClient)
 	if err != nil {
 		return npmError(c, fiber.StatusInternalServerError, "metadata failure", "failed to build npm package metadata")
 	}
-	etag := `"npm-` + revisionString(pkg) + `-` + fmt.Sprint(abbreviated) + `"`
+	etag := `"npm-` + revisionString(pkg) + `-` + fmt.Sprint(abbreviated) + `-` + fmt.Sprint(pnprClient) + `"`
 	modified := time.UnixMilli(pkg.UpdatedAt).UTC().Format(http.TimeFormat)
 	c.Set(fiber.HeaderETag, etag)
 	c.Set(fiber.HeaderLastModified, modified)
-	c.Set(fiber.HeaderVary, "Accept, Authorization, Cookie")
+	if repo != nil && repo.PNPREnabled {
+		c.Set(fiber.HeaderVary, "Accept, Accept-Encoding, Authorization, Cookie, User-Agent")
+	} else {
+		c.Set(fiber.HeaderVary, "Accept, Authorization, Cookie")
+	}
 	if pkg.Private || locked {
 		c.Set(fiber.HeaderCacheControl, "private, no-store")
 	} else {
@@ -337,8 +357,12 @@ func refreshMirroredPackument(ctx context.Context, state *core.AppState, repo *c
 			lastErr = errors.Join(lastErr, readErr, closeErr)
 			continue
 		}
+		var mirrorKeys map[string]string
+		if repo.RequireSignature {
+			mirrorKeys = fetchMirrorRegistryKeys(ctx, state, mirror)
+		}
 		pkg, versions, tags, parseErr := parseMirroredPackument(repo.Name, packageName, body,
-			mirror.Authorization != nil)
+			mirror.Authorization != nil, repo.RequireSignature, mirrorKeys)
 		if parseErr != nil {
 			lastErr = errors.Join(lastErr, parseErr)
 			continue
@@ -351,7 +375,8 @@ func refreshMirroredPackument(ctx context.Context, state *core.AppState, repo *c
 	return core.ErrNPMPackageNotFound
 }
 
-func parseMirroredPackument(repository, expectedName string, body []byte, authenticated bool) (
+func parseMirroredPackument(repository, expectedName string, body []byte, authenticated, requireSignature bool,
+	mirrorKeys map[string]string) (
 	*core.NPMPackage, []*core.NPMVersion, map[string]string, error,
 ) {
 	var document mirroredPackument
@@ -373,6 +398,7 @@ func parseMirroredPackument(repository, expectedName string, body []byte, authen
 	}
 	versions := make([]*core.NPMVersion, 0, len(document.Versions))
 	knownVersions := make(map[string]struct{}, len(document.Versions))
+	rejectedUnsigned := 0
 	for versionName, raw := range document.Versions {
 		if !validNPMVersion(versionName) || len(raw) == 0 || len(raw) > maxStoredManifestJSON {
 			continue
@@ -388,9 +414,23 @@ func parseMirroredPackument(repository, expectedName string, body []byte, authen
 			continue
 		}
 		dist, _ := manifest["dist"].(map[string]any)
+		upstreamTarball, _ := dist["tarball"].(string)
+		upstreamTarball = strings.TrimSpace(upstreamTarball)
 		shasum, _ := dist["shasum"].(string)
 		integrity, _ := dist["integrity"].(string)
 		deprecated, _ := manifest["deprecated"].(string)
+
+		signed, acceptable := verifyMirroredVersionSignature(packageName, versionName, manifest, mirrorKeys, requireSignature)
+		if !acceptable {
+			rejectedUnsigned++
+			continue
+		}
+
+		tarballLower := strings.ToLower(upstreamTarball)
+		upstreamIsPNPR := strings.HasSuffix(tarballLower, ".tar") ||
+			(strings.Contains(tarballLower, "@"+strings.ToLower(versionName)) && !strings.HasSuffix(tarballLower, ".tgz")) ||
+			(strings.TrimSpace(shasum) == "" && strings.HasPrefix(strings.TrimSpace(integrity), "sha512-"))
+
 		tarballPath := canonicalTarballPath(packageName, versionName)
 		setCanonicalDist(manifest, "", repository, packageName, versionName, tarballPath,
 			strings.ToLower(shasum), integrity, "mirror", 0)
@@ -402,15 +442,23 @@ func parseMirroredPackument(repository, expectedName string, body []byte, authen
 		if parsed, err := time.Parse(time.RFC3339Nano, document.Time[versionName]); err == nil {
 			publishedAt = parsed.UnixMilli()
 		}
+		tarIntegrity := ""
+		if upstreamIsPNPR {
+			tarIntegrity = integrity
+		}
 		versions = append(versions, &core.NPMVersion{
 			Repository: repository, Package: packageName, Version: versionName,
 			ManifestJSON: string(serialized), Publisher: "mirror", TarballPath: tarballPath,
-			Shasum: strings.ToLower(shasum), Integrity: integrity, Deprecated: deprecated,
-			Mirrored: true, CreatedAt: publishedAt,
+			Shasum: strings.ToLower(shasum), Integrity: integrity, TarIntegrity: tarIntegrity,
+			Signed: signed, UpstreamTarball: upstreamTarball, UpstreamIsPNPR: upstreamIsPNPR,
+			Deprecated: deprecated, Mirrored: true, CreatedAt: publishedAt,
 		})
 		knownVersions[versionName] = struct{}{}
 	}
 	if len(versions) == 0 {
+		if requireSignature && rejectedUnsigned > 0 {
+			return nil, nil, nil, errNPMSignatureRequired
+		}
 		return nil, nil, nil, errors.New("upstream npm packument contains no usable versions")
 	}
 	tags := make(map[string]string)

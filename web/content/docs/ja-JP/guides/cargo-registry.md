@@ -16,7 +16,7 @@ Index を実装しており、Git リポジトリ全体のクローンを行う�
 [registries.renop]
 index = "sparse+http://localhost:3000/crates/"
 
-# 任意: 既定の crates.io 上流を置き換える場合
+# Optional: replace default crates.io upstream
 # [source.crates-io]
 # replace-with = "renop"
 # [source.renop]
@@ -29,11 +29,12 @@ index = "sparse+http://localhost:3000/crates/"
 ## 認証
 
 専用の有効期限付き API トークンを作成します。初回の公開には通常 `repository:read`、`repository:publish`、
-`package:create` 権限を使用します。アーカイブや取り下げ（yank）には `package:lifecycle`、所有者管理には `team:manage` 権限を追加してください。
+`package:create` 権限を使用します。アーカイブや取り下げ（yank）には `package:lifecycle`、所有者管理には `team:manage`
+権限を追加してください。
 
 ```bash
 cargo login --registry renop
-# プロンプトが表示されたら RenoP のトークンを貼り付けます
+# Paste your RenoP token when prompted
 ```
 
 Cargo は認証情報を `~/.cargo/credentials.toml` に保存します。
@@ -72,13 +73,13 @@ cargo publish --registry renop
 ### 検索、取り下げ（yank）、復元（unyank）
 
 ```bash
-# crate の検索
+# Search crates
 cargo search --registry renop my-crate
 
-# 特定バージョンの取り下げ
+# Yank a version
 cargo yank --registry renop --version 0.1.0 my-crate
 
-# 取り下げの解除（復元）
+# Unyank
 cargo yank --registry renop --undo --version 0.1.0 my-crate
 ```
 

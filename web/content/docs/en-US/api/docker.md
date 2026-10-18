@@ -68,6 +68,26 @@ Manifest JSON is limited to 4 MiB. The same limit applies to local uploads, mirr
 objects; oversized content is rejected before parsing or caching.
 The declared SHA-256 digest must also match the exact JSON bytes before persistence or delivery.
 
+Manifests require `schemaVersion: 2`, a `config` descriptor and a `layers` array; indexes require a `manifests` array.
+Each descriptor requires a media type, a nonnegative byte size and a canonical SHA-256 digest. Empty arrays are valid,
+and unknown config or layer media types remain opaque. Optional `subject` descriptors use the same checks; OCI
+empty-config artifacts also require `artifactType`. Manifest-specific `Content-Type` values must agree with the body;
+charset parameters are supported. Invalid manifests are rejected before quota admission, storage or publication review.
+
+Referenced blobs must exist in both storage and the database, belong to the target image and match their declared byte
+sizes. Index children must already be published in that image; their stored JSON, media types, sizes and digests must
+agree. Nested references are checked with a maximum depth of 32 and a 64 MiB budget for unique manifest JSON. The same
+checks run again when approving a publication review. Missing content returns `MANIFEST_BLOB_UNKNOWN`; inconsistent
+metadata returns `MANIFEST_INVALID`, both with HTTP 400. A failed approval leaves the review pending. A valid `subject`
+may reference a manifest that has not yet been uploaded.
+Each validation admits at most 100,000 unique blob and manifest references.
+
+Blob mounts require live read permission for the source image and the credential's source read scope/targets. Docker
+bearer tokens must also grant source `pull`; a destination-only push grant cannot mount source data. API-token read
+authority is rechecked against current settings. A mount returns 201 only when the blob exists in destination storage
+with matching metadata. Across separate storage repositories, a missing destination blob returns 202 with a normal
+upload session instead of creating an unbacked reference. Source or destination storage inconsistencies fail closed.
+
 ---
 
 ## Blob Layer Operations

@@ -12,9 +12,11 @@ package database
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
-	"strconv"
 	"strings"
+
+	pkgdb "renop/pkg/db"
 )
 
 type PostgresDialect struct{}
@@ -24,113 +26,11 @@ func (d *PostgresDialect) Name() string {
 }
 
 func (d *PostgresDialect) Rebind(query string) string {
-	return RebindPostgres(query)
+	return pkgdb.RebindPostgres(query)
 }
 
-// RebindPostgres transforms '?' placeholders in a SQL query into positional '$1, $2, ...' placeholders,
-// safely ignoring '?' characters inside single-quoted string literals, double-quoted identifiers,
-// and SQL comments.
-func RebindPostgres(query string) string {
-	if strings.IndexByte(query, '?') == -1 {
-		return query
-	}
-
-	var b strings.Builder
-	b.Grow(len(query) + 16)
-
-	paramIdx := 1
-	inSingleQuote := false
-	inDoubleQuote := false
-	inLineComment := false
-	inBlockComment := false
-
-	for i := 0; i < len(query); i++ {
-		c := query[i]
-
-		if inLineComment {
-			b.WriteByte(c)
-			if c == '\n' {
-				inLineComment = false
-			}
-			continue
-		}
-
-		if inBlockComment {
-			b.WriteByte(c)
-			if c == '*' && i+1 < len(query) && query[i+1] == '/' {
-				b.WriteByte('/')
-				i++
-				inBlockComment = false
-			}
-			continue
-		}
-
-		if inSingleQuote {
-			b.WriteByte(c)
-			if c == '\'' {
-				if i+1 < len(query) && query[i+1] == '\'' {
-					b.WriteByte('\'')
-					i++
-				} else {
-					inSingleQuote = false
-				}
-			}
-			continue
-		}
-
-		if inDoubleQuote {
-			b.WriteByte(c)
-			if c == '"' {
-				if i+1 < len(query) && query[i+1] == '"' {
-					b.WriteByte('"')
-					i++
-				} else {
-					inDoubleQuote = false
-				}
-			}
-			continue
-		}
-
-		if c == '\'' {
-			inSingleQuote = true
-			b.WriteByte(c)
-			continue
-		}
-
-		if c == '"' {
-			inDoubleQuote = true
-			b.WriteByte(c)
-			continue
-		}
-
-		if c == '-' && i+1 < len(query) && query[i+1] == '-' {
-			inLineComment = true
-			b.WriteByte('-')
-			b.WriteByte('-')
-			i++
-			continue
-		}
-
-		if c == '/' && i+1 < len(query) && query[i+1] == '*' {
-			inBlockComment = true
-			b.WriteByte('/')
-			b.WriteByte('*')
-			i++
-			continue
-		}
-
-		if c == '?' {
-			b.WriteByte('$')
-			b.WriteString(strconv.Itoa(paramIdx))
-			paramIdx++
-			continue
-		}
-
-		b.WriteByte(c)
-	}
-
-	return b.String()
-}
+// RebindPostgres transforms '?' placeholders in a SQL query into positional '$1, $2, ...' placeholders.
+var RebindPostgres = pkgdb.RebindPostgres
 
 func (d *PostgresDialect) InitTables(db *sql.DB) error {
 	tokensTable := `
@@ -522,6 +422,12 @@ func (d *PostgresDialect) InitTables(db *sql.DB) error {
 	if err := initDownloadStatisticsTables(db); err != nil {
 		return err
 	}
+	if err := initNetworkTrafficTables(db); err != nil {
+		return err
+	}
+	if err := initStorageFileTables(db, d.Name()); err != nil {
+		return err
+	}
 	if err := initSuperTeamTables(db); err != nil {
 		return err
 	}
@@ -529,6 +435,9 @@ func (d *PostgresDialect) InitTables(db *sql.DB) error {
 		return err
 	}
 	if err := initTrafficQuotaTables(db); err != nil {
+		return err
+	}
+	if err := initIPQueryTables(db); err != nil {
 		return err
 	}
 	if err := initNativeResourceTables(db); err != nil {
@@ -550,6 +459,38 @@ func (d *PostgresDialect) InitTables(db *sql.DB) error {
 
 	if err := applySharedIndexMigrations(db); err != nil {
 		return err
+	}
+	return normalizePostgresIdentifiers(db)
+}
+
+func normalizePostgresIdentifiers(db *sql.DB) error {
+	rows, err := db.Query(`SELECT table_name, column_name FROM information_schema.columns
+		WHERE table_schema = current_schema() AND data_type = 'character' AND character_maximum_length = 36
+		AND table_name IN ('user_api_tokens', 'gpg_releases', 'user_messages', 'cargo_invitations',
+		'docker_invitations', 'super_team_invitations', 'publication_quota_reservations',
+		'review_tasks', 'review_task_files', 'review_task_payloads', 'maven_domain_invitations')`)
+	if err != nil {
+		return err
+	}
+	type identifierColumn struct{ table, column string }
+	var columns []identifierColumn
+	for rows.Next() {
+		var column identifierColumn
+		if err := rows.Scan(&column.table, &column.column); err != nil {
+			return errors.Join(err, rows.Close())
+		}
+		columns = append(columns, column)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, column := range columns {
+		tableName := `"` + strings.ReplaceAll(column.table, `"`, `""`) + `"`
+		columnName := `"` + strings.ReplaceAll(column.column, `"`, `""`) + `"`
+		if _, err := db.Exec(`ALTER TABLE ` + tableName + ` ALTER COLUMN ` + columnName +
+			` TYPE VARCHAR(36) USING rtrim(` + columnName + `::text)`); err != nil {
+			return fmt.Errorf("normalize PostgreSQL identifier %s.%s: %w", column.table, column.column, err)
+		}
 	}
 	return nil
 }

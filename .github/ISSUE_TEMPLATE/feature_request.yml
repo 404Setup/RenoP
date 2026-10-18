@@ -1,0 +1,57 @@
+name: Feature Request
+description: Propose a concrete capability, protocol enhancement, or operational improvement.
+title: "[Feature]: "
+labels: [ "enhancement" ]
+body:
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Mandatory Checks
+      description: You must confirm all three items before submitting this request.
+      options:
+        - label: "I did not generate this issue entirely with AI, and I personally wrote and verified this proposal."
+          required: true
+        - label: "I have confirmed this issue is valid and applies to the current RenoP codebase."
+          required: true
+        - label: "I have searched existing open and closed issues and confirmed this has not already been reported."
+          required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Target Area
+      options:
+        - Package Protocol / Client Compatibility
+        - Repository & Storage Management
+        - Authentication / Access Control / Quotas
+        - Database / Caching
+        - Web UI / Administration
+        - Deployment / CLI / Updater
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Operational Need
+      description: What concrete limitation or workflow friction are you hitting with RenoP today?
+      placeholder: "Describe the real-world use case and why existing settings or APIs cannot handle it."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: How should this work? Be specific about protocol behavior, permissions, configuration, or UI changes.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any workarounds or alternative designs you evaluated, and their tradeoffs.
+    validations:
+      required: false

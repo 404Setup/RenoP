@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/goccy/go-json"
@@ -31,10 +32,10 @@ import (
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/service/auth"
-	"renop/internal/service/index"
 	"renop/internal/service/statistics"
-	"renop/internal/testutil"
-	"renop/internal/testutil/tickettest"
+	"renop/internal/service/ticket/tickettest"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
 )
 
 type memoryDockerStore struct {
@@ -244,13 +245,30 @@ func createTestDockerImage(t *testing.T, state *core.AppState, repository, image
 	}
 }
 
+func dockerTestConfig(t *testing.T, state *core.AppState, store Store, repository, imageName string) Descriptor {
+	t.Helper()
+	contents := []byte("{}")
+	digest := CalculateDigest(contents)
+	upload := "config-fixture-" + imageName
+	staged, err := store.StageBlob(repository, upload)
+	require.NoError(t, err)
+	_, err = staged.Write(contents)
+	require.NoError(t, err)
+	require.NoError(t, staged.Close())
+	_, err = store.CommitBlob(state, repository, upload, digest)
+	require.NoError(t, err)
+	require.NoError(t, state.GetDB().RecordDockerBlob(repository, digest, int64(len(contents))))
+	require.NoError(t, state.GetDB().RecordDockerImageBlob(repository, imageName, digest))
+	return Descriptor{MediaType: MediaTypeDockerConfig, Size: int64(len(contents)), Digest: digest}
+}
+
 func TestDockerPermanentDeprecationKeepsPullAndBlocksPush(t *testing.T) {
 	app, state, genericStore := setupTestDockerApp(t)
 	store := genericStore.(*memoryDockerStore)
 	createTestDockerImage(t, state, "docker-local", "frozen", false)
 
 	tokenRequest := httptest.NewRequest(http.MethodGet,
-		"/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/frozen:pull,push", nil)
+		"/v2/token?service=example.com&scope=repository:docker-local/frozen:pull,push", nil)
 	tokenRequest.SetBasicAuth("admin", "admin-secret-token")
 	tokenResponse, err := app.Test(tokenRequest)
 	require.NoError(t, err)
@@ -292,7 +310,7 @@ func TestDockerReadLocksCoverDigestsAliasesAndSharedBlobOperations(t *testing.T)
 	}
 	blobBody := []byte("locked layer")
 	blob := CalculateDigest(blobBody)
-	manifestBody := []byte(fmt.Sprintf(`{"schemaVersion":2,"layers":[{"digest":%q,"size":12}]}`, blob))
+	manifestBody := []byte(fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":%q,"size":12},"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar+gzip","digest":%q,"size":12}]}`, blob, blob))
 	digest := CalculateDigest(manifestBody)
 	for _, image := range []string{"locked", "other"} {
 		require.NoError(t, db.PutDockerManifest(&core.DockerManifest{Repository: "docker-local", ImageName: image,
@@ -315,7 +333,7 @@ func TestDockerReadLocksCoverDigestsAliasesAndSharedBlobOperations(t *testing.T)
 		{http.MethodGet, "/v2/docker-local/other/blobs/" + blob, "", false, http.StatusOK},
 		{http.MethodDelete, "/v2/docker-local/other/blobs/" + blob, "", true, http.StatusLocked},
 		{http.MethodPost, "/v2/docker-local/other/blobs/uploads/?mount=" + blob + "&from=docker-local/locked", "", true, http.StatusNotFound},
-		{http.MethodPut, "/v2/docker-local/locked/manifests/latest", `{"schemaVersion":2}`, true, http.StatusLocked},
+		{http.MethodPut, "/v2/docker-local/locked/manifests/latest", string(manifestBody), true, http.StatusLocked},
 		{http.MethodDelete, "/v2/docker-local/locked/manifests/latest", "", true, http.StatusLocked},
 	} {
 		req := httptest.NewRequest(check.method, check.path, strings.NewReader(check.body))
@@ -386,11 +404,12 @@ func TestDockerRegistryLoginProbe(t *testing.T) {
 	for _, check := range []struct {
 		name, subject, audience string
 		ttl                     time.Duration
+		status                  int
 	}{
-		{"guest", "guest", "example.com", time.Hour},
-		{"missing account", "missing", "example.com", time.Hour},
-		{"wrong audience", "admin", "other.example", time.Hour},
-		{"expired", "admin", "example.com", -time.Hour},
+		{"guest", "guest", "example.com", time.Hour, http.StatusUnauthorized},
+		{"missing account", "missing", "example.com", time.Hour, http.StatusForbidden},
+		{"wrong audience", "admin", "other.example", time.Hour, http.StatusUnauthorized},
+		{"expired", "admin", "example.com", -time.Hour, http.StatusUnauthorized},
 	} {
 		invalid, err := GenerateDockerToken(state.GetDockerSecret(), check.subject, check.audience, nil, check.ttl)
 		require.NoError(t, err)
@@ -399,15 +418,18 @@ func TestDockerRegistryLoginProbe(t *testing.T) {
 		response, err = app.Test(request)
 		require.NoError(t, err)
 		require.NoError(t, response.Body.Close())
-		require.Equal(t, http.StatusUnauthorized, response.StatusCode, check.name)
+		require.Equal(t, check.status, response.StatusCode, check.name)
 	}
-	for _, invalid := range []string{suspended, grant.Token + "corrupt"} {
+	for _, check := range []struct {
+		token  string
+		status int
+	}{{suspended, http.StatusForbidden}, {grant.Token + "corrupt", http.StatusUnauthorized}} {
 		request = httptest.NewRequest(http.MethodGet, "/v2/", nil)
-		request.Header.Set("Authorization", "Bearer "+invalid)
+		request.Header.Set("Authorization", "Bearer "+check.token)
 		response, err = app.Test(request)
 		require.NoError(t, err)
 		require.NoError(t, response.Body.Close())
-		require.Equal(t, http.StatusUnauthorized, response.StatusCode)
+		require.Equal(t, check.status, response.StatusCode)
 	}
 }
 
@@ -424,7 +446,7 @@ func TestDockerRegistryFullLifecycle(t *testing.T) {
 		t.Fatalf("missing %s header", DockerHeaderVersion)
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/my-app:pull,push", nil)
+	req = httptest.NewRequest(http.MethodGet, "/v2/token?service=example.com&scope=repository:docker-local/my-app:pull,push", nil)
 	req.SetBasicAuth("admin", "admin-secret-token")
 	resp, err = app.Test(req)
 	if err != nil {
@@ -654,13 +676,14 @@ func TestDockerRegistryFullLifecycle(t *testing.T) {
 func TestDockerManifestEnforcesPublicationQuotaBeforeStorageCommit(t *testing.T) {
 	app, state, store := setupTestDockerApp(t)
 	createTestDockerImage(t, state, "docker-local", "quota-app", false)
+	configDescriptor := dockerTestConfig(t, state, store, "docker-local", "quota-app")
 	next := state.Inner.Config.Load().DeepCopy()
 	next.PublicationQuota = config.PublicationQuotaConfig{
 		FileLimit: 1, ByteLimit: 1 << 20, PublicationLimit: 10, Period: core.PublicationQuotaPeriodMonth,
 	}
 	state.Inner.Config.Store(next)
 	tokenRequest := httptest.NewRequest(http.MethodGet,
-		"/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/quota-app:pull,push", nil)
+		"/v2/token?service=example.com&scope=repository:docker-local/quota-app:pull,push", nil)
 	tokenRequest.SetBasicAuth("admin", "admin-secret-token")
 	tokenResponse, err := app.Test(tokenRequest)
 	if err != nil {
@@ -672,7 +695,8 @@ func TestDockerManifestEnforcesPublicationQuotaBeforeStorageCommit(t *testing.T)
 	}
 	_ = tokenResponse.Body.Close()
 
-	manifest := []byte(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","size":2,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"layers":[]}`)
+	manifest, marshalErr := json.MarshalOf(ManifestSchema2{SchemaVersion: 2, MediaType: MediaTypeOCIManifest1, Config: configDescriptor, Layers: []Descriptor{}})
+	require.NoError(t, marshalErr)
 	request := httptest.NewRequest(http.MethodPut, "/v2/docker-local/quota-app/manifests/latest", bytes.NewReader(manifest))
 	request.Header.Set(fiber.HeaderContentType, MediaTypeOCIManifest1)
 	request.Header.Set(fiber.HeaderAuthorization, "Bearer "+token.Token)
@@ -695,11 +719,12 @@ func TestDockerManifestEnforcesPublicationQuotaBeforeStorageCommit(t *testing.T)
 func TestDockerPublicationReviewDefersManifestAndTags(t *testing.T) {
 	app, state, store := setupTestDockerApp(t)
 	createTestDockerImage(t, state, "docker-local", "reviewed-app", false)
+	configDescriptor := dockerTestConfig(t, state, store, "docker-local", "reviewed-app")
 	repo := state.Inner.Config.Load().Maven.Repositories["docker-local"]
 	repo.PublicationReview = config.PublicationReviewEveryVersion
 
 	tokenRequest := httptest.NewRequest(http.MethodGet,
-		"/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/reviewed-app:pull,push", nil)
+		"/v2/token?service=example.com&scope=repository:docker-local/reviewed-app:pull,push", nil)
 	tokenRequest.SetBasicAuth("admin", "admin-secret-token")
 	tokenResponse, err := app.Test(tokenRequest)
 	if err != nil {
@@ -713,13 +738,11 @@ func TestDockerPublicationReviewDefersManifestAndTags(t *testing.T) {
 
 	publish := func(reference, marker string) *http.Response {
 		t.Helper()
-		manifest := []byte(fmt.Sprintf(`{
-			"schemaVersion":2,
-			"mediaType":%q,
-			"config":{},
-			"layers":[],
-			"annotations":{"test.marker":%q}
-		}`, MediaTypeDockerManifest2, marker))
+		manifest, err := json.MarshalOf(ManifestSchema2{
+			SchemaVersion: 2, MediaType: MediaTypeDockerManifest2,
+			Config: configDescriptor, Layers: []Descriptor{}, Annotations: map[string]string{"test.marker": marker},
+		})
+		require.NoError(t, err)
 		request := httptest.NewRequest(http.MethodPut,
 			"/v2/docker-local/reviewed-app/manifests/"+reference, bytes.NewReader(manifest))
 		request.Header.Set(fiber.HeaderContentType, MediaTypeDockerManifest2)
@@ -800,7 +823,7 @@ func TestDockerPublicationReviewDefersManifestAndTags(t *testing.T) {
 	missingManifestJSON := []byte(fmt.Sprintf(`{
 		"schemaVersion":2,
 		"mediaType":%q,
-		"config":{"digest":%q},
+		"config":{"mediaType":"application/vnd.docker.container.image.v1+json","size":2,"digest":%q},
 		"layers":[]
 	}`, MediaTypeDockerManifest2, missingDigest))
 	missingManifest, err := ParseManifest(missingManifestJSON, MediaTypeDockerManifest2)
@@ -844,7 +867,7 @@ func TestDockerRegistrySecurityAndErrors(t *testing.T) {
 		t.Fatalf("save Bob token: %v", err)
 	}
 	missingTokenReq := httptest.NewRequest(http.MethodGet,
-		"/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/not-created:pull,push", nil)
+		"/v2/token?service=example.com&scope=repository:docker-local/not-created:pull,push", nil)
 	missingTokenReq.SetBasicAuth("admin", "admin-secret-token")
 	missingTokenResp, err := app.Test(missingTokenReq)
 	if err != nil {
@@ -869,7 +892,7 @@ func TestDockerRegistrySecurityAndErrors(t *testing.T) {
 		t.Fatalf("missing-image push created metadata: image=%+v err=%v", missingImage, err)
 	}
 	privateTokenReq := httptest.NewRequest(http.MethodGet,
-		"/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/private-app:pull,push", nil)
+		"/v2/token?service=example.com&scope=repository:docker-local/private-app:pull,push", nil)
 	privateTokenReq.SetBasicAuth("admin", "admin-secret-token")
 	privateTokenResp, err := app.Test(privateTokenReq)
 	if err != nil {
@@ -890,7 +913,7 @@ func TestDockerRegistrySecurityAndErrors(t *testing.T) {
 	}
 
 	publicTokenReq := httptest.NewRequest(http.MethodGet,
-		"/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/test:pull", nil)
+		"/v2/token?service=example.com&scope=repository:docker-local/test:pull", nil)
 	publicTokenReq.SetBasicAuth("bob", "bob-secret-token")
 	publicTokenResp, err := app.Test(publicTokenReq)
 	if err != nil {
@@ -923,7 +946,7 @@ func TestDockerRegistrySecurityAndErrors(t *testing.T) {
 		t.Fatalf("grant private-image L0 access: %v", err)
 	}
 	privateReaderTokenReq := httptest.NewRequest(http.MethodGet,
-		"/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/private-app:pull", nil)
+		"/v2/token?service=example.com&scope=repository:docker-local/private-app:pull", nil)
 	privateReaderTokenReq.SetBasicAuth("bob", "bob-secret-token")
 	privateReaderTokenResp, err := app.Test(privateReaderTokenReq)
 	if err != nil {
@@ -954,7 +977,7 @@ func TestDockerRegistrySecurityAndErrors(t *testing.T) {
 		t.Fatalf("missing or invalid WWW-Authenticate challenge: %s", wwwAuth)
 	}
 
-	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/test:pull,push", nil)
+	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=example.com&scope=repository:docker-local/test:pull,push", nil)
 	tokenReq.SetBasicAuth("admin", "admin-secret-token")
 	tokenResp, _ := app.Test(tokenReq)
 	var tok TokenResponse
@@ -994,7 +1017,7 @@ func TestDockerMonolithicBlobUpload(t *testing.T) {
 	app, state, _ := setupTestDockerApp(t)
 	createTestDockerImage(t, state, "docker-local", "monolithic-app", false)
 
-	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/monolithic-app:pull,push", nil)
+	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=example.com&scope=repository:docker-local/monolithic-app:pull,push", nil)
 	tokenReq.SetBasicAuth("admin", "admin-secret-token")
 	tokenResp, _ := app.Test(tokenReq)
 	var tok TokenResponse
@@ -1037,7 +1060,7 @@ func TestDockerChunkedUploadRangeAndDiscard(t *testing.T) {
 	app, state, _ := setupTestDockerApp(t)
 	createTestDockerImage(t, state, "docker-local", "chunked-app", false)
 
-	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/chunked-app:pull,push", nil)
+	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=example.com&scope=repository:docker-local/chunked-app:pull,push", nil)
 	tokenReq.SetBasicAuth("admin", "admin-secret-token")
 	tokenResp, _ := app.Test(tokenReq)
 	var tok TokenResponse
@@ -1096,7 +1119,7 @@ func TestDockerCrossRepositoryBlobMount(t *testing.T) {
 	createTestDockerImage(t, state, "docker-local", "dest-app", false)
 
 	// Auth for source and dest
-	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/source-app:pull,push&scope=repository:docker-local/dest-app:pull,push", nil)
+	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=example.com&scope=repository:docker-local/source-app:pull,push&scope=repository:docker-local/dest-app:pull,push", nil)
 	tokenReq.SetBasicAuth("admin", "admin-secret-token")
 	tokenResp, _ := app.Test(tokenReq)
 	var tok TokenResponse
@@ -1142,7 +1165,7 @@ func TestDockerHeadRequestsAndDigests(t *testing.T) {
 	app, state, _ := setupTestDockerApp(t)
 	createTestDockerImage(t, state, "docker-local", "head-app", false)
 
-	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/head-app:pull,push", nil)
+	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=example.com&scope=repository:docker-local/head-app:pull,push", nil)
 	tokenReq.SetBasicAuth("admin", "admin-secret-token")
 	tokenResp, _ := app.Test(tokenReq)
 	var tok TokenResponse
@@ -1232,22 +1255,31 @@ func TestDockerHeadRequestsAndDigests(t *testing.T) {
 }
 
 func TestDockerCatalogAndTagsPagination(t *testing.T) {
-	app, state, _ := setupTestDockerApp(t)
+	app, state, store := setupTestDockerApp(t)
 	createTestDockerImage(t, state, "docker-local", "app-1", false)
 	createTestDockerImage(t, state, "docker-local", "app-2", false)
+	configDescriptor := dockerTestConfig(t, state, store, "docker-local", "app-1")
+	dockerTestConfig(t, state, store, "docker-local", "app-2")
 
-	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/app-1:pull,push&scope=repository:docker-local/app-2:pull,push", nil)
+	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=example.com&scope=repository:docker-local/app-1:pull,push&scope=repository:docker-local/app-2:pull,push", nil)
 	tokenReq.SetBasicAuth("admin", "admin-secret-token")
 	tokenResp, _ := app.Test(tokenReq)
 	var tok TokenResponse
 	_ = json.NewDecoder(tokenResp.Body).Decode(&tok)
 
 	pushManifest := func(img, tag string) {
-		payload := []byte(fmt.Sprintf(`{"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+", "tag": "%s"}`, tag))
+		payload, err := json.MarshalOf(ManifestSchema2{
+			SchemaVersion: 2, MediaType: MediaTypeDockerManifest2, Config: configDescriptor, Layers: []Descriptor{},
+			Annotations: map[string]string{"test.tag": tag},
+		})
+		require.NoError(t, err)
 		putReq := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/v2/docker-local/%s/manifests/%s", img, tag), bytes.NewReader(payload))
 		putReq.Header.Set("Authorization", "Bearer "+tok.Token)
 		putReq.Header.Set("Content-Type", MediaTypeDockerManifest2)
-		_, _ = app.Test(putReq)
+		response, err := app.Test(putReq)
+		require.NoError(t, err)
+		require.Equal(t, http.StatusCreated, response.StatusCode)
+		require.NoError(t, response.Body.Close())
 	}
 
 	pushManifest("app-1", "v1.0.0")
@@ -1291,16 +1323,21 @@ func TestDockerCatalogAndTagsPagination(t *testing.T) {
 }
 
 func TestDockerMultiTagSameManifestLifecycle(t *testing.T) {
-	app, state, _ := setupTestDockerApp(t)
+	app, state, store := setupTestDockerApp(t)
 	createTestDockerImage(t, state, "docker-local", "multi-tag-app", false)
+	configDescriptor := dockerTestConfig(t, state, store, "docker-local", "multi-tag-app")
 
-	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/multi-tag-app:pull,push", nil)
+	tokenReq := httptest.NewRequest(http.MethodGet, "/v2/token?service=example.com&scope=repository:docker-local/multi-tag-app:pull,push", nil)
 	tokenReq.SetBasicAuth("admin", "admin-secret-token")
 	tokenResp, _ := app.Test(tokenReq)
 	var tok TokenResponse
 	_ = json.NewDecoder(tokenResp.Body).Decode(&tok)
 
-	manifestData := []byte(`{"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+json", "unique": "test-data"}`)
+	manifestData, err := json.MarshalOf(ManifestSchema2{
+		SchemaVersion: 2, MediaType: MediaTypeDockerManifest2, Config: configDescriptor, Layers: []Descriptor{},
+		Annotations: map[string]string{"test.unique": "test-data"},
+	})
+	require.NoError(t, err)
 	manifestDigest := CalculateDigest(manifestData)
 
 	putReq1 := httptest.NewRequest(http.MethodPut, "/v2/docker-local/multi-tag-app/manifests/v1.0.0", bytes.NewReader(manifestData))
@@ -1360,4 +1397,182 @@ func TestReadManifestRequestRejectsKnownAndUnknownOversizedBodies(t *testing.T) 
 	if _, err := readManifestBody(bytes.NewReader(oversized), -1); !errors.Is(err, ErrManifestTooLarge) {
 		t.Fatalf("streamed oversized manifest error = %v", err)
 	}
+}
+
+type interleavedBlobBody struct {
+	store   *memoryDockerStore
+	payload []byte
+	prefix  int
+	read    int
+}
+
+func (body *interleavedBlobBody) Read(destination []byte) (int, error) {
+	stored := 0
+	for _, buffer := range body.store.staging {
+		stored += buffer.Len()
+	}
+	if stored < body.prefix+body.read {
+		return 0, errors.New("upload buffered another chunk before writing the previous chunk")
+	}
+	if body.read == len(body.payload) {
+		return 0, io.EOF
+	}
+	count := copy(destination[:min(len(destination), 4096)], body.payload[body.read:])
+	body.read += count
+	return count, nil
+}
+
+func TestDockerBlobUploadsConsumeStreamsIncrementally(t *testing.T) {
+	for _, method := range []string{http.MethodPost, http.MethodPatch, http.MethodPut} {
+		for _, contentLengthKnown := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/known_length=%t", method, contentLengthKnown), func(t *testing.T) {
+				_, state, _ := setupTestDockerApp(t)
+				createTestDockerImage(t, state, "docker-local", "streaming-app", false)
+				store := newMemoryDockerStore()
+				prefix := []byte(nil)
+				if method != http.MethodPost {
+					prefix = []byte("previous-chunk-")
+					staged, err := store.StageBlob("docker-local", "stream-upload")
+					require.NoError(t, err)
+					_, err = staged.Write(prefix)
+					require.NoError(t, err)
+					require.NoError(t, staged.Close())
+				}
+				payload := bytes.Repeat([]byte("streamed-layer"), 10000)
+				expected := append(append([]byte(nil), prefix...), payload...)
+				digest := CalculateDigest(expected)
+				body := &interleavedBlobBody{store: store, payload: payload, prefix: len(prefix)}
+				app := fiber.New()
+				app.Use(auth.AuthMiddleware(state))
+				app.Use(func(context fiber.Ctx) error {
+					length := -1
+					if contentLengthKnown {
+						length = len(payload)
+					}
+					context.Request().SetBodyStream(body, length)
+					return context.Next()
+				})
+				SetupDockerRoutes(app, state, store)
+				path := "/v2/docker-local/streaming-app/blobs/uploads/"
+				if method != http.MethodPost {
+					path += "stream-upload"
+				}
+				request := httptest.NewRequest(method, path+"?digest="+digest, nil)
+				request.SetBasicAuth("admin", "admin-secret-token")
+				response, err := app.Test(request)
+				require.NoError(t, err)
+				require.NoError(t, response.Body.Close())
+				if method == http.MethodPatch {
+					require.Equal(t, http.StatusAccepted, response.StatusCode)
+					require.Equal(t, expected, store.staging["docker-local/stream-upload"].Bytes())
+				} else {
+					require.Equal(t, http.StatusCreated, response.StatusCode)
+					require.Equal(t, expected, store.blobs["docker-local/"+digest])
+				}
+			})
+		}
+	}
+}
+
+type failedUploadStore struct {
+	Store
+	failure string
+}
+
+func (store failedUploadStore) StageBlob(repository, uploadUUID string) (StagedBlob, error) {
+	staged, err := store.Store.StageBlob(repository, uploadUUID)
+	return failedUploadBlob{StagedBlob: staged, failure: store.failure}, err
+}
+
+func (store failedUploadStore) GetStagedBlob(repository, uploadUUID string) (StagedBlob, error) {
+	staged, err := store.Store.GetStagedBlob(repository, uploadUUID)
+	return failedUploadBlob{StagedBlob: staged, failure: store.failure}, err
+}
+
+type failedUploadBlob struct {
+	StagedBlob
+	failure string
+}
+
+func (blob failedUploadBlob) Size() (int64, error) {
+	if blob.failure == "size" {
+		return 0, io.ErrClosedPipe
+	}
+	return blob.StagedBlob.Size()
+}
+
+func (blob failedUploadBlob) WriteAt(payload []byte, offset int64) (int, error) {
+	if blob.failure == "write" {
+		return 0, io.ErrClosedPipe
+	}
+	if blob.failure == "short_write" {
+		return len(payload) - 1, nil
+	}
+	return blob.StagedBlob.WriteAt(payload, offset)
+}
+
+func (blob failedUploadBlob) Close() error {
+	err := blob.StagedBlob.Close()
+	if blob.failure == "close" {
+		return errors.Join(err, io.ErrClosedPipe)
+	}
+	return err
+}
+
+func TestDockerBlobUploadFailuresDiscardPartialData(t *testing.T) {
+	_, state, _ := setupTestDockerApp(t)
+	createTestDockerImage(t, state, "docker-local", "failed-app", false)
+	for _, method := range []string{http.MethodPost, http.MethodPatch, http.MethodPut} {
+		for _, failure := range []string{"read", "write", "short_write", "size", "close"} {
+			t.Run(method+"/"+failure, func(t *testing.T) {
+				memory := newMemoryDockerStore()
+				store := failedUploadStore{Store: memory, failure: failure}
+				if method != http.MethodPost {
+					staged, err := memory.StageBlob("docker-local", "failed-upload")
+					require.NoError(t, err)
+					require.NoError(t, staged.Close())
+				}
+				payload := []byte("partial-upload")
+				app := fiber.New()
+				app.Use(auth.AuthMiddleware(state))
+				app.Use(func(context fiber.Ctx) error {
+					var reader io.Reader = bytes.NewReader(payload)
+					if failure == "read" {
+						reader = io.MultiReader(reader, iotest.ErrReader(io.ErrUnexpectedEOF))
+					}
+					context.Request().SetBodyStream(reader, -1)
+					return context.Next()
+				})
+				SetupDockerRoutes(app, state, store)
+				path := "/v2/docker-local/failed-app/blobs/uploads/"
+				if method != http.MethodPost {
+					path += "failed-upload"
+				}
+				request := httptest.NewRequest(method, path+"?digest="+CalculateDigest(payload), nil)
+				request.SetBasicAuth("admin", "admin-secret-token")
+				response, err := app.Test(request)
+				require.NoError(t, err)
+				require.NoError(t, response.Body.Close())
+				require.Equal(t, http.StatusInternalServerError, response.StatusCode)
+				require.Empty(t, memory.staging)
+				require.Empty(t, memory.blobs)
+			})
+		}
+	}
+}
+
+func TestDockerEmptyMonolithicBlobUpload(t *testing.T) {
+	app, state, store := setupTestDockerApp(t)
+	createTestDockerImage(t, state, "docker-local", "empty-app", false)
+	digest := CalculateDigest(nil)
+	request := httptest.NewRequest(http.MethodPost, "/v2/docker-local/empty-app/blobs/uploads/?digest="+digest, nil)
+	request.SetBasicAuth("admin", "admin-secret-token")
+	response, err := app.Test(request)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusCreated, response.StatusCode)
+	found, size, err := store.BlobExists("docker-local", digest)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Zero(t, size)
 }

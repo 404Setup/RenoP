@@ -1,0 +1,101 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+/* Git repository mirror specific styles (shell and presentation unified in protocol.css) */
+
+.git-repo-repository-view {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow-x: hidden;
+    will-change: height;
+}
+
+.git-repo-repository-view[hidden] {
+    display: none;
+}
+
+.git-repo-repository-view > * {
+    transition: opacity 0.16s ease;
+}
+
+.git-repo-repository-view.is-updating > * {
+    opacity: 0.72;
+}
+
+.git-repo-repository-view.is-entering > * {
+    animation: gitRepoSectionIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes gitRepoSectionIn {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .git-repo-repository-view.is-entering > * {
+        animation: none;
+    }
+}
+
+@media (max-width: 640px) {
+    .git-repo-repository-view {
+        padding: 0.75rem 0.25rem;
+        gap: 1.15rem;
+    }
+}
+
+.git-repo-target-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.35rem 0.75rem;
+    border-radius: 0.5rem;
+    background: var(--code-bg, rgba(0, 0, 0, 0.06));
+    border: 1px solid var(--border-color);
+    font-family: monospace;
+    font-size: 0.88rem;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.git-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    padding: 0.5rem 0;
+}
+
+.git-dialog-hint {
+    margin: 0;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    color: var(--text-muted, #a0aec0);
+}
+
+#git-repo-register-dialog .git-dialog-body,
+#git-repo-quota-dialog .git-dialog-body,
+#git-repo-lock-dialog .git-dialog-body {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+}

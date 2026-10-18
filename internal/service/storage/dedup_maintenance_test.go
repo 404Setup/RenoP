@@ -18,7 +18,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/repositorygate"
+	"renop/internal/storage/repositorygate"
 )
 
 func TestDedupMaintenanceSkipsBusyRepositoriesAndMutableMetadata(t *testing.T) {

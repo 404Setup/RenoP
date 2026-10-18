@@ -24,10 +24,11 @@ import (
 	"renop/pkg/id"
 
 	"renop/internal/core"
-	"renop/internal/repositorycapacity"
 	"renop/internal/service/docker"
-	"renop/internal/service/index"
 	"renop/internal/service/status"
+	"renop/internal/storage/index"
+	"renop/internal/storage/repositorycapacity"
+	"renop/internal/utils"
 )
 
 type dockerStore struct {
@@ -47,41 +48,72 @@ type dockerStagedBlob struct {
 var _ docker.Store = (*dockerStore)(nil)
 var _ docker.StagedBlob = (*dockerStagedBlob)(nil)
 
-func cleanDigestHash(digest string) string {
-	digest = strings.TrimSpace(digest)
-	if idx := strings.Index(digest, ":"); idx != -1 {
-		digest = digest[idx+1:]
+func cleanDigestHash(digest string) (string, error) {
+	hash := strings.TrimPrefix(strings.TrimSpace(digest), "sha256:")
+	if len(hash) != sha256.Size*2 {
+		return "", fs.ErrInvalid
 	}
-	return strings.ToLower(digest)
+	for _, character := range hash {
+		if character >= '0' && character <= '9' || character >= 'a' && character <= 'f' || character >= 'A' && character <= 'F' {
+			continue
+		}
+		return "", fs.ErrInvalid
+	}
+	return strings.ToLower(hash), nil
 }
 
-func (s *dockerStore) blobPath(repository, digest string) string {
-	hash := cleanDigestHash(digest)
-	return filepath.Join(s.storagePath, repository, "blobs", "sha256", hash)
+func (s *dockerStore) blobPath(repository, digest string) (string, error) {
+	if !utils.IsValidRepositoryName(repository) {
+		return "", fs.ErrInvalid
+	}
+	hash, err := cleanDigestHash(digest)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(s.storagePath, repository, "blobs", "sha256", hash), nil
 }
 
-func (s *dockerStore) stagingPath(repository, uploadUUID string) string {
-	return filepath.Join(s.storagePath, repository, ".renop.tmp.docker", uploadUUID)
+func (s *dockerStore) stagingPath(repository, uploadUUID string) (string, error) {
+	if !utils.IsValidRepositoryName(repository) || len(uploadUUID) > 128 || !utils.IsValidRepositoryName(uploadUUID) {
+		return "", core.ErrDockerBlobUploadNotFound
+	}
+	return filepath.Join(s.storagePath, repository, ".renop.tmp.docker", uploadUUID), nil
 }
 
-func (s *dockerStore) manifestPath(repository, imageName, digest string) string {
-	hash := cleanDigestHash(digest)
-	return filepath.Join(s.storagePath, repository, "manifests", filepath.FromSlash(imageName), hash)
+func (s *dockerStore) manifestPath(repository, imageName, digest string) (string, error) {
+	imagePath, valid := utils.SanitizePath(imageName)
+	if !utils.IsValidRepositoryName(repository) || !valid || imagePath != imageName {
+		return "", fs.ErrInvalid
+	}
+	hash, err := cleanDigestHash(digest)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(s.storagePath, repository, "manifests", filepath.FromSlash(imagePath), hash), nil
 }
 
 func (s *dockerStore) OpenBlob(repository, digest string) (io.ReadCloser, int64, bool, error) {
-	path := s.blobPath(repository, digest)
+	path, err := s.blobPath(repository, digest)
+	if err != nil {
+		return nil, 0, false, err
+	}
 	return backendFor(path).Open(path)
 }
 
 func (s *dockerStore) BlobExists(repository, digest string) (bool, int64, error) {
-	path := s.blobPath(repository, digest)
+	path, err := s.blobPath(repository, digest)
+	if err != nil {
+		return false, 0, err
+	}
 	size, found, err := backendFor(path).Stat(path)
 	return found, size, err
 }
 
 func (s *dockerStore) BlobFilePath(repository, digest string) (string, bool) {
-	path := s.blobPath(repository, digest)
+	path, err := s.blobPath(repository, digest)
+	if err != nil {
+		return "", false
+	}
 	if IsS3Enabled(path) {
 		return "", false
 	}
@@ -92,7 +124,10 @@ func (s *dockerStore) BlobFilePath(repository, digest string) (string, bool) {
 }
 
 func (s *dockerStore) StageBlob(repository, uploadUUID string) (docker.StagedBlob, error) {
-	tempPath := s.stagingPath(repository, uploadUUID)
+	tempPath, err := s.stagingPath(repository, uploadUUID)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(tempPath), 0755); err != nil {
 		return nil, err
 	}
@@ -104,8 +139,11 @@ func (s *dockerStore) StageBlob(repository, uploadUUID string) (docker.StagedBlo
 }
 
 func (s *dockerStore) GetStagedBlob(repository, uploadUUID string) (docker.StagedBlob, error) {
-	tempPath := s.stagingPath(repository, uploadUUID)
-	file, err := os.OpenFile(tempPath, os.O_CREATE|os.O_RDWR, 0600)
+	tempPath, err := s.stagingPath(repository, uploadUUID)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(tempPath, os.O_RDWR, 0600)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, core.ErrDockerBlobUploadNotFound
@@ -153,10 +191,14 @@ func (b *dockerStagedBlob) Discard() error {
 		return nil
 	}
 	closeErr := b.Close()
+	var removeErr error
 	if b.tempPath != "" {
-		_ = os.Remove(b.tempPath)
+		removeErr = os.Remove(b.tempPath)
+		if errors.Is(removeErr, fs.ErrNotExist) {
+			removeErr = nil
+		}
 	}
-	return closeErr
+	return errors.Join(closeErr, removeErr)
 }
 
 func (b *dockerStagedBlob) Digest() (string, error) {
@@ -164,7 +206,9 @@ func (b *dockerStagedBlob) Digest() (string, error) {
 		return "", fs.ErrClosed
 	}
 	if !b.closed && b.file != nil {
-		_ = b.file.Sync()
+		if err := b.file.Sync(); err != nil {
+			return "", err
+		}
 	}
 	f, err := os.Open(b.tempPath)
 	if err != nil {
@@ -188,8 +232,14 @@ func (s *dockerStore) CommitBlob(state *core.AppState, repository, uploadUUID, d
 			return 0, err
 		}
 	}
-	tempPath := s.stagingPath(repository, uploadUUID)
-	targetPath := s.blobPath(repository, digest)
+	tempPath, err := s.stagingPath(repository, uploadUUID)
+	if err != nil {
+		return 0, err
+	}
+	targetPath, err := s.blobPath(repository, digest)
+	if err != nil {
+		return 0, err
+	}
 
 	info, err := os.Stat(tempPath)
 	if err != nil {
@@ -238,7 +288,10 @@ func (s *dockerStore) CommitBlob(state *core.AppState, repository, uploadUUID, d
 }
 
 func (s *dockerStore) DeleteBlob(state *core.AppState, repository, digest string) error {
-	path := s.blobPath(repository, digest)
+	path, err := s.blobPath(repository, digest)
+	if err != nil {
+		return err
+	}
 	defer invalidateRepositoryCapacity(state, path)
 	if err := backendFor(path).Delete(path); err != nil {
 		return err
@@ -253,7 +306,10 @@ func (s *dockerStore) DeleteBlob(state *core.AppState, repository, digest string
 }
 
 func (s *dockerStore) OpenManifest(repository, imageName, digest string) ([]byte, bool, error) {
-	path := s.manifestPath(repository, imageName, digest)
+	path, err := s.manifestPath(repository, imageName, digest)
+	if err != nil {
+		return nil, false, err
+	}
 	reader, size, found, err := backendFor(path).Open(path)
 	if err != nil || !found {
 		return nil, false, err
@@ -293,7 +349,10 @@ func (s *dockerStore) PutManifest(state *core.AppState, repository, imageName, d
 	if docker.CalculateDigest(data) != strings.TrimSpace(digest) {
 		return docker.ErrManifestDigestMismatch
 	}
-	path := s.manifestPath(repository, imageName, digest)
+	path, err := s.manifestPath(repository, imageName, digest)
+	if err != nil {
+		return err
+	}
 	capacity, err := reserveRepositoryCapacity(state, repositorycapacity.Object{Path: path, Size: int64(len(data))})
 	if err != nil {
 		return err
@@ -324,7 +383,10 @@ func (s *dockerStore) PutManifest(state *core.AppState, repository, imageName, d
 }
 
 func (s *dockerStore) DeleteManifest(state *core.AppState, repository, imageName, digest string) error {
-	path := s.manifestPath(repository, imageName, digest)
+	path, err := s.manifestPath(repository, imageName, digest)
+	if err != nil {
+		return err
+	}
 	defer invalidateRepositoryCapacity(state, path)
 	if err := backendFor(path).Delete(path); err != nil {
 		return err

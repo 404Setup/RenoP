@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
@@ -134,7 +134,7 @@ func TestDockerBasicAuthHonorsPasswordLoginPolicy(t *testing.T) {
 	_, err = state.GetDB().SetPasswordLoginEnabled("admin", false, now+1)
 	require.NoError(t, err)
 
-	const tokenURL = "/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/policy-app:pull,push"
+	const tokenURL = "/v2/token?service=example.com&scope=repository:docker-local/policy-app:pull,push"
 	passwordRequest := httptest.NewRequest(http.MethodGet, tokenURL, nil)
 	passwordRequest.SetBasicAuth("admin", "account-password")
 	passwordResponse, err := app.Test(passwordRequest)
@@ -175,7 +175,7 @@ func TestDockerTokenActionsRespectAPITokenScopes(t *testing.T) {
 	}, core.HashAPITokenSecret(secret)))
 
 	request := httptest.NewRequest(http.MethodGet,
-		"/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/scoped-app:pull,push", nil)
+		"/v2/token?service=example.com&scope=repository:docker-local/scoped-app:pull,push", nil)
 	request.SetBasicAuth("admin", secret)
 	response, err := app.Test(request)
 	require.NoError(t, err)
@@ -196,7 +196,7 @@ func TestDockerTokenActionsRespectAPITokenScopes(t *testing.T) {
 		CreatedAt: time.Now().UnixMilli(),
 	}, core.HashAPITokenSecret(restrictedSecret)))
 	restrictedRequest := httptest.NewRequest(http.MethodGet,
-		"/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/scoped-app:pull", nil)
+		"/v2/token?service=example.com&scope=repository:docker-local/scoped-app:pull", nil)
 	restrictedRequest.SetBasicAuth("admin", restrictedSecret)
 	restrictedResponse, err := app.Test(restrictedRequest)
 	require.NoError(t, err)
@@ -224,7 +224,7 @@ func TestDockerTokenActionsRespectAPITokenScopes(t *testing.T) {
 				CreatedAt: time.Now().UnixMilli(),
 			}, core.HashAPITokenSecret(tokenSecret)))
 			tokenRequest := httptest.NewRequest(http.MethodGet,
-				"/v2/token?service=127.0.0.1:8080&scope=repository:docker-local/scoped-app:pull,push", nil)
+				"/v2/token?service=example.com&scope=repository:docker-local/scoped-app:pull,push", nil)
 			tokenRequest.SetBasicAuth("admin", tokenSecret)
 			tokenResponseRaw, requestErr := app.Test(tokenRequest)
 			require.NoError(t, requestErr)

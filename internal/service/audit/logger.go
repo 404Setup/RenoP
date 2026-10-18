@@ -20,7 +20,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/utils"
+	"renop/internal/httpx"
 )
 
 var fallbackPersistMu sync.Mutex
@@ -42,7 +42,7 @@ func ExtractAuthDetails(c fiber.Ctx, state *core.AppState) (username string, ope
 				sCfg = cfg.Server
 			}
 		}
-		ip = utils.ExtractIP(c, &sCfg)
+		ip = httpx.ExtractIP(c, &sCfg)
 
 		authHeader := c.Get(fiber.HeaderAuthorization)
 		cookieVal := c.Cookies("renop_session")

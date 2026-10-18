@@ -11,15 +11,11 @@
 package storage
 
 import (
-	"encoding/xml"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -28,10 +24,8 @@ import (
 	"renop/internal/service/audit"
 	"renop/internal/service/auth"
 	"renop/internal/service/gpg"
-	"renop/internal/service/maven/javadocs"
-	"renop/internal/service/nativepkg"
-	"renop/internal/service/repositorygate"
 	"renop/internal/service/status"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
 )
 
@@ -57,33 +51,33 @@ func HandleDelete(c fiber.Ctx, state *core.AppState, repo *config.Repository, pa
 	if currentRepo.NormalizedFormat() != repo.NormalizedFormat() {
 		return c.Status(fiber.StatusConflict).SendString(ErrRepositoryFormatChanged.Error())
 	}
-	if currentRepo.Engine().ManagedNative {
-		db, err := nativeDB(state)
+	proto, _ := LookupProtocolByRepo(currentRepo)
+	if proto.AcquireDeleteLock != nil {
+		releaseResource, err := proto.AcquireDeleteLock(state, currentRepo, path)
 		if err != nil {
-			return NativeErrorResponse(c, err)
-		}
-		artifact, err := db.GetNativeArtifact(repo.Name, path)
-		var releaseResource func()
-		if err == nil {
-			releaseResource = nativepkg.AcquireMutation(repo.Name, artifact.Name)
-		} else {
-			if !errors.Is(err, core.ErrNativeNotFound) {
-				return NativeErrorResponse(c, err)
+			if proto.FormatDeleteError != nil {
+				return proto.FormatDeleteError(c, err)
 			}
-			if name, _, ok := nativepkg.ConanIdentity(path); repo.Engine().Protocol == config.RepositoryFormatConan && ok {
-				releaseResource = nativepkg.AcquireMutation(repo.Name, name)
-			} else {
-				releaseResource = nativepkg.AcquireAllMutations()
-			}
+			return c.Status(fiber.StatusServiceUnavailable).SendString(err.Error())
 		}
-		defer releaseResource()
-		if err := authorizeNativeDelete(state, auth.GetUser(c), currentRepo, path); err != nil {
-			return NativeErrorResponse(c, err)
+		if releaseResource != nil {
+			defer releaseResource()
 		}
 	}
-	if currentRepo.NormalizedFormat() == config.RepositoryFormatMaven && MavenMutationGuard != nil {
-		if err := MavenMutationGuard(state, currentRepo, path); err != nil {
-			return mavenMutationError(c, err)
+	if proto.AuthorizeDelete != nil {
+		if err := proto.AuthorizeDelete(state, auth.GetUser(c), currentRepo, path); err != nil {
+			if proto.FormatDeleteError != nil {
+				return proto.FormatDeleteError(c, err)
+			}
+			return c.Status(fiber.StatusForbidden).SendString(err.Error())
+		}
+	}
+	if proto.MutationGuard != nil {
+		if err := proto.MutationGuard(state, currentRepo, path); err != nil {
+			if proto.FormatMutationError != nil {
+				return proto.FormatMutationError(c, err)
+			}
+			return c.Status(fiber.StatusConflict).SendString(err.Error())
 		}
 	}
 	gpgReleaseStorageMutation.Lock()
@@ -147,118 +141,25 @@ func HandleDelete(c fiber.Ctx, state *core.AppState, repo *config.Repository, pa
 				return c.Status(fiber.StatusInternalServerError).SendString("Internal Server Error")
 			}
 		}
-		isJar := isMaven && filepath.Ext(localFilePath) == ".jar"
-		dir := filepath.Dir(localFilePath)
-
-		ext := filepath.Ext(localFilePath)
-		fileStem := strings.TrimSuffix(filepath.Base(localFilePath), ext)
 
 		if err := deleteIndexedFile(state, localFilePath); err != nil {
 			return c.Status(fiber.StatusInternalServerError).SendString("Internal Server Error")
 		}
 
-		if isJar {
-			if strings.HasSuffix(localFilePath, "-javadoc.jar") {
-				javadocs.CleanupJavadoc(localFilePath)
-			}
-			extensions := []string{
-				".jar.md5", ".jar.sha1", ".jar.sha256", ".jar.sha512", ".jar.asc",
-				".pom", ".pom.md5", ".pom.sha1", ".pom.sha256", ".pom.sha512", ".pom.asc",
-				".module", ".module.md5", ".module.sha1", ".module.sha256", ".module.sha512", ".module.asc",
-			}
-
-			for _, ext := range extensions {
-				toDelete := filepath.Join(dir, fileStem+ext)
-				if state.Inner.FileIndex.HasFile(toDelete) {
-					if err := deleteIndexedFile(state, toDelete); err != nil {
-						return c.Status(fiber.StatusInternalServerError).SendString("Internal Server Error")
-					}
-				}
-			}
-
-			version := filepath.Base(dir)
-			artifactDir := filepath.Dir(dir)
-			metadataPath := filepath.Join(artifactDir, "maven-metadata.xml")
-
-			if state.Inner.FileIndex.HasFile(metadataPath) {
-				if err := state.Inner.FileIndex.UpdateMetadataCallback(func() error {
-					var (
-						src io.ReadCloser
-						err error
-					)
-					if IsS3Enabled(metadataPath) {
-						src, _, err = DownloadFromS3(utils.GetS3Key(metadataPath))
-					} else {
-						src, err = os.Open(metadataPath)
-					}
-					if err != nil {
-						return err
-					}
-					var metadata config.Metadata
-					decErr := xml.NewDecoder(src).Decode(&metadata)
-					_ = src.Close()
-					if decErr != nil {
-						return decErr
-					}
-					var newVersions []string
-					found := false
-					if metadata.Versioning != nil && metadata.Versioning.Versions != nil {
-						for _, v := range metadata.Versioning.Versions.Version {
-							if v == version {
-								found = true
-							} else {
-								newVersions = append(newVersions, v)
-							}
-						}
-					}
-
-					if !found {
-						return nil
-					}
-					if len(newVersions) == 0 {
-						if err := deleteIndexedFile(state, metadataPath); err != nil {
-							return err
-						}
-						for _, ext := range []string{".md5", ".sha1", ".sha256", ".sha512"} {
-							toDel := metadataPath + ext
-							if err := deleteIndexedFile(state, toDel); err != nil {
-								return err
-							}
-						}
-						return nil
-					}
-					metadata.Versioning.Versions.Version = newVersions
-					sortedVersions := make([]string, len(newVersions))
-					copy(sortedVersions, newVersions)
-					slices.SortFunc(sortedVersions, utils.CompareVersions)
-					latest := sortedVersions[len(sortedVersions)-1]
-					metadata.Versioning.Latest = &latest
-					metadata.Versioning.Release = &latest
-					lastUpdated := time.Now().UTC().Format("20060102150405")
-					metadata.Versioning.LastUpdated = &lastUpdated
-
-					updatedXML, wErr := xml.Marshal(metadata)
-					if wErr != nil {
-						return wErr
-					}
-
-					return writeMavenMetadata(state, metadataPath, updatedXML)
-				}); err != nil {
-					return c.Status(fiber.StatusInternalServerError).SendString("Internal Server Error")
-				}
+		if proto.OnFileDeleted != nil {
+			if err := proto.OnFileDeleted(c, state, currentRepo, localFilePath, path); err != nil {
+				return c.Status(fiber.StatusInternalServerError).SendString("Internal Server Error")
 			}
 		}
 	}
 
-	if currentRepo.Engine().ManagedNative {
-		db, err := nativeDB(state)
-		if err != nil {
-			return NativeErrorResponse(c, err)
+	if proto.OnTreeDeleted != nil {
+		if err := proto.OnTreeDeleted(state, currentRepo, localFilePath, path); err != nil {
+			if proto.FormatDeleteError != nil {
+				return proto.FormatDeleteError(c, err)
+			}
+			return c.Status(fiber.StatusInternalServerError).SendString("Internal Server Error")
 		}
-		if err := db.DeleteNativeArtifactsUnder(repo.Name, path); err != nil {
-			return NativeErrorResponse(c, err)
-		}
-		state.Inner.FileIndex.UnblockTree(localFilePath)
 	}
 	username, op, authMethod, sessionID, ip := audit.ExtractAuthDetails(c, state)
 	repoName := c.Params("repo_name")
@@ -339,6 +240,7 @@ func RemoveRepositoryStorage(state *core.AppState, storagePath, repoName string,
 		state.Inner.FileIndex.RemoveDir(pathNorm)
 	}
 	if db := state.GetDB(); db != nil {
+		_ = db.DeleteStorageFilePrefix(pathNorm)
 		_ = db.DeleteGPGSignaturesByRepository(repoName)
 	}
 

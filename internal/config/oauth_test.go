@@ -15,7 +15,7 @@ import (
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestOAuthProviderConfiguration(t *testing.T) {
@@ -90,8 +90,8 @@ func TestOAuthProviderConfiguration(t *testing.T) {
 	}
 	cfg := DefaultConfig()
 	cfg.Server.OAuthProviders = []OAuthProviderConfig{p}
-	copy := cfg.DeepCopy()
-	copy.Server.OAuthProviders[0].ClientSecret = "new"
+	cfg2 := cfg.DeepCopy()
+	cfg2.Server.OAuthProviders[0].ClientSecret = "new"
 	require.Equal(t, "secret", cfg.Server.OAuthProviders[0].ClientSecret)
 	for _, marshal := range []func(any) ([]byte, error){json.Marshal, yaml.Marshal} {
 		data, err := marshal(cfg.Server)

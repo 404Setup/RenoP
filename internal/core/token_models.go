@@ -10,7 +10,7 @@
 
 package core
 
-import "go.yaml.in/yaml/v3"
+import "go.yaml.in/yaml/v4"
 
 type AccessTokenType string
 

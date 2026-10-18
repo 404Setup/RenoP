@@ -22,7 +22,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 )
 
 func TestPackageDeprecationIsPermanentAndReviewSafe(t *testing.T) {

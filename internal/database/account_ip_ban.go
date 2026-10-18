@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"renop/internal/core"
+	"renop/internal/security"
 )
 
 const maxAccountBanIPs = 64
@@ -47,6 +48,9 @@ func accountBanIPsTx(tx *Tx, userID, username string, retain bool) ([]string, er
 				return err
 			}
 			ip = normalizedBanIP(ip)
+			if protected, _ := security.IsProtectedIP(ip); protected {
+				continue
+			}
 			if ip != "" && !seen[ip] && len(addresses) < maxAccountBanIPs {
 				seen[ip] = true
 				addresses = append(addresses, ip)
@@ -113,6 +117,9 @@ func (db *DB) IsIPBanned(ip string) (bool, error) {
 	if ip == "" {
 		return false, nil
 	}
+	if protected, _ := security.IsProtectedIP(ip); protected {
+		return false, nil
+	}
 	for range 3 {
 		generation := db.ipBanCache.Generation()
 		expiresAt, err := db.ipBanCache.GetOrLoad(ip, func() (int64, time.Duration, error) {
@@ -148,16 +155,19 @@ func (db *DB) BanAccountIP(username, ip string) error {
 	if ip == "" {
 		return errors.New("invalid IP address")
 	}
+	if protected, _ := security.IsProtectedIP(ip); protected {
+		return core.ErrAccountBanIPProtected
+	}
 	username = strings.ToLower(strings.TrimSpace(username))
-	var userID string
-	if err := db.QueryRow(`SELECT user_id FROM user_profiles WHERE username = ?`, username).Scan(&userID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return core.ErrUserProfileNotFound
-		}
+	userID, err := db.userIDForUsername(username)
+	if err != nil {
 		return err
 	}
+	if userID == "" {
+		return core.ErrUserProfileNotFound
+	}
 	var existing int
-	err := db.QueryRow(`SELECT 1 FROM account_ip_bans WHERE user_id = ? AND ip = ?`, userID, ip).Scan(&existing)
+	err = db.QueryRow(`SELECT 1 FROM account_ip_bans WHERE user_id = ? AND ip = ?`, userID, ip).Scan(&existing)
 	if err == nil {
 		return nil
 	}
@@ -165,6 +175,10 @@ func (db *DB) BanAccountIP(username, ip string) error {
 		return err
 	}
 	_, err = db.Exec(`INSERT INTO account_ip_bans (user_id, ip) VALUES (?, ?)`, userID, ip)
+	if err == nil && db.ipBanCache != nil {
+		db.ipBanCache.Delete("acc:" + username + ":" + ip)
+		db.ipBanCache.Delete(ip)
+	}
 	return err
 }
 
@@ -178,14 +192,18 @@ func (db *DB) UnbanAccountIP(username, ip string) error {
 		return nil
 	}
 	username = strings.ToLower(strings.TrimSpace(username))
-	var userID string
-	if err := db.QueryRow(`SELECT user_id FROM user_profiles WHERE username = ?`, username).Scan(&userID); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return core.ErrUserProfileNotFound
-		}
+	userID, err := db.userIDForUsername(username)
+	if err != nil {
 		return err
 	}
-	_, err := db.Exec(`DELETE FROM account_ip_bans WHERE user_id = ? AND ip = ?`, userID, ip)
+	if userID == "" {
+		return core.ErrUserProfileNotFound
+	}
+	_, err = db.Exec(`DELETE FROM account_ip_bans WHERE user_id = ? AND ip = ?`, userID, ip)
+	if err == nil && db.ipBanCache != nil {
+		db.ipBanCache.Delete("acc:" + username + ":" + ip)
+		db.ipBanCache.Delete(ip)
+	}
 	return err
 }
 
@@ -198,18 +216,38 @@ func (db *DB) IsAccountIPBanned(username, ip string) (bool, error) {
 	if ip == "" {
 		return false, nil
 	}
+	if protected, _ := security.IsProtectedIP(ip); protected {
+		return false, nil
+	}
 	username = strings.ToLower(strings.TrimSpace(username))
+	cacheKey := "acc:" + username + ":" + ip
+	if db.ipBanCache != nil {
+		if expiresAt, ok := db.ipBanCache.Get(cacheKey); ok {
+			return expiresAt > time.Now().UnixMilli(), nil
+		}
+	}
 	var existing int
 	err := db.QueryRow(`SELECT 1 FROM account_ip_bans banned
 		JOIN user_profiles profile ON profile.user_id = banned.user_id
 		WHERE profile.username = ? AND banned.ip = ?`, username, ip).Scan(&existing)
 	if errors.Is(err, sql.ErrNoRows) {
+		if db.ipBanCache != nil {
+			db.ipBanCache.Set(cacheKey, 0, 30*time.Second)
+		}
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return existing == 1, nil
+	banned := existing == 1
+	if db.ipBanCache != nil {
+		if banned {
+			db.ipBanCache.Set(cacheKey, math.MaxInt64, 30*time.Second)
+		} else {
+			db.ipBanCache.Set(cacheKey, 0, 30*time.Second)
+		}
+	}
+	return banned, nil
 }
 
 // ListAccountBannedIPs returns all banned IPs for this account.

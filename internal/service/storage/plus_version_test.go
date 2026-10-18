@@ -23,7 +23,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
 )
 
@@ -53,7 +53,7 @@ func TestPlusVersionUploadAndDownload(t *testing.T) {
 		return HandleGet(c, state, repo, storagePath)
 	})
 
-	want := []byte("plus-version-content")
+	want := mavenTestArchive(t, "plus-version-content")
 	urls := []string{
 		"/releases/com/example/mod/1.2.0+26.1/mod-1.2.0+26.1.jar",
 		"/releases/com/example/mod/1.2.0%2B26.1/mod-1.2.0%2B26.1.jar",

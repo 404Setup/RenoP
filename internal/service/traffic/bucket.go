@@ -29,6 +29,9 @@ type Bucket struct {
 	MonthWindowStart int64
 
 	initialized bool
+	usedHour    int64
+	usedDay     int64
+	usedMonth   int64
 }
 
 // EffectiveTier represents computed limits and rolling recovery settings for a bucket.
@@ -63,21 +66,27 @@ func (b *Bucket) updateLazy(now int64, tier EffectiveTier) {
 	}
 
 	// Rolling recovery enabled
+	b.RemainingHour = max(0, tier.HourlyLimitBytes-b.usedHour)
+	b.RemainingDay = max(0, tier.DailyLimitBytes-b.usedDay)
+	b.RemainingMonth = max(0, tier.MonthlyLimitBytes-b.usedMonth)
 	if tier.RecoveryAmountBytes > 0 && tier.RecoveryIntervalS > 0 {
 		recoveryIntervalMs := tier.RecoveryIntervalS * 1000
 		if recoveryIntervalMs > 0 && now > b.LastRecoveredAt {
 			elapsed := now - b.LastRecoveredAt
 			steps := elapsed / recoveryIntervalMs
 			if steps > 0 {
-				recoveredBytes := steps * tier.RecoveryAmountBytes
+				recoveredBytes := saturatedMultiply(tier.RecoveryAmountBytes, steps)
 				if tier.HourlyEnabled && tier.HourlyLimitBytes > 0 {
-					b.RemainingHour = min(tier.HourlyLimitBytes, b.RemainingHour+recoveredBytes)
+					b.usedHour = max(0, b.usedHour-recoveredBytes)
+					b.RemainingHour = max(0, tier.HourlyLimitBytes-b.usedHour)
 				}
 				if tier.DailyEnabled && tier.DailyLimitBytes > 0 {
-					b.RemainingDay = min(tier.DailyLimitBytes, b.RemainingDay+recoveredBytes)
+					b.usedDay = max(0, b.usedDay-recoveredBytes)
+					b.RemainingDay = max(0, tier.DailyLimitBytes-b.usedDay)
 				}
 				if tier.MonthlyEnabled && tier.MonthlyLimitBytes > 0 {
-					b.RemainingMonth = min(tier.MonthlyLimitBytes, b.RemainingMonth+recoveredBytes)
+					b.usedMonth = max(0, b.usedMonth-recoveredBytes)
+					b.RemainingMonth = max(0, tier.MonthlyLimitBytes-b.usedMonth)
 				}
 				b.LastRecoveredAt += steps * recoveryIntervalMs
 			}
@@ -90,14 +99,17 @@ func (b *Bucket) updateLazy(now int64, tier EffectiveTier) {
 
 		if now-b.HourWindowStart >= hourMs {
 			b.RemainingHour = tier.HourlyLimitBytes
+			b.usedHour = 0
 			b.HourWindowStart = now
 		}
 		if now-b.DayWindowStart >= dayMs {
 			b.RemainingDay = tier.DailyLimitBytes
+			b.usedDay = 0
 			b.DayWindowStart = now
 		}
 		if now-b.MonthWindowStart >= monthMs {
 			b.RemainingMonth = tier.MonthlyLimitBytes
+			b.usedMonth = 0
 			b.MonthWindowStart = now
 		}
 	}
@@ -131,12 +143,15 @@ func (b *Bucket) CheckAndDeductAtomic(now int64, tier EffectiveTier, requiredByt
 	// Atomic deduction
 	if tier.HourlyEnabled {
 		b.RemainingHour -= requiredBytes
+		b.usedHour = saturatedAdd(b.usedHour, requiredBytes)
 	}
 	if tier.DailyEnabled {
 		b.RemainingDay -= requiredBytes
+		b.usedDay = saturatedAdd(b.usedDay, requiredBytes)
 	}
 	if tier.MonthlyEnabled {
 		b.RemainingMonth -= requiredBytes
+		b.usedMonth = saturatedAdd(b.usedMonth, requiredBytes)
 	}
 
 	return true
@@ -154,13 +169,16 @@ func (b *Bucket) RefundAtomic(now int64, tier EffectiveTier, refundBytes int64) 
 	b.updateLazy(now, tier)
 
 	if tier.HourlyEnabled && tier.HourlyLimitBytes > 0 {
-		b.RemainingHour = min(tier.HourlyLimitBytes, b.RemainingHour+refundBytes)
+		b.usedHour = max(0, b.usedHour-refundBytes)
+		b.RemainingHour = max(0, tier.HourlyLimitBytes-b.usedHour)
 	}
 	if tier.DailyEnabled && tier.DailyLimitBytes > 0 {
-		b.RemainingDay = min(tier.DailyLimitBytes, b.RemainingDay+refundBytes)
+		b.usedDay = max(0, b.usedDay-refundBytes)
+		b.RemainingDay = max(0, tier.DailyLimitBytes-b.usedDay)
 	}
 	if tier.MonthlyEnabled && tier.MonthlyLimitBytes > 0 {
-		b.RemainingMonth = min(tier.MonthlyLimitBytes, b.RemainingMonth+refundBytes)
+		b.usedMonth = max(0, b.usedMonth-refundBytes)
+		b.RemainingMonth = max(0, tier.MonthlyLimitBytes-b.usedMonth)
 	}
 }
 
@@ -179,15 +197,7 @@ func (b *Bucket) Snapshot(now int64, tier EffectiveTier) (remHour, remDay, remMo
 	remDay = max(0, b.RemainingDay)
 	remMonth = max(0, b.RemainingMonth)
 
-	if tier.HourlyLimitBytes > 0 {
-		usedHour = max(0, tier.HourlyLimitBytes-remHour)
-	}
-	if tier.DailyLimitBytes > 0 {
-		usedDay = max(0, tier.DailyLimitBytes-remDay)
-	}
-	if tier.MonthlyLimitBytes > 0 {
-		usedMonth = max(0, tier.MonthlyLimitBytes-remMonth)
-	}
+	usedHour, usedDay, usedMonth = b.usedHour, b.usedDay, b.usedMonth
 
 	return remHour, remDay, remMonth, usedHour, usedDay, usedMonth
 }

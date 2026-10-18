@@ -1,0 +1,66 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+export default Object.freeze({
+    "oauthServer.title": "OAuth アプリ",
+    "oauthServer.name": "アプリ名",
+    "oauthServer.nameHint": "認可時にユーザーへ表示されるアプリケーション名（最大 144 文字）。",
+    "oauthServer.description": "説明",
+    "oauthServer.descriptionHint": "審査用の用途・機能の概要説明。",
+    "oauthServer.website": "アプリの公式サイト URL",
+    "oauthServer.websiteHint": "アプリのトップページまたはドキュメント URL（HTTPS 必須）。",
+    "oauthServer.privacy": "プライバシーポリシー URL",
+    "oauthServer.privacyHint": "データ取り扱いを説明するプライバシーポリシー URL（HTTPS 必須）。",
+    "oauthServer.redirects": "リダイレクト URI",
+    "oauthServer.redirectsHint": "認可後に許可される完全一致のリダイレクト URL。1行に1件（最大8件）。クエリやフラグメントは不可。",
+    "oauthServer.publicClient": "パブリッククライアント（秘密鍵なし）",
+    "oauthServer.publicClientHint": "秘密鍵を安全に保持できない SPA、モバイル、CLI 向け。PKCE (S256) を強制。作成後は変更不可。",
+    "oauthServer.scope.profile": "利用者名と表示名を共有",
+    "oauthServer.scope.email": "確認済みのメールアドレスを共有",
+    "oauthServer.submit": "承認を申請",
+    "oauthServer.create": "アプリを登録",
+    "oauthServer.edit": "申請を編集",
+    "oauthServer.settings": "OAuth 認可サーバー",
+    "oauthServer.enable": "OAuth 認可サーバーを有効にする",
+    "oauthServer.settingsHint": "サードパーティアプリケーションが RenoP アカウントで認可できるようにします。",
+    "oauthServer.issuerHint": "この認可サーバーの公開ルート URL（例: https://renop.example.com）。HTTPS 必須（localhost は HTTP 可）、パスやクエリは含められません。空欄時は現在の接続先が使用されます。",
+    "oauthServer.issuer": "認可サーバーの公開ベース URL (Issuer URL)",
+    "oauthServer.review": "アプリの審査",
+    "oauthServer.empty": "登録済みアプリはありません",
+    "oauthServer.grants": "認可済みアプリ",
+    "oauthServer.noGrants": "有効な認可はありません",
+    "oauthServer.pending": "管理者の承認待ち",
+    "oauthServer.approved": "承認済み",
+    "oauthServer.disabled": "無効",
+    "oauthServer.approve": "承認",
+    "oauthServer.reject": "却下",
+    "oauthServer.disable": "無効にする",
+    "oauthServer.delete": "削除",
+    "oauthServer.rotate": "クライアントの秘密鍵を更新",
+    "oauthServer.revoke": "認可を取り消す",
+    "oauthServer.secret": "この秘密鍵を今すぐ控えてください。表示は一度のみです。ブラウザー内のアプリには保存しないでください。",
+    "oauthServer.consent": "このアプリは以下の情報を要求しています。承認してもリポジトリへのアクセス権は付与されません。完了後は表示された URL に戻ります。",
+    "oauthServer.allow": "許可",
+    "oauthServer.deny": "拒否",
+    "oauthServer.failed": "OAuth の操作を完了できませんでした。要求を再読み込みしてやり直してください。",
+    "oauthServer.subtitle": "OAuth 2.0 アプリケーションと承認を登録および管理します。",
+    "oauthServer.clientID": "クライアント ID",
+    "oauthServer.clientSecret": "クライアントシークレット",
+    "oauthServer.scopes": "リクエストされた権限",
+    "oauthServer.scopesHint": "ユーザーへ要求する認可スコープ。同意画面でユーザーに承認を求めます。",
+    "oauthServer.myApps": "マイアプリ",
+    "oauthServer.allApps": "すべてのアプリ",
+    "oauthServer.applicant": "申請者",
+    "oauthServer.pendingUpdate": "承認待ちの更新",
+    "oauthServer.confidentialClient": "機密クライアント",
+    "oauthServer.createdAt": "作成日時",
+    "oauthServer.noPending": "承認待ちのアプリはありません",
+    "oauthServer.noAllApps": "登録済みのアプリはありません",
+});

@@ -15,7 +15,7 @@ import (
 	"strings"
 
 	"github.com/goccy/go-json"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 type Repository struct {
@@ -28,6 +28,8 @@ type Repository struct {
 	Mirrors             []Mirror              `json:"mirrors" yaml:"mirrors"`
 	AllowRedeployment   bool                  `json:"allow_redeployment" yaml:"allow_redeployment"`
 	RequireGPGSignature bool                  `json:"require_gpg_signature" yaml:"require_gpg_signature"`
+	PNPREnabled         bool                  `json:"pnpr_enabled" yaml:"pnpr_enabled"`
+	RequireSignature    bool                  `json:"require_signature" yaml:"require_signature"`
 	PublicationReview   string                `json:"publication_review,omitempty" yaml:"publication_review,omitempty"`
 	DownloadStatistics  *bool                 `json:"download_statistics,omitempty" yaml:"download_statistics,omitempty"`
 	S3                  *S3Config             `json:"s3,omitempty" yaml:"s3,omitempty"`
@@ -259,6 +261,8 @@ type repositorySerialization struct {
 	Mirrors             []Mirror              `json:"mirrors" yaml:"mirrors"`
 	AllowRedeployment   *bool                 `json:"allow_redeployment,omitempty" yaml:"allow_redeployment,omitempty"`
 	RequireGPGSignature *bool                 `json:"require_gpg_signature,omitempty" yaml:"require_gpg_signature,omitempty"`
+	PNPREnabled         *bool                 `json:"pnpr_enabled,omitempty" yaml:"pnpr_enabled,omitempty"`
+	RequireSignature    *bool                 `json:"require_signature,omitempty" yaml:"require_signature,omitempty"`
 	PublicationReview   string                `json:"publication_review,omitempty" yaml:"publication_review,omitempty"`
 	DownloadStatistics  *bool                 `json:"download_statistics,omitempty" yaml:"download_statistics,omitempty"`
 	S3                  *S3Config             `json:"s3,omitempty" yaml:"s3,omitempty"`
@@ -325,6 +329,19 @@ func (r *Repository) SupportsPublicationReview() bool {
 	return r.Engine().PublicationReview
 }
 
+// SupportsMirrors reports whether this repository engine supports upstream mirrors.
+func (r *Repository) SupportsMirrors() bool {
+	if r == nil {
+		return false
+	}
+	return r.Engine().AllowsMirrors()
+}
+
+// IsGitMirror reports whether this repository mirrors an upstream Git provider.
+func (r *Repository) IsGitMirror() bool {
+	return r != nil && r.Engine().GitMirror
+}
+
 // NormalizedFormat returns the protocol name while preserving the historical
 // empty value as Maven.
 func (r *Repository) NormalizedFormat() string {
@@ -335,8 +352,8 @@ func (r *Repository) NormalizedFormat() string {
 	if format == "" {
 		return RepositoryFormatMaven
 	}
-	if format == RepositoryFormatMavenClassic {
-		return RepositoryFormatMaven
+	if engine, ok := LookupRepositoryEngine(format); ok && engine.Protocol != "" {
+		return engine.Protocol
 	}
 	return format
 }
@@ -382,8 +399,14 @@ func (r Repository) serialization() repositorySerialization {
 	if engine.GPG {
 		serialized.RequireGPGSignature = &r.RequireGPGSignature
 	}
+	if engine.PNPR {
+		serialized.PNPREnabled = &r.PNPREnabled
+	}
+	if engine.Signature {
+		serialized.RequireSignature = &r.RequireSignature
+	}
 	// Preserve the historical serialized mirror fields for structured registries.
-	if engine.Protocol == RepositoryFormatMaven {
+	if engine.ClearMirrorArtifactURL {
 		for i := range serialized.Mirrors {
 			serialized.Mirrors[i].ArtifactURL = ""
 		}
@@ -413,7 +436,7 @@ func (r *Repository) DownloadStatisticsEnabled() bool {
 	if r.DownloadStatistics != nil {
 		return *r.DownloadStatistics
 	}
-	return r.NormalizedFormat() != RepositoryFormatFiles
+	return r.Engine().DefaultDownloadStatistics()
 }
 
 func cloneRepositoryBool(value *bool) *bool {
@@ -574,13 +597,20 @@ func (m *MavenSettings) setDefaults() {
 		m.Repositories = make(map[string]*Repository)
 	}
 	for _, repo := range m.Repositories {
-		if repo != nil && strings.TrimSpace(repo.Format) == "" {
+		if repo == nil {
+			continue
+		}
+		if strings.TrimSpace(repo.Format) == "" {
 			repo.Format = RepositoryFormatMaven
 		}
-		if repo != nil && repo.NormalizedFormat() == RepositoryFormatFiles {
+		engine := repo.Engine()
+		if engine.AlwaysAllowRedeployment {
 			repo.AllowRedeployment = true
+		}
+		if !engine.GPG {
 			repo.RequireGPGSignature = false
-			repo.PublicationReview = PublicationReviewOff
+		}
+		if engine.PreservesMavenRestore {
 			if repo.MavenRestore != nil {
 				restoredFormat := strings.ToLower(strings.TrimSpace(repo.MavenRestore.Format))
 				if restoredFormat != RepositoryFormatMaven && restoredFormat != RepositoryFormatMavenClassic {
@@ -589,16 +619,22 @@ func (m *MavenSettings) setDefaults() {
 					repo.MavenRestore.Format = restoredFormat
 				}
 			}
-		} else if repo != nil {
+		} else {
 			repo.MavenRestore = nil
-			policy, valid := NormalizePublicationReviewPolicy(repo.PublicationReview)
-			if !valid || !repo.SupportsPublicationReview() {
-				policy = PublicationReviewOff
-			}
-			repo.PublicationReview = policy
-			if policy != PublicationReviewOff {
-				repo.AllowRedeployment = false
-			}
+		}
+		policy, valid := NormalizePublicationReviewPolicy(repo.PublicationReview)
+		if !valid || !repo.SupportsPublicationReview() {
+			policy = PublicationReviewOff
+		}
+		repo.PublicationReview = policy
+		if policy != PublicationReviewOff {
+			repo.AllowRedeployment = false
+		}
+		if !engine.PNPR {
+			repo.PNPREnabled = false
+		}
+		if !engine.Signature {
+			repo.RequireSignature = false
 		}
 	}
 }
@@ -680,6 +716,8 @@ func (r *Repository) DeepCopy() *Repository {
 		Visibility:          strings.Clone(r.Visibility),
 		AllowRedeployment:   r.AllowRedeployment,
 		RequireGPGSignature: r.RequireGPGSignature,
+		PNPREnabled:         r.PNPREnabled,
+		RequireSignature:    r.RequireSignature,
 		PublicationReview:   strings.Clone(r.PublicationReview),
 		DownloadStatistics:  cloneRepositoryBool(r.DownloadStatistics),
 		S3:                  r.S3.DeepCopy(),

@@ -12,16 +12,16 @@ package api
 
 import (
 	"errors"
+	"renop/internal/pbconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/auth"
 	"renop/internal/service/gpg"
 	"renop/internal/service/maven"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
 )
 
 func GetGPGSignature(c fiber.Ctx, state *core.AppState) error {
@@ -58,5 +58,5 @@ func GetGPGSignature(c fiber.Ctx, state *core.AppState) error {
 	if signature == nil {
 		return c.Status(fiber.StatusNotFound).SendString("Not found")
 	}
-	return protohttp.Write(c, pb.FromGPGSignature(signature))
+	return protohttp.Write(c, pbconv.FromGPGSignature(signature))
 }

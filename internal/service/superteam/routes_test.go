@@ -19,15 +19,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/testutil"
+	"renop/internal/httpx/protohttp"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func setupSuperTeamApp(t *testing.T) (*fiber.App, *core.AppState) {
@@ -45,7 +48,7 @@ func setupSuperTeamApp(t *testing.T) (*fiber.App, *core.AppState) {
 	cfg := config.DefaultConfig()
 	cfg.SuperTeams = config.SuperTeamConfig{CreateLimit: 1, JoinLimit: 3}
 	state.Inner.Config.Store(cfg)
-	app := fiber.New(fiber.Config{JSONEncoder: json.Marshal, JSONDecoder: json.Unmarshal})
+	app := fiber.New()
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 	app.Use(func(c fiber.Ctx) error {
 		username := c.Get("X-Test-User")
@@ -63,18 +66,19 @@ func setupSuperTeamApp(t *testing.T) (*fiber.App, *core.AppState) {
 	return app, state
 }
 
-func superTeamRequest(t *testing.T, app *fiber.App, method, path, username string, body any) *http.Response {
+func superTeamRequest(t *testing.T, app *fiber.App, method, path, username string, body proto.Message) *http.Response {
 	t.Helper()
 	var reader io.Reader
 	if body != nil {
-		encoded, err := json.MarshalOf(body)
+		encoded, err := proto.Marshal(body)
 		require.NoError(t, err)
 		reader = bytes.NewReader(encoded)
 	}
 	request := httptest.NewRequest(method, path, reader)
 	if body != nil {
-		request.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		request.Header.Set(fiber.HeaderContentType, protohttp.ContentType)
 	}
+	request.Header.Set(fiber.HeaderAccept, protohttp.ContentType)
 	if username != "" {
 		request.Header.Set("X-Test-User", username)
 	}
@@ -83,10 +87,12 @@ func superTeamRequest(t *testing.T, app *fiber.App, method, path, username strin
 	return response
 }
 
-func decodeSuperTeamResponse(t *testing.T, response *http.Response, destination any) {
+func decodeSuperTeamResponse(t *testing.T, response *http.Response, destination proto.Message) {
 	t.Helper()
 	defer response.Body.Close()
-	require.NoError(t, json.NewDecoder(response.Body).Decode(destination))
+	b, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(b, destination))
 }
 
 func TestSuperTeamRoutesLifecycleInvitationAndVisibility(t *testing.T) {
@@ -95,35 +101,32 @@ func TestSuperTeamRoutesLifecycleInvitationAndVisibility(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, response.StatusCode)
 	response.Body.Close()
 
-	response = superTeamRequest(t, app, http.MethodPost, "/api/super-teams", "alice", map[string]any{
-		"prefix": "platform", "name": "Platform", "description": "Shared packages",
-		"links": map[string]any{"website": "https://platform.example", "github": "https://github.com/platform"},
+	response = superTeamRequest(t, app, http.MethodPost, "/api/super-teams", "alice", &pb.CreateSuperTeamRequest{
+		Prefix: "platform", Name: "Platform", Description: "Shared packages",
+		Links: &pb.UserProfileLinks{Website: "https://platform.example", Github: "https://github.com/platform"},
 	})
 	require.Equal(t, http.StatusCreated, response.StatusCode)
-	var created core.SuperTeam
+	var created pb.SuperTeamDto
 	decodeSuperTeamResponse(t, response, &created)
 	assert.Equal(t, "platform", created.Prefix)
 	assert.Equal(t, "https://platform.example", created.Links.Website)
-	assert.Equal(t, core.SuperTeamRoleOwner, created.RoleLevel)
+	assert.Equal(t, int32(core.SuperTeamRoleOwner), created.RoleLevel)
 	response = superTeamRequest(t, app, http.MethodGet, "/api/super-teams/platform", "", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var publicDetails core.SuperTeamDetails
+	var publicDetails pb.SuperTeamDetailsResponse
 	decodeSuperTeamResponse(t, response, &publicDetails)
 	assert.Zero(t, publicDetails.Team.RoleLevel)
 	assert.False(t, publicDetails.Administrator)
-	assert.Equal(t, "https://github.com/platform", publicDetails.Team.Links.GitHub)
+	assert.Equal(t, "https://github.com/platform", publicDetails.Team.Links.Github)
 	require.Len(t, publicDetails.Members, 1)
 	assert.Equal(t, "alice", publicDetails.Members[0].Username)
 	response = superTeamRequest(t, app, http.MethodGet,
 		"/api/super-teams/eligible?minimum_role=3&limit=10&offset=0", "alice", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var eligible struct {
-		Teams []core.SuperTeam `json:"teams"`
-		Total int              `json:"total"`
-	}
+	var eligible pb.SuperTeamEligibleResponse
 	decodeSuperTeamResponse(t, response, &eligible)
 	require.Len(t, eligible.Teams, 1)
-	assert.Equal(t, 1, eligible.Total)
+	assert.Equal(t, int64(1), eligible.Total)
 	response = superTeamRequest(t, app, http.MethodGet,
 		"/api/super-teams/eligible?minimum_role=3&limit=10&offset=0", "bob", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
@@ -131,8 +134,8 @@ func TestSuperTeamRoutesLifecycleInvitationAndVisibility(t *testing.T) {
 	assert.Empty(t, eligible.Teams)
 	assert.Zero(t, eligible.Total)
 
-	response = superTeamRequest(t, app, http.MethodPost, "/api/super-teams", "alice", map[string]any{
-		"prefix": "second", "name": "Second", "description": "",
+	response = superTeamRequest(t, app, http.MethodPost, "/api/super-teams", "alice", &pb.CreateSuperTeamRequest{
+		Prefix: "second", Name: "Second", Description: "",
 	})
 	assert.Equal(t, http.StatusConflict, response.StatusCode)
 	assert.Equal(t, "create_limit", response.Header.Get("X-Renop-Error-Code"))
@@ -140,26 +143,20 @@ func TestSuperTeamRoutesLifecycleInvitationAndVisibility(t *testing.T) {
 
 	response = superTeamRequest(t, app, http.MethodGet, "/api/super-teams", "bob", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var bobList struct {
-		Teams []core.SuperTeam `json:"teams"`
-		Total int              `json:"total"`
-	}
+	var bobList pb.SuperTeamListResponse
 	decodeSuperTeamResponse(t, response, &bobList)
 	assert.Empty(t, bobList.Teams)
 	assert.Zero(t, bobList.Total)
 
 	response = superTeamRequest(t, app, http.MethodGet, "/api/super-teams", "admin", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var adminList struct {
-		Teams []core.SuperTeam `json:"teams"`
-		Total int              `json:"total"`
-	}
+	var adminList pb.SuperTeamListResponse
 	decodeSuperTeamResponse(t, response, &adminList)
 	require.Len(t, adminList.Teams, 1)
-	assert.Equal(t, 1, adminList.Total)
+	assert.Equal(t, int64(1), adminList.Total)
 
-	response = superTeamRequest(t, app, http.MethodPost, "/api/super-teams/platform/members", "alice", map[string]any{
-		"users": []string{"bob"}, "level": core.SuperTeamRoleWrite,
+	response = superTeamRequest(t, app, http.MethodPost, "/api/super-teams/platform/members", "alice", &pb.SuperTeamMembersRequest{
+		Users: []string{"bob"}, Level: int32(core.SuperTeamRoleWrite),
 	})
 	require.Equal(t, http.StatusCreated, response.StatusCode)
 	response.Body.Close()
@@ -174,23 +171,20 @@ func TestSuperTeamRoutesLifecycleInvitationAndVisibility(t *testing.T) {
 	response.Body.Close()
 	response = superTeamRequest(t, app, http.MethodGet, "/api/super-teams/platform", "bob", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var details core.SuperTeamDetails
+	var details pb.SuperTeamDetailsResponse
 	decodeSuperTeamResponse(t, response, &details)
-	assert.Equal(t, core.SuperTeamRoleWrite, details.Team.RoleLevel)
+	assert.Equal(t, int32(core.SuperTeamRoleWrite), details.Team.RoleLevel)
 	require.Len(t, details.Members, 2)
-	memberJSON, err := json.MarshalOf(details.Members[0])
-	require.NoError(t, err)
-	assert.NotContains(t, string(memberJSON), "user_id")
 
 	response = superTeamRequest(t, app, http.MethodPut,
-		"/api/super-teams/platform/membership/visibility", "bob", map[string]any{"visible": false})
+		"/api/super-teams/platform/membership/visibility", "bob", &pb.SuperTeamMembershipVisibilityRequest{Visible: false})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	response.Body.Close()
 	response = superTeamRequest(t, app, http.MethodGet, "/api/super-teams/platform", "", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	decodeSuperTeamResponse(t, response, &publicDetails)
 	require.Len(t, publicDetails.Members, 1)
-	require.Equal(t, 1, publicDetails.Team.MemberCount)
+	require.Equal(t, int32(1), publicDetails.Team.MemberCount)
 	response = superTeamRequest(t, app, http.MethodGet, "/api/super-teams/platform", "bob", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	decodeSuperTeamResponse(t, response, &details)
@@ -203,14 +197,14 @@ func TestSuperTeamRoutesLifecycleInvitationAndVisibility(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	decodeSuperTeamResponse(t, response, &details)
 	require.Len(t, details.Members, 2)
-	require.Equal(t, 2, details.Team.MemberCount)
+	require.Equal(t, int32(2), details.Team.MemberCount)
 	for _, member := range details.Members {
 		if member.Username == "bob" {
 			require.False(t, member.Visible)
 		}
 	}
 	response = superTeamRequest(t, app, http.MethodPut,
-		"/api/super-teams/platform/membership/visibility", "alice", map[string]any{"visible": false})
+		"/api/super-teams/platform/membership/visibility", "alice", &pb.SuperTeamMembershipVisibilityRequest{Visible: false})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	response.Body.Close()
 	response = superTeamRequest(t, app, http.MethodGet, "/api/super-teams/platform", "", nil)
@@ -219,7 +213,7 @@ func TestSuperTeamRoutesLifecycleInvitationAndVisibility(t *testing.T) {
 	require.Empty(t, publicDetails.Team.CreatedBy)
 	require.Empty(t, publicDetails.Members)
 	response = superTeamRequest(t, app, http.MethodPut,
-		"/api/super-teams/platform/membership/visibility", "alice", map[string]any{"visible": true})
+		"/api/super-teams/platform/membership/visibility", "alice", &pb.SuperTeamMembershipVisibilityRequest{Visible: true})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	response.Body.Close()
 
@@ -228,7 +222,7 @@ func TestSuperTeamRoutesLifecycleInvitationAndVisibility(t *testing.T) {
 	response.Body.Close()
 
 	response = superTeamRequest(t, app, http.MethodPut, "/api/super-teams/platform/members/bob", "alice",
-		map[string]any{"level": core.SuperTeamRoleOwner})
+		&pb.SuperTeamMemberLevelRequest{Level: int32(core.SuperTeamRoleOwner)})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	response.Body.Close()
 	response = superTeamRequest(t, app, http.MethodDelete, "/api/super-teams/platform/membership", "alice", nil)
@@ -236,7 +230,7 @@ func TestSuperTeamRoutesLifecycleInvitationAndVisibility(t *testing.T) {
 	assert.Equal(t, "owner_cannot_leave", response.Header.Get("X-Renop-Error-Code"))
 	response.Body.Close()
 	response = superTeamRequest(t, app, http.MethodPut, "/api/super-teams/platform/members/alice", "alice",
-		map[string]any{"level": core.SuperTeamRoleManage})
+		&pb.SuperTeamMemberLevelRequest{Level: int32(core.SuperTeamRoleManage)})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	response.Body.Close()
 	response = superTeamRequest(t, app, http.MethodDelete, "/api/super-teams/platform/members/alice", "alice", nil)
@@ -249,30 +243,30 @@ func TestSuperTeamRoutesLifecycleInvitationAndVisibility(t *testing.T) {
 
 func TestSuperTeamAdministratorLimitOverrides(t *testing.T) {
 	app, _ := setupSuperTeamApp(t)
-	response := superTeamRequest(t, app, http.MethodPut, "/api/super-teams/users/bob/limits", "alice", map[string]any{
-		"create_limit": 0, "join_limit": 0,
+	response := superTeamRequest(t, app, http.MethodPut, "/api/super-teams/users/bob/limits", "alice", &pb.SuperTeamLimitOverrideRequest{
+		CreateLimit: proto.Int32(0), JoinLimit: proto.Int32(0),
 	})
 	assert.Equal(t, http.StatusForbidden, response.StatusCode)
 	response.Body.Close()
 
-	response = superTeamRequest(t, app, http.MethodPut, "/api/super-teams/users/bob/limits", "admin", map[string]any{
-		"create_limit": 0, "join_limit": 1,
+	response = superTeamRequest(t, app, http.MethodPut, "/api/super-teams/users/bob/limits", "admin", &pb.SuperTeamLimitOverrideRequest{
+		CreateLimit: proto.Int32(0), JoinLimit: proto.Int32(1),
 	})
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var status core.SuperTeamLimitStatus
+	var status pb.SuperTeamLimitStatus
 	decodeSuperTeamResponse(t, response, &status)
 	assert.Zero(t, status.CreateLimit)
-	assert.Equal(t, 1, status.JoinLimit)
+	assert.Equal(t, int32(1), status.JoinLimit)
 	assert.False(t, status.CreateLimitInherited)
 	assert.False(t, status.JoinLimitInherited)
 
-	response = superTeamRequest(t, app, http.MethodPut, "/api/super-teams/users/bob/limits", "admin", map[string]any{
-		"create_limit": -1, "join_limit": -1,
+	response = superTeamRequest(t, app, http.MethodPut, "/api/super-teams/users/bob/limits", "admin", &pb.SuperTeamLimitOverrideRequest{
+		CreateLimit: proto.Int32(-1), JoinLimit: proto.Int32(-1),
 	})
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	decodeSuperTeamResponse(t, response, &status)
-	assert.Equal(t, 1, status.CreateLimit)
-	assert.Equal(t, 3, status.JoinLimit)
+	assert.Equal(t, int32(1), status.CreateLimit)
+	assert.Equal(t, int32(3), status.JoinLimit)
 	assert.True(t, status.CreateLimitInherited)
 	assert.True(t, status.JoinLimitInherited)
 }
@@ -298,20 +292,17 @@ func TestSuperTeamResourceRoutesFilterPrivatePackages(t *testing.T) {
 	response := superTeamRequest(t, app, http.MethodGet,
 		"/api/super-teams/platform/resources?format=npm&limit=10&offset=0", "", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	var page struct {
-		Resources []*core.SuperTeamResource `json:"resources"`
-		Total     int                       `json:"total"`
-	}
+	var page pb.SuperTeamResourcesResponse
 	decodeSuperTeamResponse(t, response, &page)
-	require.Equal(t, 1, page.Total)
+	require.Equal(t, int64(1), page.Total)
 	require.Len(t, page.Resources, 1)
-	require.Equal(t, "@platform/public", page.Resources[0].Name)
+	assert.Equal(t, "@platform/public", page.Resources[0].Name)
 
 	response = superTeamRequest(t, app, http.MethodGet,
 		"/api/super-teams/platform/resources?format=npm&limit=10&offset=0", "alice", nil)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	decodeSuperTeamResponse(t, response, &page)
-	require.Equal(t, 2, page.Total)
+	require.Equal(t, int64(2), page.Total)
 	require.Len(t, page.Resources, 2)
 	response = superTeamRequest(t, app, http.MethodGet,
 		"/api/super-teams/missing/resources?format=npm", "", nil)
@@ -356,9 +347,13 @@ func TestSuperTeamLocksRequireLiveCookieAuthorityAndPreserveMetadata(t *testing.
 	SetupRoutes(app.Group("/api"), state)
 	request := func(method, path, name string, cookie bool) *http.Response {
 		t.Helper()
-		req := httptest.NewRequest(method, path, bytes.NewBufferString(`{"mode":"read","reason":"abuse"}`))
+		msg := &pb.ResourceLockRequest{Mode: "read", Reason: "abuse"}
+		data, err := proto.Marshal(msg)
+		require.NoError(t, err)
+		req := httptest.NewRequest(method, path, bytes.NewReader(data))
 		req.Header.Set("X-Test-User", name)
-		req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		req.Header.Set(fiber.HeaderContentType, protohttp.ContentType)
+		req.Header.Set(fiber.HeaderAccept, protohttp.ContentType)
 		if cookie {
 			req.AddCookie(&http.Cookie{Name: "renop_session", Value: name + "-session"})
 		}
@@ -380,7 +375,7 @@ func TestSuperTeamLocksRequireLiveCookieAuthorityAndPreserveMetadata(t *testing.
 		response := request(http.MethodGet, "/api/super-teams/locked", name, true)
 		require.Equal(t, want, response.StatusCode, name)
 		if want == http.StatusOK {
-			var details core.SuperTeamDetails
+			var details pb.SuperTeamDetailsResponse
 			decodeSuperTeamResponse(t, response, &details)
 			require.Len(t, details.Team.Locks, 1)
 			require.Equal(t, name != "alice", details.Moderator)

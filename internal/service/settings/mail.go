@@ -19,14 +19,12 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 
-	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/locale"
+	"renop/internal/httpx"
 	"renop/internal/mail"
 	"renop/internal/service/audit"
-	"renop/internal/service/captcha"
 	"renop/internal/service/mailqueue"
-	"renop/internal/utils"
+	"renop/pkg/locale"
 )
 
 type mailSettingsResponse struct {
@@ -72,7 +70,7 @@ func readMailSettingsRequest[T any](c fiber.Ctx, target *T, limit int64) error {
 	if err != nil || mediaType != fiber.MIMEApplicationJSON {
 		return fiber.ErrUnsupportedMediaType
 	}
-	return utils.ReadJSONLimited(c, target, limit)
+	return httpx.ReadJSONLimited(c, target, limit)
 }
 
 func getMailSettings(c fiber.Ctx, state *core.AppState) error {
@@ -166,12 +164,22 @@ func testMailSettings(c fiber.Ctx, state *core.AppState) error {
 	}
 	_, operator, _, _, _ := audit.ExtractAuthDetails(c, state)
 	cfg := state.Inner.Config.Load()
-	if cfg.Mail.Enabled {
-		if err := captcha.Require(c, state, config.CaptchaManualMail); err != nil {
-			return err
+	if err := mailqueue.ValidateManualMailRequest(c, state, request.To); err != nil {
+		if errors.Is(err, mailqueue.ErrMailFloodDetected) {
+			return nil
 		}
+		if errors.Is(err, mailqueue.ErrDisabled) {
+			return mailSettingsError(c, 503, "mail_disabled")
+		}
+		if errors.Is(err, mail.ErrRateLimited) {
+			return mailSettingsError(c, 429, "mail_manual_rate_limited")
+		}
+		if errors.Is(err, mailqueue.ErrRecipientBlocked) || errors.Is(err, mailqueue.ErrMailAddressMalformed) {
+			return mailSettingsError(c, 400, "mail_recipient_blocked")
+		}
+		return err
 	}
-	receipt, err := mailqueue.Enqueue(state, mailqueue.Request{AccountID: request.AccountID, Actor: operator, To: request.To, Scene: "test", Manual: true, IP: utils.ExtractIP(c, &cfg.Server),
+	receipt, err := mailqueue.Enqueue(state, mailqueue.Request{AccountID: request.AccountID, Actor: operator, To: request.To, Scene: "test", Manual: true, IP: httpx.ExtractIP(c, &cfg.Server),
 		Data: mail.TemplateData{Locale: locale.FromHeader(c.Get(fiber.HeaderAcceptLanguage))}})
 	if err != nil {
 		status, code := 503, "mail_unavailable"
@@ -189,8 +197,7 @@ func testMailSettings(c fiber.Ctx, state *core.AppState) error {
 		}
 		return mailSettingsError(c, status, code)
 	}
-	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.Status(202).JSON(receipt)
+	return mailqueue.WriteReceipt(c, receipt)
 }
 
 func getMailAccountStatus(c fiber.Ctx, state *core.AppState) error {

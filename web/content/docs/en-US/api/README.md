@@ -1,17 +1,17 @@
 ---
-title: API Index
+title: API overview
 order: 1
 category: API Reference
-description: RenoP HTTP RESTful and RPC API overview and endpoints
+description: Routes, credentials, binary protobuf and response handling
 ---
 
 # RenoP HTTP API
 
-RenoP provides a complete HTTP API for administrative automation, client integrations, and health monitoring. The server
-listens on `http://localhost:3000` by default.
+RenoP exposes management, package-client and OAuth authorization APIs. The default local address is
+`http://localhost:3000`.
 
-The [API reference](/api) documents management endpoints, client integration flows, and health monitoring. The
-raw [OpenAPI specification](/assets/openapi.yaml) is also available for direct reference and client generation.
+Start with [client integration](./client-integration.md) to select credentials and encoding. Use
+the [API reference](/api) to find an endpoint, or download the [OpenAPI specification](/assets/openapi.yaml).
 
 ## API Route Structure
 
@@ -27,6 +27,16 @@ raw [OpenAPI specification](/assets/openapi.yaml) is also available for direct r
 
 ## Wire Formats & Protobuf
 
+### Documentation convention
+
+Every endpoint reference states its HTTP method and path, credential type, permission/scope, bounded request and
+response message, success/error statuses, and effects on durable state. Code fences carry a language: use `http Request`
+and `http Response` for headers, `protobuf` for schemas, `json Decoded protobuf` for human-readable message fields,
+and `bash` for executable client commands. A decoded JSON example never changes the declared wire format. Do not
+paste session cookies or real secrets into examples. Package ecosystem exceptions explicitly name their own format.
+
+Security policies and their protobuf messages are indexed in [Login and token security](./login-security.md).
+
 Schema-backed management APIs use binary protobuf. Send `Content-Type: application/x-protobuf`; requests also accept
 `application/protobuf` and `application/octet-stream`, and a missing Content-Type defaults to protobuf. JSON request
 bodies are rejected with endpoint-specific `400` or `415` errors. Responses always use `application/x-protobuf`;
@@ -37,11 +47,16 @@ Control requests remain bounded to 1 MiB, with smaller endpoint limits retained.
 messages show decoded fields, not a JSON wire format. JSON-only endpoints, native registry protocols, raw upload parts,
 health text, and endpoint-specific errors retain their declared representations.
 
+Management admission checks the body before a handler can buffer it, including requests without `Content-Length`;
+oversized requests return `413`. Legal document settings retain their larger document budgets. Avatar, updater,
+MMDB and raw upload-part endpoints apply their own upload limits. Docker blob uploads stream into staging files,
+and failed reads or writes discard the incomplete upload instead of reporting success.
+
 ## Authentication Transports
 
 - **Browser cookie**: `renop_session=<session_id>`; the HttpOnly session secret is not accepted in headers or URLs.
 - **Bearer API token**: `Authorization: Bearer <token>`; endpoint scopes are intersected with account permissions.
-- **Basic Auth for package protocols**: `Authorization: Basic <base64(user:password_or_token)>`.
+- **Basic Auth for package protocols**: `Authorization: Basic <base64(user:api_token)>`.
 
 Basic credentials cannot call management APIs. Query-string credentials and `Authorization: Session` are rejected.
 
@@ -62,19 +77,39 @@ Basic credentials cannot call management APIs. Query-string credentials and `Aut
 
 ## API Reference Index
 
+### Getting started
+
+- [HTTP API Integration](./client-integration.md)
+
+### Identity and security
+
 - [Authentication API](./authentication.md)
-- [Tokens & Users API](./tokens.md)
-- [Maven Metadata API](./maven.md)
-- [Cargo Registry API](./cargo.md)
-- [Docker / OCI Registry API](./docker.md)
-- [npm Registry API](./npm.md)
-- [Global Teams API](./global-teams.md)
-- [Publication Quotas API](./publication-quotas.md)
-- [Review API](./reviews.md)
-- [Message Center API](./messages.md)
+- [API Tokens & Users](./tokens.md)
+- [Login and Token Security](./login-security.md)
+- [OAuth authorization server](./oauth-server.md)
+
+### Package protocols
+
 - [Storage & Upload API](./storage.md)
+- [Maven Registry API](./maven.md)
+- [Cargo Registry API](./cargo.md)
+- [npm Registry API](./npm.md)
+- [Docker / OCI Registry v2 API](./docker.md)
+- [GPG Cryptography API](./gpg.md)
+
+### Server operations
+
 - [Settings API](./settings.md)
 - [Status & Telemetry API](./status.md)
-- [GPG Cryptography API](./gpg.md)
-- [Rate Limiting Reference](./rate-limit.md)
-- [Updater API](./updater.md)
+- [In-Place Updater API](./updater.md)
+- [Global and activity logs](./logs.md)
+- [Download Statistics API](./statistics.md)
+- [Rate Limiting & Defense](./rate-limit.md)
+
+### Teams, messages and quotas
+
+- [Global Teams](./global-teams.md)
+- [Ticket API](./tickets.md)
+- [Message Center API](./messages.md)
+- [Traffic Pools and Reset Cards](./traffic.md)
+- [Publication Quotas](./publication-quotas.md)

@@ -7,8 +7,8 @@ description: Configuring Nginx and Caddy reverse proxies with TLS termination an
 
 # Reverse Proxy Setup
 
-In production deployments, RenoP is commonly placed behind Nginx, Caddy, or a cloud load balancer for TLS termination,
-traffic routing, and DDoS protection.
+Use a reverse proxy to terminate HTTPS and forward requests to RenoP. The examples below configure Nginx and Caddy for
+streaming uploads. Trust forwarded client-IP headers only from configured proxy addresses.
 
 ## Nginx Configuration
 

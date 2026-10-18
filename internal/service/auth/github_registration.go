@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"renop/internal/core"
+	"renop/internal/httpx"
 	"renop/internal/service/audit"
-	"renop/internal/utils"
 
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
@@ -97,6 +97,6 @@ func importRegistrationGitHubAvatar(c fiber.Ctx, state *core.AppState, profile *
 		return false
 	}
 	audit.Log(state, &core.AuditLogEntry{Username: profile.Username, Operator: profile.Username, Action: audit.ActionProfileUpdate,
-		Details: "Updated profile avatar from GitHub", AuthMethod: "Registration", IP: utils.ExtractIP(c, &state.Inner.Config.Load().Server)})
+		Details: "Updated profile avatar from GitHub", AuthMethod: "Registration", IP: httpx.ExtractIP(c, &state.Inner.Config.Load().Server)})
 	return true
 }

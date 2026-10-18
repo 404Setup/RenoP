@@ -29,9 +29,9 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/service/index"
 	"renop/internal/service/storage"
-	"renop/internal/testutil"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
 )
 
 func newMavenRouteState(t *testing.T) (*core.AppState, *config.User) {
@@ -187,7 +187,7 @@ func TestMavenPermanentDeprecationKeepsDownloadsAndBlocksMutations(t *testing.T)
 	storage.SetupRoutes(app, state)
 
 	response := mavenRequest(t, app, http.MethodPut,
-		"/releases/com/example/demo/1.0/demo-1.0.jar", "artifact")
+		"/releases/com/example/demo/1.0/demo-1.0.jar", string(testutil.ZIP(t, "artifact.txt", []byte("artifact"))))
 	require.Equal(t, http.StatusCreated, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 	response = mavenRequest(t, app, http.MethodPut,
@@ -208,12 +208,14 @@ func TestMavenPermanentDeprecationKeepsDownloadsAndBlocksMutations(t *testing.T)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 	response = func() *http.Response {
-		authorizer := storage.MavenMutationAuthorizer
-		storage.MavenMutationAuthorizer = func(_ *core.AppState, _ *config.User,
+		previousHooks := storage.GetMavenHooks()
+		updatedHooks := previousHooks
+		updatedHooks.MutationAuthorizer = func(_ *core.AppState, _ *config.User,
 			_ *config.Repository, _ string, _ int) error {
 			return nil // Simulate a mutation authorized immediately before deprecation won the repository gate.
 		}
-		defer func() { storage.MavenMutationAuthorizer = authorizer }()
+		storage.ConfigureMavenHooks(updatedHooks)
+		defer func() { storage.ConfigureMavenHooks(previousHooks) }()
 		return mavenRequest(t, app, http.MethodPut,
 			"/releases/com/example/demo/2.0/demo-2.0.jar", "blocked")
 	}()
@@ -271,7 +273,7 @@ func TestMavenDomainCloseKeepsDownloadsAndReleasedClaimNeedsReview(t *testing.T)
 	SetupRoutes(app.Group("/api"), state)
 	storage.SetupRoutes(app, state)
 	response := mavenRequest(t, app, http.MethodPut,
-		"/releases/com/closed/demo/1.0/demo-1.0.jar", "artifact")
+		"/releases/com/closed/demo/1.0/demo-1.0.jar", string(testutil.ZIP(t, "artifact.txt", []byte("artifact"))))
 	require.Equal(t, http.StatusCreated, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 	response = mavenRequest(t, app, http.MethodPost,
@@ -487,7 +489,7 @@ func TestMavenDomainForceVerificationAndCrossRepositoryReuse(t *testing.T) {
 	response = mavenRequest(t, app, http.MethodPut, "/snapshots/com/example/free-form.txt", "blocked")
 	require.Equal(t, http.StatusForbidden, response.StatusCode)
 	require.NoError(t, response.Body.Close())
-	response = mavenRequest(t, app, http.MethodPut, "/snapshots/com/example/demo/2.0/demo-2.0.jar", "artifact")
+	response = mavenRequest(t, app, http.MethodPut, "/snapshots/com/example/demo/2.0/demo-2.0.jar", string(testutil.ZIP(t, "artifact.txt", []byte("artifact"))))
 	require.Equal(t, http.StatusCreated, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 	response = mavenRequest(t, app, http.MethodGet,
@@ -520,7 +522,7 @@ func TestMavenDomainForceVerificationAndCrossRepositoryReuse(t *testing.T) {
 	assert.Equal(t, 2, crossRepositoryDetails.Domain.RepositoryCount)
 	assert.Equal(t, 2, crossRepositoryDetails.Domain.MemberCount)
 	response = mavenRequest(t, app, http.MethodPut,
-		"/private/com/example/secret/1.0/secret-1.0.jar", "private artifact")
+		"/private/com/example/secret/1.0/secret-1.0.jar", string(testutil.ZIP(t, "artifact.txt", []byte("private artifact"))))
 	require.Equal(t, http.StatusCreated, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 

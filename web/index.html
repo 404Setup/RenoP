@@ -1,11 +1,11 @@
 <!--
-  ~ Copyright (c) 2026 404Setup. All rights reserved.
+  ~ Copyright (C) 2026  404Setup.
   ~
-  ~ This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+  ~ This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
   ~
-  ~ If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+  ~ This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
   ~
-  ~ This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+  ~ You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
   -->
 
 <!DOCTYPE html>
@@ -14,12 +14,15 @@
     <meta charset="UTF-8"/>
     <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
     <title>RenoP — Self-hosted artifact repository</title>
-    <meta content="RenoP is a self-hosted repository for Maven, Cargo, npm, Docker/OCI, and generic files, with mirrors, access control, and a built-in management UI."
+    <meta content="Host package repositories and files with one Go service. Configure storage, upstream mirrors and access from the built-in RenoP web UI."
           name="description">
+    <link rel="preconnect" href="/" crossorigin>
+    <link rel="dns-prefetch" href="/">
     <link href="/svg/logo.svg" rel="icon" type="image/svg+xml">
-    <link as="style" href="/css/style.css" rel="preload">
+    <link as="style" href="/css/style.css" rel="preload" fetchpriority="high">
     <link href="/css/style.css" rel="stylesheet">
-    <link href="/js/main.js" rel="modulepreload">
+    <link href="/js/main.js" rel="modulepreload" fetchpriority="high">
+    <link rel="prefetch" href="/content/docs-index.json" as="fetch" crossorigin="anonymous">
 </head>
 <body>
 <div id="app"></div>

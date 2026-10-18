@@ -3,6 +3,8 @@
  *
  * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
  *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
  * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
  */
 
@@ -12,7 +14,10 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/mailqueue"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func getMailJobStatus(c fiber.Ctx, state *core.AppState) error {
@@ -47,5 +52,8 @@ func getMailJobStatus(c fiber.Ctx, state *core.AppState) error {
 		return c.SendStatus(404)
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(mailqueue.View(job))
+	return protohttp.Write(c, &pb.MailReceipt{
+		Id:     job.ID,
+		Status: job.Status,
+	})
 }

@@ -11,6 +11,8 @@
 package storage
 
 import (
+	"sync/atomic"
+
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/config"
@@ -18,37 +20,47 @@ import (
 	"renop/internal/service/auth"
 )
 
-// MavenMutationAuthorizer is wired by the Maven service to avoid a package cycle.
-var MavenMutationAuthorizer func(state *core.AppState, user *config.User, repo *config.Repository, path string, requiredLevel int) error
+// MavenHooks connects Maven domain authorization and publication logic without a package cycle.
+type MavenHooks struct {
+	MutationAuthorizer         func(state *core.AppState, user *config.User, repo *config.Repository, path string, requiredLevel int) error
+	MutationGuard              func(state *core.AppState, repo *config.Repository, path string) error
+	PublicationQuotaOwner      func(state *core.AppState, username string, repo *config.Repository, path string) (string, error)
+	ReadAuthorizer             func(state *core.AppState, user *config.User, repo *config.Repository, path string, isRoot bool) (bool, error)
+	ReadLocks                  func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, path string) (bool, error)
+	PublicationReviewCandidate func(path string) bool
+	PublicationProcessor       func(state *core.AppState, repo *config.Repository, username string, files []*core.ReviewFile) (*core.PublicationReviewResult, error)
+	MirrorRecorder             func(state *core.AppState, repository, path string, size, modTime int64) error
+	UploadChallenge            func(fiber.Ctx, *core.AppState, *config.Repository, string) error
+}
 
-// MavenMutationGuard rechecks package immutability while the repository mutation gate is held.
-var MavenMutationGuard func(state *core.AppState, repo *config.Repository, path string) error
+var registeredMavenHooks atomic.Pointer[MavenHooks]
 
-// MavenPublicationQuotaOwner resolves the global-team quota owner for an authorized Maven path.
-var MavenPublicationQuotaOwner func(state *core.AppState, username string, repo *config.Repository, path string) (string, error)
+// ConfigureMavenHooks installs the active Maven hook callbacks.
+func ConfigureMavenHooks(h MavenHooks) {
+	registeredMavenHooks.Store(&h)
+	UpdateProtocol(config.RepositoryFormatMaven, func(p *Protocol) {
+		p.IsPublicationReviewFile = h.PublicationReviewCandidate
+		p.ProcessPublicationReview = h.PublicationProcessor
+		p.RecordMirroredArtifact = nil
+		if h.MirrorRecorder != nil {
+			p.RecordMirroredArtifact = func(state *core.AppState, repo *config.Repository, path string, size, modTime int64) error {
+				return h.MirrorRecorder(state, repo.Name, path, size, modTime)
+			}
+		}
+	})
+}
 
-// MavenReadAuthorizer is wired by the Maven service for private-domain membership reads.
-var MavenReadAuthorizer func(state *core.AppState, user *config.User, repo *config.Repository, path string, isRoot bool) (bool, error)
-
-// MavenReadLocks runs before cached bytes, conditionals, and mirror requests.
-var MavenReadLocks func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, path string) (bool, error)
-
-// MavenPublicationReviewCandidate classifies paths that may require pre-commit review hiding.
-var MavenPublicationReviewCandidate func(path string) bool
-
-// MavenPublicationProcessor records visible catalog metadata or creates one hidden publication review.
-var MavenPublicationProcessor func(state *core.AppState, repo *config.Repository, username string,
-	files []*core.ReviewFile) (*core.PublicationReviewResult, error)
-
-// MavenMirrorRecorder is wired by the Maven service to retain mirror provenance in its catalog.
-var MavenMirrorRecorder func(state *core.AppState, repository, path string, size, modTime int64) error
-
-// MavenUploadChallenge identifies first browser publication using the Maven catalog.
-var MavenUploadChallenge func(fiber.Ctx, *core.AppState, *config.Repository, string) error
+// GetMavenHooks returns the currently registered Maven hook callbacks.
+func GetMavenHooks() MavenHooks {
+	if h := registeredMavenHooks.Load(); h != nil {
+		return *h
+	}
+	return MavenHooks{}
+}
 
 // RequireMavenUploadCaptcha checks new browser uploads before staging or upload-session allocation.
 func RequireMavenUploadCaptcha(c fiber.Ctx, state *core.AppState, repo *config.Repository, path string) error {
-	if repo.NormalizedFormat() != config.RepositoryFormatMaven ||
+	if repo == nil || repo.NormalizedFormat() != config.RepositoryFormatMaven ||
 		state.Inner.Config.Load().Captcha.EffectiveScope(config.CaptchaPackageCreate) == "" {
 		return nil
 	}
@@ -56,8 +68,9 @@ func RequireMavenUploadCaptcha(c fiber.Ctx, state *core.AppState, repo *config.R
 	if kind == "password" || kind == "api_token" {
 		return nil
 	}
-	if MavenUploadChallenge == nil {
+	hooks := GetMavenHooks()
+	if hooks.UploadChallenge == nil {
 		return fiber.ErrServiceUnavailable
 	}
-	return MavenUploadChallenge(c, state, repo, path)
+	return hooks.UploadChallenge(c, state, repo, path)
 }

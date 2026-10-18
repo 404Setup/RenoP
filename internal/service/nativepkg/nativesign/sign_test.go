@@ -24,7 +24,7 @@ import (
 	"renop/internal/config"
 	"renop/internal/configstore"
 	"renop/internal/core"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/clearsign"
@@ -80,11 +80,11 @@ func TestPersistentIndexSignatures(t *testing.T) {
 	if _, err := openpgp.CheckArmoredDetachedSignature(ring, strings.NewReader("tampered"), bytes.NewReader(signature), nil); err == nil {
 		t.Fatal("accepted tampered release")
 	}
-	clear, err := Cleartext(keys, data)
+	cleartext, err := Cleartext(keys, data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	block, rest := clearsign.Decode(clear)
+	block, rest := clearsign.Decode(cleartext)
 	if block == nil || len(rest) != 0 {
 		t.Fatal("invalid clearsigned document")
 	}

@@ -11,22 +11,20 @@
 package settings
 
 import (
+	"renop/internal/pbconv"
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/audit"
-	"renop/internal/service/repositorygate"
 	"renop/internal/service/statistics"
+	"renop/internal/storage/repositorygate"
 	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
-)
 
-type downloadStatisticsRequest struct {
-	Enabled *bool `json:"enabled"`
-}
+	"github.com/404Setup/RenoP/pkg/pb"
+)
 
 func getRepositoryDownloadStatistics(c fiber.Ctx, state *core.AppState) error {
 	if !isManager(c) {
@@ -38,7 +36,7 @@ func getRepositoryDownloadStatistics(c fiber.Ctx, state *core.AppState) error {
 		result[name] = repository.DownloadStatisticsEnabled()
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return protohttp.Write(c, pb.FromRepositoryDownloadStatistics(result))
+	return protohttp.Write(c, pbconv.FromRepositoryDownloadStatistics(result))
 }
 
 func putRepositoryDownloadStatistics(c fiber.Ctx, state *core.AppState) error {
@@ -49,20 +47,11 @@ func putRepositoryDownloadStatistics(c fiber.Ctx, state *core.AppState) error {
 	if !utils.IsValidRepositoryName(repository) || len(c.Body()) > 1024 {
 		return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
 	}
-	var enabled bool
-	if strings.Contains(c.Get(fiber.HeaderContentType), "application/json") {
-		var request downloadStatisticsRequest
-		if err := c.Bind().Body(&request); err != nil || request.Enabled == nil {
-			return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
-		}
-		enabled = *request.Enabled
-	} else {
-		var request pb.UpdateRepositoryDownloadStatisticsRequest
-		if err := protohttp.Read(c, &request); err != nil {
-			return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
-		}
-		enabled = request.Enabled
+	var request pb.UpdateRepositoryDownloadStatisticsRequest
+	if err := protohttp.Read(c, &request); err != nil {
+		return c.Status(fiber.StatusBadRequest).SendString("Bad Request")
 	}
+	enabled := request.Enabled
 	releaseMigration := repositorygate.AcquireMigration(repository)
 	defer releaseMigration()
 	state.Inner.ConfigWriteLock.Lock()

@@ -28,18 +28,18 @@ repositories:
     require_gpg_signature: true
     publication_review: every_version
     download_statistics: true
-    mirrors: [ ]
+    mirrors: []
   crates:
     name: crates
     format: cargo
     visibility: PUBLIC
-    mirrors: [ ]
+    mirrors: []
   containers:
     name: containers
     format: docker
     visibility: PRIVATE
     allow_redeployment: false
-    mirrors: [ ]
+    mirrors: []
 ```
 
 ## リポジトリ項目
@@ -99,8 +99,8 @@ mirrors:
     negative_cache: true
     timeout_secs: 30
     proxy: ""
-    allow_artifacts: [ ]
-    deny_artifacts: [ ]
+    allow_artifacts: []
+    deny_artifacts: []
 ```
 
 | 項目              | 既定    | 説明                                         |

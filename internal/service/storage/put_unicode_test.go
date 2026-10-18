@@ -23,7 +23,7 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/storage/index"
 	"renop/internal/utils"
 )
 
@@ -58,7 +58,7 @@ func TestUnicodeFilenameUploadAndDownload(t *testing.T) {
 		return HandleHead(c, state, repo, storagePath)
 	})
 
-	want := []byte("unicode artifact content")
+	want := mavenTestArchive(t, "unicode artifact content")
 	const artifactURL = "/releases/%E4%B8%AD%E6%96%87/%E4%BE%9D%E8%B5%96%20%F0%9F%9A%80.jar"
 	req := httptest.NewRequest(http.MethodPut, artifactURL, bytes.NewReader(want))
 	resp, err := app.Test(req)

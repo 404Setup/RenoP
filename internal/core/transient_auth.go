@@ -20,15 +20,16 @@ const maxTransientAuthStates = 2048
 
 // TransientAuthState binds one short-lived external authentication flow to its initiating account and route.
 type TransientAuthState struct {
-	Provider    string
-	UserID      string
-	ReturnTo    string
-	Intent      string
-	SessionHash string
-	Snapshot    string
-	Verifier    string
-	ConfigHash  string
-	ExpiresAt   int64
+	Provider       string
+	UserID         string
+	ReturnTo       string
+	Intent         string
+	SessionHash    string
+	Snapshot       string
+	Verifier       string
+	ConfigHash     string
+	ExpiresAt      int64
+	NonInteractive bool
 }
 
 // TransientAuthStateStore is a bounded single-use state store for external authentication redirects.

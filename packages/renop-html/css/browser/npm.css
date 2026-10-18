@@ -1,0 +1,220 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+/* npm protocol specific presentation (shell, hero, catalog, and versions unified in protocol.css) */
+
+.npm-dist-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin-top: 0.5rem;
+}
+
+.npm-dist-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.35rem 0.65rem;
+    border: 1px solid var(--border-color);
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--text-color) 3%, transparent);
+    font-size: 0.78rem;
+}
+
+.npm-dist-tag code {
+    color: var(--link-hover-color);
+    font-weight: 700;
+}
+
+.npm-keyword-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.npm-keyword {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.15rem 0.5rem;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text-color) 4%, transparent);
+    font-size: 0.72rem;
+    color: color-mix(in srgb, var(--text-color) 78%, transparent);
+}
+
+.npm-project-people {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.npm-project-person {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.82rem;
+}
+
+.npm-project-person span {
+    color: color-mix(in srgb, var(--text-color) 58%, transparent);
+    font-size: 0.76rem;
+}
+
+.npm-project-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+.npm-project-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.65rem;
+    border: 1px solid var(--border-color);
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--text-color) 3%, transparent);
+    color: var(--text-color);
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.npm-project-link:hover {
+    border-color: var(--link-hover-color);
+    color: var(--link-hover-color);
+    text-decoration: none;
+}
+
+.npm-project-link svg {
+    width: 14px;
+    height: 14px;
+}
+
+.npm-dialog-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.npm-dialog-fields label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+.npm-input,
+.npm-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: 0.55rem;
+    background: var(--input-bg, var(--card-bg));
+    color: var(--text-color);
+    font: inherit;
+    font-size: 0.85rem;
+}
+
+.npm-input:focus,
+.npm-textarea:focus {
+    border-color: var(--link-hover-color);
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--link-hover-color) 18%, transparent);
+}
+
+.npm-checkbox-label {
+    flex-direction: row !important;
+    align-items: center;
+    gap: 0.5rem !important;
+    cursor: pointer;
+}
+
+/* npm compatibility and legacy contract rules */
+.npm-command {
+    background: color-mix(in srgb, var(--text-color) 2.5%, transparent);
+}
+
+.npm-command-header strong {
+    color: var(--text-color);
+    font-weight: 700;
+}
+
+.npm-command pre {
+    overflow-x: auto;
+}
+
+.npm-command pre code {
+    color: color-mix(in srgb, var(--text-color) 72%, transparent);
+}
+
+.npm-package-card {
+    background: color-mix(in srgb, var(--text-color) 2.5%, transparent);
+}
+
+.npm-invite-input {
+    border: 1px solid var(--border-color);
+    background: var(--input-bg, var(--card-bg));
+    color: var(--text-color);
+}
+
+.npm-member-remove {
+    border: 1px solid color-mix(in srgb, #dc2626 34%, var(--border-color));
+    background: color-mix(in srgb, #dc2626 9%, transparent);
+    color: #dc2626;
+}
+
+.npm-information-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(17rem, 0.65fr);
+}
+
+.npm-version-digest-box {
+    display: flex;
+}
+
+.npm-metadata-copy {
+    position: relative;
+    flex-shrink: 0;
+    display: inline-flex;
+}
+
+.npm-metadata-copy:hover,
+.npm-metadata-copy:focus-visible {
+    transform: translateY(-1px);
+}
+
+.npm-metadata-copy.copied {
+    border-color: color-mix(in srgb, #10b981 48%, var(--border-color));
+    background: color-mix(in srgb, #10b981 10%, var(--card-bg));
+    color: #059669;
+}
+
+.npm-metadata-copy .copy-toast {
+    margin-left: 0.3rem;
+    font-size: 0.7rem;
+    white-space: nowrap;
+    max-width: 15.5rem;
+}
+
+@media (max-width: 700px) {
+    .npm-invite-controls {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .npm-version-digest {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

@@ -20,14 +20,21 @@ import (
 	"renop/internal/core"
 	"renop/internal/service/auth"
 	"renop/internal/service/conan"
-	"renop/internal/service/index"
+	"renop/internal/service/nativepkg"
+	"renop/internal/storage/index"
 
 	"github.com/gofiber/fiber/v3"
 )
 
-func conanEngine() repositoryEngine {
-	engine := managedNativeEngine()
-	engine.prepare = func(c fiber.Ctx, state *core.AppState, repo *config.Repository, _ string, relative string) (string, bool, error) {
+func conanProtocol() Protocol {
+	p := managedNativeBaseProtocol(config.RepositoryFormatConan)
+	p.AcquireDeleteLock = acquireNativeDeleteLock(func(repoName, reqPath string) (func(), bool) {
+		if name, _, ok := nativepkg.ConanIdentity(reqPath); ok {
+			return nativepkg.AcquireMutation(repoName, name), true
+		}
+		return nil, false
+	})
+	p.Prepare = func(c fiber.Ctx, state *core.AppState, repo *config.Repository, _ string, relative string) (string, bool, error) {
 		if isRepositoryRead(c) && (relative == "v1/ping" || relative == "v2/ping") {
 			c.Set("X-Conan-Server-Capabilities", "revisions")
 			return relative, true, c.SendString("RenoP")
@@ -42,20 +49,20 @@ func conanEngine() repositoryEngine {
 		}
 		return relative, false, nil
 	}
-	engine.deniedRead = func(c fiber.Ctx, user *config.User, _ *config.Repository, _ string) (bool, error) {
+	p.DeniedRead = func(c fiber.Ctx, user *config.User, _ *config.Repository, _ string) (bool, error) {
 		if user == nil || user.Username == "guest" {
 			return true, conanChallenge(c)
 		}
 		return true, c.SendStatus(fiber.StatusForbidden)
 	}
-	baseAuthorize := engine.authorizeWrite
-	engine.authorizeWrite = func(c fiber.Ctx, state *core.AppState, user *config.User, repo *config.Repository, relative string) (bool, error) {
+	baseAuthorize := p.AuthorizeWrite
+	p.AuthorizeWrite = func(c fiber.Ctx, state *core.AppState, user *config.User, repo *config.Repository, relative string) (bool, error) {
 		if user == nil || user.Username == "guest" {
 			return true, conanChallenge(c)
 		}
 		return baseAuthorize(c, state, user, repo, relative)
 	}
-	engine.handle = func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, relative string, _ bool) (bool, error) {
+	p.Handle = func(c fiber.Ctx, state *core.AppState, repo *config.Repository, storagePath, relative string, _ bool) (bool, error) {
 		if relative == "v2/users/check_credentials" && isRepositoryRead(c) {
 			if user := auth.GetUser(c); user == nil || user.Username == "guest" {
 				return true, conanChallenge(c)
@@ -108,7 +115,7 @@ func conanEngine() repositoryEngine {
 		}
 		return true, c.SendStatus(fiber.StatusNotFound)
 	}
-	return engine
+	return p
 }
 
 func conanChallenge(c fiber.Ctx) error {

@@ -20,9 +20,9 @@ import (
 	"time"
 
 	"renop/internal/core"
-	"renop/internal/utils/secretcipher"
+	"renop/pkg/secretcipher"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 	"github.com/gofiber/fiber/v3"
 )
 

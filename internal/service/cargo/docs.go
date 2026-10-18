@@ -71,7 +71,7 @@ func (h Handler) getDocStatus(c fiber.Ctx, state *core.AppState, repo *config.Re
 	}
 
 	user := auth.GetUser(c)
-	canRead, err := CanReadRepository(state, user, repo, "", true)
+	canRead, err := CanReadRepository(state, user, repo, crateName, false)
 	if err != nil || !canRead {
 		return c.Status(fiber.StatusNotFound).SendString("Not found")
 	}

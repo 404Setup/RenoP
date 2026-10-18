@@ -30,6 +30,10 @@ CPU が実際に対応するティアを選びます。v3/v4 バイナリは古�
 
 ## 検証と実行
 
+初回導入には、保存前に署名と有効期限内の鍵状態を検証するダウンロードセンターをお勧めします。
+以下のコマンドが確認するのは内容の整合性だけです。直接取得した未検証のファイルは実行せず、
+検証済みの配布ファイルを使うか、信頼できるソースからビルドしてください。
+
 チャネルの `info.json` は各ターゲットの SHA-256 を含みます。展開前に `.br` を検証します。
 
 ```bash
@@ -65,7 +69,7 @@ Windows SCM、systemd、OpenRC、LaunchDaemons、rc.d に対応します。
 必要なツールチェーン:
 
 - **Go**: [404Setup/go](https://github.com/404Setup/go/releases) fork、Go 1.28+
-- **Frontend**: Node.js 24+ と pnpm
+- **Frontend**: Node.js 26 以降と `package.json` で指定された pnpm
 - **Script**: PowerShell 7 (`pwsh`)
 - **Protobuf**: `protoc` と `protoc-gen-go`
 
@@ -76,22 +80,27 @@ Windows SCM、systemd、OpenRC、LaunchDaemons、rc.d に対応します。
 $env:GOROOT = "D:\tools\go"
 $env:PATH = "$env:GOROOT\bin;$env:PATH"
 
-# 2. Install dependencies and compile frontend
+# 2. Install workspace dependencies
 pnpm install --frozen-lockfile
-pnpm run build:frontend
 
-# 3. Compile binary
+# 3. Generate shared inputs and compile
 pwsh ./build.ps1 c nb    # Current OS only, unzipped binary output
 pwsh ./build.ps1 c       # Current OS packaged as a raw Brotli stream
 pwsh ./build.ps1 s       # Mainstream platforms (Linux/Windows amd64/amd64v4/arm64)
 pwsh ./build.ps1         # Full cross-compilation matrix
 ```
 
-スクリプトは Brotli エンコーダー CLI を自動インストールします。コンパイルは最大 4 タスクで、ターゲット完了ごとに圧縮を
-開始し、独立した最大 8 ワーカーで並列処理します。
+ビルドスクリプトはコンパイル前に protobuf の生成コードと画面の配布ファイルを作成します。
+上のコマンドでは画面を別途ビルドする必要はありません。
+コンパイルと圧縮はそれぞれ独立した、同時実行数に上限のある処理群で実行します。
 
-両方の HTML 入口はメタ情報とアプリのマウント先だけを保持します。`js/shell.js` は共有 DOM ヘルパーと `js/views/`
-のコンポーネントでナビゲーション、ページ、ダイアログを作成します。フロントエンドの `js/bootstrap.js`
-は、初期化時に要素を検索する処理モジュールより先に画面を配置します。ブランド設定はエスケープ済みの HTML data 属性から DOM
-のテキストやプロパティへ渡されます。JS コンポーネントを編集して `pnpm run build:frontend` または `pnpm run build:web`
-を実行します。ビューも i18n 検証対象です。保存した管理タブは `/` のみで復元し、直接リンクを維持します。
+オンライン更新は公式配布元だけを許可し、改変されていない信頼済みの公式署名を必須とします。
+オフライン更新では、署名の欠落、不正、不明な署名、失効した署名を警告し、実行前に明示的な確認を求めます。
+SHA-256 だけでは内容の整合性しか確認できず、配布元を保証できません。
+ダウンロードセンターは、ビルド時に固定された Ed25519 公開鍵、選択した OS と CPU 構成、
+配布ファイルと実行ファイル双方のハッシュを検証してから `.br` や ZIP を保存します。
+署名がない、または不正な配布ファイルは保存できません。過去の未署名 ZIP も同様です。
+オンライン更新とダウンロードには、独立した鍵で署名された最新の鍵状態も必要です。
+古い状態を再送しても、確認済みの鍵の失効は取り消されません。
+ブラウザーには Web Crypto の Ed25519、Web Locks、ローカル保存機能が必要です。
+オフライン用パッケージと署名ファイルを一緒に保存してください。サーバーはインストール前に署名を再検証します。

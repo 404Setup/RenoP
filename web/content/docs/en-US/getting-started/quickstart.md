@@ -23,17 +23,18 @@ $env:RENOP_DEFAULT_ADMIN_PASSWORD='your-admin-password'
 Without the variable, RenoP generates a random password and prints it once to stdout. Store it immediately, then open
 `http://localhost:3000`. The service binds `0.0.0.0:3000` by default; use TLS or a trusted reverse proxy in production.
 
-## Default and new repositories
+## Create repositories
 
-A new database starts with three backward-compatible Maven repositories:
+A fresh installation starts with an empty repository set. Sign in as the administrator and create each repository
+explicitly from repository management. Choose its name, protocol, visibility, storage, and publication policy before
+configuring clients. Names such as `releases`, `snapshots`, and `private` are examples, not automatically created paths.
+Maven, npm, Cargo, Docker, Conan, Conda, APK, apt, rpm/yum, and `files` repositories share this explicit setup.
 
-| Path         | Visibility | Policy                         |
-|:-------------|:-----------|:-------------------------------|
-| `/releases`  | `PUBLIC`   | Maven, redeployment disabled   |
-| `/snapshots` | `PUBLIC`   | Maven, redeployment enabled    |
-| `/private`   | `PRIVATE`  | Maven, authentication required |
+Repository definitions are persisted in the application database. An existing `repositories.yaml` is imported only
+when that database has no committed repository settings, then archived. An intentionally empty saved set remains empty
+after restart. Editing the archived YAML does not change the running configuration.
 
-Create npm, Cargo, Docker, or `files` repositories explicitly from repository management. Docker images and npm
+Docker images and npm
 packages must be reserved from their repository page before clients can push. Cargo names are created only after the
 upstream name check succeeds. Maven publication additionally requires a verified domain from the account menu.
 

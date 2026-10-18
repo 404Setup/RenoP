@@ -24,9 +24,9 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/service/index"
 	"renop/internal/service/statistics"
-	"renop/internal/testutil"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
 )
 
 func insertDownloadFixture(t *testing.T, state *core.AppState, storagePath, relativePath string, contents []byte) {

@@ -154,7 +154,6 @@ func assertELF(t *testing.T, goarch string, machine elf.Machine, data elf.Data, 
 func TestValidateELF_KnownArchMatch(t *testing.T) {
 	assertELF(t, "amd64", elf.EM_X86_64, elf.ELFDATA2LSB, false)
 	assertELF(t, "arm64", elf.EM_AARCH64, elf.ELFDATA2LSB, false)
-	assertELF(t, "riscv64", elf.EM_RISCV, elf.ELFDATA2LSB, false)
 	assertELF(t, "loong64", elf.EM_LOONGARCH, elf.ELFDATA2LSB, false)
 }
 
@@ -489,10 +488,10 @@ func TestExtractExecutableFromZip_NightlyMissingPlatform(t *testing.T) {
 	})
 	outer := writeZip(t, map[string][]byte{
 		"renop-nightly-openbsd-loong64.zip": junk,
-		"renop-nightly-netbsd-riscv64.zip":  junk,
+		"renop-nightly-netbsd-arm64.zip":    junk,
 	})
 	if archiveMatchesPlatform("renop-nightly-openbsd-loong64.zip", runtime.GOOS, runtime.GOARCH) ||
-		archiveMatchesPlatform("renop-nightly-netbsd-riscv64.zip", runtime.GOOS, runtime.GOARCH) {
+		archiveMatchesPlatform("renop-nightly-netbsd-arm64.zip", runtime.GOOS, runtime.GOARCH) {
 		t.Skip("host matches fixture platform")
 	}
 

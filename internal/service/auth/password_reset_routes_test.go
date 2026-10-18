@@ -11,26 +11,44 @@
 package auth
 
 import (
+	"bytes"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
+	"google.golang.org/protobuf/proto"
 
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/mail"
-	"renop/internal/service/mailqueue"
-	"renop/internal/testutil"
+	"renop/pkg/testutil"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
+
+func protoPasswordResetRequest(t *testing.T, app *fiber.App, method, path string, msg proto.Message) *http.Response {
+	t.Helper()
+	var payload bytes.Buffer
+	if msg != nil {
+		body, err := proto.Marshal(msg)
+		require.NoError(t, err)
+		payload.Write(body)
+	}
+	request := httptest.NewRequest(method, path, &payload)
+	request.Header.Set(fiber.HeaderContentType, protohttp.ContentType)
+	response, err := app.Test(request)
+	require.NoError(t, err)
+	return response
+}
 
 func TestEmailPasswordResetRoutes(t *testing.T) {
 	db, err := database.InitDB(config.DatabaseConfig{Driver: "sqlite", Dsn: filepath.Join(testutil.TempDir(t), "reset-routes.db"), MaxOpenConns: 1, MaxIdleConns: 1})
@@ -60,7 +78,7 @@ func TestEmailPasswordResetRoutes(t *testing.T) {
 	setupPasswordResetRoutes(app.Group("/api/auth"), state)
 	app.Get("/api/auth/mail/:id", func(c fiber.Ctx) error { return getMailJobStatus(c, state) })
 	for _, path := range []string{"request", "confirm"} {
-		response := accountSecurityRequest(t, app, "POST", "/api/auth/password-reset/"+path, map[string]string{}, "")
+		response := protoPasswordResetRequest(t, app, "POST", "/api/auth/password-reset/"+path, nil)
 		require.Equal(t, 404, response.StatusCode)
 		require.Equal(t, "mail_disabled", response.Header.Get("X-Renop-Error-Code"))
 		require.NoError(t, response.Body.Close())
@@ -68,20 +86,22 @@ func TestEmailPasswordResetRoutes(t *testing.T) {
 	cfg.Mail.Enabled = true
 	state.Inner.Config.Store(cfg)
 	var knownCode string
-	response := accountSecurityRequest(t, app, "POST", "/api/auth/password-reset/request", map[string]string{"email": "unknown@example.com"}, "")
+	response := protoPasswordResetRequest(t, app, "POST", "/api/auth/password-reset/request", &pb.PasswordResetRequest{Email: "unknown@example.com"})
 	require.Equal(t, 400, response.StatusCode)
 	require.Equal(t, "ACCOUNT_EMAIL_INVALID", response.Header.Get("X-Renop-Error-Code"))
 	require.NoError(t, response.Body.Close())
 
-	response = accountSecurityRequest(t, app, "POST", "/api/auth/password-reset/request", map[string]string{"email": "Alice@Example.COM"}, "")
+	response = protoPasswordResetRequest(t, app, "POST", "/api/auth/password-reset/request", &pb.PasswordResetRequest{Email: "Alice@Example.COM"})
 	require.Equal(t, 202, response.StatusCode)
 	require.Equal(t, "no-store", response.Header.Get("Cache-Control"))
-	var receipt mailqueue.Receipt
-	require.NoError(t, json.NewDecoder(response.Body).Decode(&receipt))
+	var receipt pb.MailReceipt
+	receiptBytes, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	require.NoError(t, proto.Unmarshal(receiptBytes, &receipt))
 	require.NoError(t, response.Body.Close())
 	require.NotEmpty(t, receipt.Ticket)
 	require.Equal(t, "queued", receipt.Status)
-	job, err := db.GetMailJob(receipt.ID, cfg.Mail.EncryptionKey)
+	job, err := db.GetMailJob(receipt.Id, cfg.Mail.EncryptionKey)
 	require.NoError(t, err)
 	require.NotNil(t, job)
 	require.Equal(t, "alice@example.com", job.Message.To)
@@ -89,7 +109,7 @@ func TestEmailPasswordResetRoutes(t *testing.T) {
 	require.Len(t, code, 8)
 	require.NotContains(t, job.Message.Text, "alice")
 	require.LessOrEqual(t, job.ExpiresAt-job.CreatedAt, int64(600000))
-	request := httptest.NewRequest("GET", "/api/auth/mail/"+receipt.ID, nil)
+	request := httptest.NewRequest("GET", "/api/auth/mail/"+receipt.Id, nil)
 	request.Header.Set("X-Renop-Mail-Ticket", receipt.Ticket)
 	response, err = app.Test(request)
 	require.NoError(t, err)
@@ -102,11 +122,11 @@ func TestEmailPasswordResetRoutes(t *testing.T) {
 	}
 	require.Contains(t, job.Message.HTML, `lang="ja-JP"`)
 	knownCode = code
-	response = accountSecurityRequest(t, app, "POST", "/api/auth/password-reset/request", map[string]string{"email": "alice@example.com"}, "")
+	response = protoPasswordResetRequest(t, app, "POST", "/api/auth/password-reset/request", &pb.PasswordResetRequest{Email: "alice@example.com"})
 	require.Equal(t, 429, response.StatusCode)
 	require.NoError(t, response.Body.Close())
 	for index, code := range []string{knownCode[:7] + string('0'+(knownCode[7]-'0'+1)%10), knownCode, knownCode} {
-		response = accountSecurityRequest(t, app, "POST", "/api/auth/password-reset/confirm", map[string]string{"email": "alice@example.com", "code": code, "new_password": "new-password"}, "")
+		response = protoPasswordResetRequest(t, app, "POST", "/api/auth/password-reset/confirm", &pb.PasswordResetConfirmRequest{Email: "alice@example.com", Code: code, NewPassword: "new-password"})
 		expected := 401
 		if index == 1 {
 			expected = 200
@@ -125,18 +145,18 @@ func TestEmailPasswordResetRoutes(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(token.EncryptedSecret), []byte("new-password")))
 	for _, scenario := range []struct {
-		contentType, body string
-		status            int
+		contentType string
+		body        []byte
+		status      int
 	}{
-		{"application/x-www-form-urlencoded", "email=alice@example.com", 415},
-		{"application/json", `{"email":"` + strings.Repeat("a", 4100) + `"}`, 413},
-		{"application/json", `{"email":"bad-address"}`, 400},
+		{"application/x-www-form-urlencoded", []byte("email=alice@example.com"), 415},
+		{protohttp.ContentType, bytes.Repeat([]byte{0x0a}, 4100), 413},
 	} {
-		request := httptest.NewRequest("POST", "/api/auth/password-reset/request", strings.NewReader(scenario.body))
-		request.Header.Set("Content-Type", scenario.contentType)
-		response, err := app.Test(request)
+		req := httptest.NewRequest("POST", "/api/auth/password-reset/request", bytes.NewReader(scenario.body))
+		req.Header.Set("Content-Type", scenario.contentType)
+		resp, err := app.Test(req)
 		require.NoError(t, err)
-		require.Equal(t, scenario.status, response.StatusCode)
-		require.NoError(t, response.Body.Close())
+		require.Equal(t, scenario.status, resp.StatusCode)
+		require.NoError(t, resp.Body.Close())
 	}
 }

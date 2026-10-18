@@ -88,7 +88,8 @@ service externe.
 Il s’agit d’un instantané publié avec la version, pas d’un répertoire exhaustif de chaque nouveau fournisseur. Les
 règles personnalisées peuvent le compléter. La compilation génère automatiquement le répertoire ignoré
 `internal/mail/data/` à partir des révisions et empreintes fixées dans `scripts/update-disposable-domains.ps1` ; les
-données locales vérifiées sont réutilisées hors ligne. Les licences figurent dans `THIRD_PARTY_NOTICES.md`.
+données locales vérifiées sont réutilisées hors ligne. Les licences figurent dans le répertoire `licenses/` généré à la
+compilation.
 
 ## Fournisseurs et points d’accès
 
@@ -211,8 +212,9 @@ envoyé.
 SES et SendGrid exigent les fonctions et permissions de suivi correspondantes. L’état envoyé de Graph et Gmail ne prouve
 pas la réception.
 Feishu/Lark utilise l’API `send_status` par destinataire pour distinguer livraison, rejet et traitement en attente.
-Les statistiques publiques Direct Mail omettent les ID de message : RenoP les consulte puis retourne `unknown`, sans
-attribuer le résultat d’un autre message.
+Les statistiques publiques Direct Mail omettent les ID de message : RenoP ne les consulte pas pour un message individuel
+et
+conserve `accepted`, sans attribuer le résultat d’un autre message.
 Cloudflare fournit directement son résultat initial ; aucun point d’accès de suivi non pris en charge n’est utilisé.
 
 Les recherches suivent la soumission avec un délai croissant borné. Des échecs répétés ou l’expiration produisent un
@@ -225,7 +227,7 @@ identifiants et diagnostics bruts.
 `template_style` accepte `card`, `compact` et `notice`. Les modèles reprennent les surfaces neutres, cartes arrondies,
 boutons en capsule et palettes claire/sombre du service. Les e-mails suivent la langue enregistrée du compte
 destinataire ; les nouvelles inscriptions et les destinataires sans préférence utilisent l’en-tête `Accept-Language` de
-la page d’origine, avec `en-US` par défaut. Les 12 langues de l’interface sont disponibles. La langue est fixée à la
+la page d’origine, avec `en-US` par défaut. Les 10 langues de l’interface sont disponibles. La langue est fixée à la
 mise en file. L’ancien réglage global `locale` est ignoré et n’apparaît plus dans les paramètres.
 Chaque style comporte du texte brut, des substitutions échappées et des liens HTTPS limités à l’instance configurée.
 
@@ -308,6 +310,7 @@ Les tâches finalisées par le travailleur perdent leur HTML et texte ; les soum
 chiffré jusqu’au nettoyage.
 Les journaux et API de statut n’exposent ni corps de message ni adresse destinataire.
 
-Après une soumission réussie, RenoP enregistre `accepted` et arrête le suivi si le connecteur ne permet pas une
+Après une soumission réussie sans résultat initial de livraison, RenoP enregistre `accepted` et arrête le suivi si le
+connecteur ne permet pas une
 consultation fiable par message, notamment Cloudflare et Alibaba Direct Mail. L’acceptation ne prouve pas la livraison.
 Les anciens enregistrements `queued_provider` sont affichés comme `accepted`, sans nouvel envoi.

@@ -1,0 +1,66 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+export default Object.freeze({
+    "oauthServer.title": "OAuth 애플리케이션",
+    "oauthServer.name": "애플리케이션 이름",
+    "oauthServer.nameHint": "권한 부여 시 사용자에게 표시되는 애플리케이션 이름(최대 144자).",
+    "oauthServer.description": "설명",
+    "oauthServer.descriptionHint": "심사 및 확인을 위한 애플리케이션 용도와 설명입니다.",
+    "oauthServer.website": "애플리케이션 웹사이트 URL",
+    "oauthServer.websiteHint": "애플리케이션 홈페이지 또는 문서 URL(HTTPS 필수).",
+    "oauthServer.privacy": "개인정보 처리방침 URL",
+    "oauthServer.privacyHint": "사용자 데이터 처리 방침 안내 페이지(HTTPS 필수).",
+    "oauthServer.redirects": "리디렉션 URI",
+    "oauthServer.redirectsHint": "권한 부여 후 이동할 정확한 콜백 URL(한 줄에 하나씩, 최대 8개). 쿼리나 프래그먼트는 허용되지 않습니다.",
+    "oauthServer.publicClient": "공개 클라이언트(클라이언트 비밀키 없음)",
+    "oauthServer.publicClientHint": "비밀키를 안전하게 보관할 수 없는 SPA, 모바일 앱, CLI용입니다. PKCE(S256)가 강제되며 생성 후 변경할 수 없습니다.",
+    "oauthServer.scope.profile": "사용자 이름과 표시 이름 공유",
+    "oauthServer.scope.email": "인증된 이메일 주소 공유",
+    "oauthServer.submit": "승인 요청",
+    "oauthServer.create": "애플리케이션 등록",
+    "oauthServer.edit": "신청 편집",
+    "oauthServer.settings": "OAuth 인가 서버",
+    "oauthServer.enable": "OAuth 권한 부여 서버 활성화",
+    "oauthServer.settingsHint": "서드파티 애플리케이션이 RenoP 계정으로 권한을 부여받도록 허용합니다.",
+    "oauthServer.issuerHint": "이 권한 부여 서버의 공개 기본 원본 주소입니다(예: https://renop.example.com). HTTPS 필수(localhost는 HTTP 허용), 하위 경로 및 쿼리 불가. 비워둘 경우 현재 주소를 사용합니다.",
+    "oauthServer.issuer": "권한 부여 서버 발급자 루트 URL (Issuer URL)",
+    "oauthServer.review": "애플리케이션 심사",
+    "oauthServer.empty": "애플리케이션 없음",
+    "oauthServer.grants": "인가된 애플리케이션",
+    "oauthServer.noGrants": "유효한 인가 없음",
+    "oauthServer.pending": "관리자 승인 대기 중",
+    "oauthServer.approved": "승인됨",
+    "oauthServer.disabled": "비활성화됨",
+    "oauthServer.approve": "승인",
+    "oauthServer.reject": "거절",
+    "oauthServer.disable": "비활성화",
+    "oauthServer.delete": "삭제",
+    "oauthServer.rotate": "클라이언트 비밀키 교체",
+    "oauthServer.revoke": "인가 취소",
+    "oauthServer.secret": "지금 클라이언트 비밀키를 복사하세요. 한 번만 표시됩니다. 브라우저 애플리케이션에 저장하지 마세요.",
+    "oauthServer.consent": "이 애플리케이션은 아래 정보를 요청합니다. 승인해도 저장소 접근 권한은 부여되지 않습니다. 완료하면 표시된 정확한 URL로 돌아갑니다.",
+    "oauthServer.allow": "허용",
+    "oauthServer.deny": "거부",
+    "oauthServer.failed": "OAuth 작업을 완료하지 못했습니다. 요청을 새로 불러온 후 다시 시도하세요.",
+    "oauthServer.subtitle": "OAuth 2.0 애플리케이션 및 권한을 등록하고 관리합니다.",
+    "oauthServer.clientID": "클라이언트 ID",
+    "oauthServer.clientSecret": "클라이언트 비밀",
+    "oauthServer.scopes": "요청된 권한",
+    "oauthServer.scopesHint": "사용자에게 요청할 권한 범위입니다. 동의 화면에서 사용자의 승인을 받게 됩니다.",
+    "oauthServer.myApps": "내 애플리케이션",
+    "oauthServer.allApps": "모든 애플리케이션",
+    "oauthServer.applicant": "신청자",
+    "oauthServer.pendingUpdate": "승인 대기 중인 업데이트",
+    "oauthServer.confidentialClient": "기밀 클라이언트",
+    "oauthServer.createdAt": "생성일",
+    "oauthServer.noPending": "관리자 승인을 기다리는 앱이 없습니다",
+    "oauthServer.noAllApps": "등록된 애플리케이션이 없습니다",
+});

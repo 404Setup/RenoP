@@ -12,32 +12,71 @@ package auth
 
 import (
 	"errors"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/core"
 	"renop/internal/service/audit"
-	"renop/internal/utils"
 	"renop/pkg/id"
 )
 
 const maxAPITokenLifetime = 5 * 365 * 24 * time.Hour
 
-type createAPITokenRequest struct {
-	Name      string              `json:"name"`
-	Scopes    []string            `json:"scopes"`
-	Targets   map[string][]string `json:"targets"`
-	ExpiresAt *int64              `json:"expires_at"`
-}
-
-type updateAPITokenStateRequest struct {
-	Disabled *bool `json:"disabled"`
-}
-
 func setupAPITokenRoutes(auth fiber.Router, state *core.AppState) {
+	for _, method := range []string{fiber.MethodGet, fiber.MethodPut} {
+		auth.Add([]string{method}, "/profile/api-tokens/:token_id/ip-policy", func(c fiber.Ctx) error {
+			setPrivateResponseHeaders(c)
+			user, err := requireAccountSession(c)
+			if err != nil {
+				return accountSessionError(c, err)
+			}
+			tokenID := c.Params("token_id")
+			if id.Validate(tokenID) != nil {
+				return fiber.ErrNotFound
+			}
+			db := state.GetDB()
+			if db == nil {
+				return fiber.ErrServiceUnavailable
+			}
+			if c.Method() == fiber.MethodPut {
+				var request pb.APITokenIPPolicy
+				if err := protohttp.ReadLimit(c, &request, 32768); err != nil {
+					return fiber.ErrBadRequest
+				}
+				policy := pbconv.IPPolicyFromMessage(&request)
+				if err := policy.Validate(); err != nil {
+					return fiber.ErrBadRequest
+				}
+				securityDB, ok := db.(loginSecurityDB)
+				if !ok {
+					return fiber.ErrServiceUnavailable
+				}
+				sessionID, _ := c.Locals("current_session_id").(string)
+				if err := securityDB.SetAPITokenIPPolicy(user.Username, tokenID, sessionID, policy); errors.Is(err, core.ErrAPITokenNotFound) {
+					return fiber.ErrNotFound
+				} else if err != nil {
+					return fiber.ErrServiceUnavailable
+				}
+				state.InvalidateAPITokenAuthCache(tokenID)
+				return protohttp.Write(c, pbconv.IPPolicyMessage(policy))
+			}
+			token, err := db.GetAPITokenByID(user.Username, tokenID)
+			if errors.Is(err, core.ErrAPITokenNotFound) {
+				return fiber.ErrNotFound
+			}
+			if err != nil {
+				return fiber.ErrServiceUnavailable
+			}
+			return protohttp.Write(c, pbconv.IPPolicyMessage(token.IPPolicy))
+		})
+	}
 	auth.Get("/profile/api-tokens", func(c fiber.Ctx) error { return listProfileAPITokens(c, state) })
 	auth.Get("/profile/api-tokens/scopes", func(c fiber.Ctx) error { return listProfileAPITokenScopes(c, state) })
 	auth.Post("/profile/api-tokens", func(c fiber.Ctx) error { return createProfileAPIToken(c, state) })
@@ -49,12 +88,6 @@ func setupAPITokenRoutes(auth fiber.Router, state *core.AppState) {
 	auth.Delete("/profile/api-tokens/:token_id", func(c fiber.Ctx) error { return deleteProfileAPIToken(c, state) })
 }
 
-type updateAPITokenRequest struct {
-	Name    string              `json:"name"`
-	Scopes  []string            `json:"scopes"`
-	Targets map[string][]string `json:"targets"`
-}
-
 func updateProfileAPIToken(c fiber.Ctx, state *core.AppState) error {
 	user, err := requireAccountSession(c)
 	if err != nil {
@@ -64,9 +97,9 @@ func updateProfileAPIToken(c fiber.Ctx, state *core.AppState) error {
 	if id.Validate(tokenID) != nil {
 		return c.SendStatus(fiber.StatusNotFound)
 	}
-	var request updateAPITokenRequest
-	if err := utils.ReadJSONLimited(c, &request, utils.MaxJSONBodySize); err != nil {
-		return c.Status(fiber.StatusBadRequest).SendString("Invalid API token request")
+	var request pb.APITokenRequest
+	if err := protohttp.Read(c, &request); err != nil {
+		return err
 	}
 	account := state.GetTokenByName(user.Username)
 	if account == nil {
@@ -80,7 +113,7 @@ func updateProfileAPIToken(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).SendString("API token scopes are invalid")
 	}
-	normalizedTargets, err := normalizeAPITokenTargets(account, normalizedScopes, request.Targets)
+	normalizedTargets, err := normalizeAPITokenTargets(account, normalizedScopes, pbconv.APITokenTargetsFromMessage(request.Targets))
 	if err != nil {
 		return c.Status(fiber.StatusBadRequest).SendString("API token targets are invalid")
 	}
@@ -101,7 +134,7 @@ func updateProfileAPIToken(c fiber.Ctx, state *core.AppState) error {
 		Details: "Updated API token " + updated.Name, AuthMethod: authMethod, SessionID: sessionID, IP: ip,
 	})
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"token": updated})
+	return protohttp.Write(c, &pb.APITokenResult{Token: pbconv.APITokenMessage(updated)})
 }
 
 func rotateProfileAPIToken(c fiber.Ctx, state *core.AppState) error {
@@ -131,7 +164,7 @@ func rotateProfileAPIToken(c fiber.Ctx, state *core.AppState) error {
 		Details: "Rotated API token " + token.Name, AuthMethod: authMethod, SessionID: sessionID, IP: ip,
 	})
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"token": token, "secret": newSecret})
+	return protohttp.Write(c, &pb.APITokenResult{Token: pbconv.APITokenMessage(token), Secret: newSecret})
 }
 
 func updateProfileAPITokenState(c fiber.Ctx, state *core.AppState) error {
@@ -139,8 +172,11 @@ func updateProfileAPITokenState(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return accountSessionError(c, err)
 	}
-	var request updateAPITokenStateRequest
-	if err := utils.ReadJSONLimited(c, &request, 1024); err != nil || request.Disabled == nil {
+	var request pb.APITokenState
+	if err := protohttp.ReadLimit(c, &request, 1024); err != nil {
+		return err
+	}
+	if request.Disabled == nil {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid API token state")
 	}
 	tokenID := strings.TrimSpace(c.Params("token_id"))
@@ -165,7 +201,7 @@ func updateProfileAPITokenState(c fiber.Ctx, state *core.AppState) error {
 		AuthMethod: authMethod, SessionID: sessionID, IP: ip,
 	})
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"disabled": *request.Disabled})
+	return protohttp.Write(c, &request)
 }
 
 func validAPITokenName(value string) bool {
@@ -239,7 +275,11 @@ func listProfileAPITokens(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to list API tokens")
 	}
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{"tokens": tokens, "limit": core.MaxAPITokensPerUser})
+	response := &pb.APITokenList{Limit: core.MaxAPITokensPerUser}
+	for _, token := range tokens {
+		response.Tokens = append(response.Tokens, pbconv.APITokenMessage(token))
+	}
+	return protohttp.Write(c, response)
 }
 
 func listProfileAPITokenScopes(c fiber.Ctx, state *core.AppState) error {
@@ -252,10 +292,8 @@ func listProfileAPITokenScopes(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusNotFound).SendString("Account not found")
 	}
 	setPrivateResponseHeaders(c)
-	return c.JSON(fiber.Map{
-		"scopes": allowedAPITokenScopes(account), "target_kinds": allowedAPITokenTargetKinds(account),
-		"target_limit": core.MaxAPITokenTargets,
-	})
+	return protohttp.Write(c, &pb.APITokenScopes{Scopes: allowedAPITokenScopes(account),
+		TargetKinds: allowedAPITokenTargetKinds(account), TargetLimit: core.MaxAPITokenTargets})
 }
 
 func createProfileAPIToken(c fiber.Ctx, state *core.AppState) error {
@@ -263,16 +301,16 @@ func createProfileAPIToken(c fiber.Ctx, state *core.AppState) error {
 	if err != nil {
 		return accountSessionError(c, err)
 	}
-	var request createAPITokenRequest
-	if err := utils.ReadJSONLimited(c, &request, utils.MaxJSONBodySize); err != nil {
-		return c.Status(fiber.StatusBadRequest).SendString("Invalid API token request")
+	var request pb.APITokenRequest
+	if err := protohttp.Read(c, &request); err != nil {
+		return err
 	}
 	account := state.GetTokenByName(user.Username)
 	if account == nil {
 		return c.Status(fiber.StatusNotFound).SendString("Account not found")
 	}
 	token, secret, err := createAPITokenForAccount(state, account, request.Name,
-		request.Scopes, request.Targets, request.ExpiresAt, time.Now().UnixMilli())
+		request.Scopes, pbconv.APITokenTargetsFromMessage(request.Targets), request.ExpiresAt, time.Now().UnixMilli())
 	switch {
 	case errors.Is(err, core.ErrAPITokenNameExists):
 		c.Set("X-Renop-Error-Code", "API_TOKEN_NAME_CONFLICT")
@@ -293,7 +331,7 @@ func createProfileAPIToken(c fiber.Ctx, state *core.AppState) error {
 		Details: "Created API token " + token.Name, AuthMethod: authMethod, SessionID: sessionID, IP: ip,
 	})
 	setPrivateResponseHeaders(c)
-	return c.Status(fiber.StatusCreated).JSON(fiber.Map{"token": token, "secret": secret})
+	return protohttp.WriteStatus(c, fiber.StatusCreated, &pb.APITokenResult{Token: pbconv.APITokenMessage(token), Secret: secret})
 }
 
 func deleteProfileAPIToken(c fiber.Ctx, state *core.AppState) error {

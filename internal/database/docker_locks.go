@@ -35,6 +35,17 @@ func dockerLockTarget(repository, image, digest string) core.ResourceLockTarget 
 	return core.ResourceLockTarget{Format: "docker", Repository: repository, Name: image, Version: digest}
 }
 
+func dockerVersionLockJoin(alias, version string) string {
+	locks := resourceLocksQuery("docker")
+	return ` LEFT JOIN (SELECT DISTINCT repository, resource_name FROM ` + locks + `
+		WHERE format = 'docker' AND mode = 'read' AND version = '') package_lock
+		ON package_lock.repository = ` + alias + `.repository AND package_lock.resource_name = ` + alias + `.image_name
+		LEFT JOIN (SELECT DISTINCT repository, resource_name, version FROM ` + locks + `
+		WHERE format = 'docker' AND mode = 'read' AND version <> '') version_lock
+		ON version_lock.repository = ` + alias + `.repository AND version_lock.resource_name = ` + alias + `.image_name
+		AND version_lock.version = ` + version
+}
+
 // Capture immutable content references with the lock, including children not yet cached locally.
 func setDockerLockVersionsTx(tx *Tx, target core.ResourceLockTarget, source string) error {
 	if target.Format != "docker" {
@@ -152,9 +163,11 @@ func (db *DB) EnsureDockerBlobMutable(repository, digest string) error {
 func ensureDockerBlobMutableQuery(queryRow func(string, ...any) row, repository, digest string) error {
 	var exists int
 	err := queryRow(`SELECT 1 FROM `+resourceLocksQuery("docker")+` l
-		WHERE l.format = 'docker' AND l.repository = ? AND (l.version = ? OR EXISTS (
-		SELECT 1 FROM docker_image_blobs b WHERE b.repository = l.repository AND b.image_name = l.resource_name
-		AND b.blob_digest = ? AND (l.version = '' OR l.version = b.manifest_digest))) LIMIT 1`, repository, digest, digest).Scan(&exists)
+		LEFT JOIN docker_image_blobs b ON b.repository = l.repository AND b.image_name = l.resource_name
+		AND b.blob_digest = ?
+		WHERE l.format = 'docker' AND l.repository = ? AND (l.version = ? OR
+		(b.blob_digest IS NOT NULL AND (l.version = '' OR l.version = b.manifest_digest))) LIMIT 1`,
+		digest, repository, digest).Scan(&exists)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -219,15 +232,23 @@ func (db *DB) FilterDockerImageVersions(images []*core.DockerRepositoryImage, us
 		byName[name].TagCount, byName[name].LatestTag = 0, ""
 	}
 	placeholders = strings.TrimSuffix(strings.Repeat("?,", len(names)), ",")
+	lockJoin := ""
+	visibility := `NOT EXISTS (SELECT 1 FROM ` + resourceLocksQuery("docker") + ` l WHERE l.format = 'docker' AND l.mode = 'read'
+		AND l.repository = t.repository AND l.resource_name = t.image_name AND l.version = t.digest)`
+	if db.ClickHouse != nil {
+		lockJoin = ` LEFT JOIN (SELECT DISTINCT repository, resource_name, version FROM ` + resourceLocksQuery("docker") +
+			` WHERE format = 'docker' AND mode = 'read') l
+			ON l.repository = t.repository AND l.resource_name = t.image_name AND l.version = t.digest`
+		visibility = `l.resource_name IS NULL`
+	}
 	rows, err = db.Query(`SELECT image_name, tag, tag_count FROM (
 		SELECT t.image_name AS image_name, t.tag AS tag, COUNT(*) OVER (PARTITION BY t.image_name) AS tag_count,
 		ROW_NUMBER() OVER (PARTITION BY t.image_name ORDER BY t.updated_at DESC, t.tag ASC) AS tag_rank
 		FROM docker_tags t JOIN docker_images p ON p.repository = t.repository AND p.image_name = t.image_name
 		LEFT JOIN docker_members m ON m.repository = p.repository AND m.image_name = p.image_name AND m.user_id = ?
-		LEFT JOIN super_team_members stm ON stm.team_prefix = p.super_team_prefix AND stm.user_id = ?
+		LEFT JOIN super_team_members stm ON stm.team_prefix = p.super_team_prefix AND stm.user_id = ?`+lockJoin+`
 		WHERE t.repository = ? AND t.image_name IN (`+placeholders+`) AND (m.user_id IS NOT NULL OR stm.user_id IS NOT NULL
-		OR NOT EXISTS (SELECT 1 FROM `+resourceLocksQuery("docker")+` l WHERE l.format = 'docker' AND l.mode = 'read'
-		AND l.repository = t.repository AND l.resource_name = t.image_name AND l.version = t.digest))) ranked
+		OR `+visibility+`)) ranked
 		WHERE tag_rank = 1`, args...)
 	if err != nil {
 		return err

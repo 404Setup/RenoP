@@ -15,7 +15,8 @@ LABEL org.opencontainers.image.title="RenoP" \
 # Reuse release executables and the base image's empty, unprivileged home directory.
 COPY --from=runtime-base --chown=65532:65532 /home/nonroot/ /data/
 COPY --chmod=755 container-bin/${TARGETARCH}/renop /usr/local/bin/renop
-COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/renop/
+COPY LICENSE /usr/share/renop/
+COPY licenses/ /usr/share/renop/licenses/
 ENV RENOP_CONTAINER=1 \
     RENOP_SETTINGS_DB=/data/renop-settings.db \
     RENOP_INDEX=/data/index.json \

@@ -37,6 +37,33 @@ func setupCorsApp(t *testing.T, sc config.ServerConfig) *fiber.App {
 	return app
 }
 
+func TestCorsOAuthProtocolAllowsOnlyCredentialFreeProtocolRequests(t *testing.T) {
+	app := setupCorsApp(t, config.DefaultServerConfig())
+	app.Post("/oauth/token", func(c fiber.Ctx) error { return c.SendStatus(200) })
+	request := httptest.NewRequest(http.MethodOptions, "/oauth/token", nil)
+	request.Header.Set("Origin", "https://external-client.test")
+	request.Header.Set("Access-Control-Request-Method", "POST")
+	request.Header.Set("Access-Control-Request-Headers", "authorization, content-type")
+	response, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 204 || response.Header.Get("Access-Control-Allow-Origin") != "*" || response.Header.Get("Access-Control-Allow-Credentials") != "" {
+		t.Fatalf("unexpected OAuth CORS response: %d %v", response.StatusCode, response.Header)
+	}
+	request = httptest.NewRequest(http.MethodOptions, "/api/oauth/consent", nil)
+	request.Header.Set("Origin", "https://external-client.test")
+	response, err = app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 403 {
+		t.Fatalf("browser consent CORS admitted external origin: %d", response.StatusCode)
+	}
+}
+
 func TestCorsAllowsConfiguredDomain(t *testing.T) {
 	sc := config.DefaultServerConfig()
 	sc.Domains = []string{"mvnc.pkg.one"}
@@ -86,7 +113,7 @@ func TestCorsPreflightWildcard(t *testing.T) {
 	req := httptest.NewRequest(http.MethodOptions, "/api/ping", nil)
 	req.Header.Set("Origin", "https://cdn.pkg.one")
 	req.Header.Set("Access-Control-Request-Method", "PUT")
-	req.Header.Set("Access-Control-Request-Headers", "content-type,authorization")
+	req.Header.Set("Access-Control-Request-Headers", "content-type,authorization,x-renop-display-language,x-renop-languages")
 	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatal(err)

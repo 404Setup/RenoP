@@ -38,55 +38,16 @@ func (db *DB) ChangeAccountPassword(change core.PasswordChange) error {
 			return err
 		}
 	}
-	current, err := accountEmailSessionTx(tx, change.Username, change.Session)
+	userID, persistFailure, err := consumeAccountVerificationTx(tx, change)
 	if err != nil {
+		if persistFailure {
+			if commitErr := tx.Commit(); commitErr != nil {
+				return commitErr
+			}
+		}
 		return err
 	}
-	if current.Snapshot != change.Snapshot {
-		return core.ErrMFAInvalid
-	}
-	switch change.Factor {
-	case "":
-		if current.Enabled() {
-			return core.ErrMFARequired
-		}
-	case "totp":
-		valid, err := consumeMFACodeTx(tx, current, current.Revision, change.TOTPStep, change.Now)
-		if err != nil {
-			return err
-		}
-		if !valid {
-			if err := tx.Commit(); err != nil {
-				return err
-			}
-			return core.ErrMFAInvalid
-		}
-	case "passkey":
-		if !current.Passkey || len(change.CredentialID) == 0 {
-			return core.ErrMFAInvalid
-		}
-		var count int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM fido_devices WHERE username = ? AND credential_id = ?`,
-			change.Username, change.CredentialID).Scan(&count); err != nil {
-			return err
-		}
-		if count != 1 {
-			return core.ErrMFAInvalid
-		}
-	case "email":
-		_, recordFailure, err := consumePasswordResetProofTx(tx, change.Email, change.EmailCodeHash, current.UserID, change.Now)
-		if err != nil {
-			if recordFailure {
-				if commitErr := tx.Commit(); commitErr != nil {
-					return commitErr
-				}
-			}
-			return err
-		}
-	default:
-		return core.ErrMFAInvalid
-	}
-	if err := resetAccountPasswordTx(tx, current.UserID, change.Username, change.PasswordHash, change.Now, change.Session); err != nil {
+	if err := resetAccountPasswordTx(tx, userID, change.Username, change.PasswordHash, change.Now, change.Session); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -94,4 +55,67 @@ func (db *DB) ChangeAccountPassword(change core.PasswordChange) error {
 	}
 	db.invalidateRecoveredAccount(change.Username)
 	return nil
+}
+
+func (db *DB) VerifyAccountSecurity(change core.PasswordChange) error {
+	if change.Session == "" || !validSelectorHash(change.Snapshot) || change.Now <= 0 || change.Factor == "email" {
+		return core.ErrMFAInvalid
+	}
+	change.Username = strings.ToLower(change.Username)
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, persistFailure, err := consumeAccountVerificationTx(tx, change)
+	if err == nil || persistFailure {
+		if commitErr := tx.Commit(); commitErr != nil {
+			return commitErr
+		}
+	}
+	return err
+}
+
+func consumeAccountVerificationTx(tx *Tx, change core.PasswordChange) (string, bool, error) {
+	current, err := accountEmailSessionTx(tx, change.Username, change.Session)
+	if err != nil {
+		return "", false, err
+	}
+	if current.Snapshot != change.Snapshot {
+		return "", false, core.ErrMFAInvalid
+	}
+	switch change.Factor {
+	case "":
+		if current.Enabled() {
+			return "", false, core.ErrMFARequired
+		}
+	case "totp":
+		valid, err := consumeMFACodeTx(tx, current, current.Revision, change.TOTPStep, change.Now)
+		if err != nil {
+			return "", false, err
+		}
+		if !valid {
+			return "", true, core.ErrMFAInvalid
+		}
+	case "passkey":
+		if !current.Passkey || len(change.CredentialID) == 0 {
+			return "", false, core.ErrMFAInvalid
+		}
+		var count int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM fido_devices WHERE username = ? AND credential_id = ?`,
+			change.Username, change.CredentialID).Scan(&count); err != nil {
+			return "", false, err
+		}
+		if count != 1 {
+			return "", false, core.ErrMFAInvalid
+		}
+	case "email":
+		_, recordFailure, err := consumePasswordResetProofTx(tx, change.Email, change.EmailCodeHash, current.UserID, change.Now)
+		if err != nil {
+			return "", recordFailure, err
+		}
+	default:
+		return "", false, core.ErrMFAInvalid
+	}
+	return current.UserID, false, nil
 }

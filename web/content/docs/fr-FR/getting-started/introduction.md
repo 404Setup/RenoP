@@ -2,15 +2,14 @@
 title: Introduction
 order: 1
 category: Pour commencer
-description: RenoP comme plateforme intégrée et auto-hébergée de publication de paquets
+description: Clients de paquets, stockage, bases de données et droits
 ---
 
 # Introduction à RenoP
 
-RenoP est un serveur intégré et auto-hébergé de publication et distribution. Son modèle se rapproche d’un service privé
-de type Central plutôt que d’un simple dépôt Maven : un processus Go intègre interface, identités, équipes,
-vérifications,
-catalogues, miroirs, stockage, audit et mises à jour.
+RenoP sert des dépôts de paquets et des fichiers depuis un processus Go. L’interface de gestion est intégrée ; les
+clients utilisent leurs propres protocoles. Configurez comptes, équipes, revues de publication, stockage et miroirs sur
+le même serveur.
 
 ## Protocoles pris en charge
 
@@ -20,12 +19,14 @@ catalogues, miroirs, stockage, audit et mises à jour.
 - **npm** : réservation explicite, versions immuables, paquets privés scoped, dist-tags, équipes et miroirs.
 - **Docker / OCI** : Distribution v2, réservation d’images, équipes privées, blobs découpés, mounts inter-dépôts,
   manifestes multi-architecture et miroirs.
+- **Conan / Conda** : publication native, inspection des métadonnées, téléchargements clients et contrôle d’accès.
+- **APK / apt / rpm-yum** : import natif, index de paquets et signature configurable des dépôts.
 - **Files** : stockage non structuré remplaçable avec miroirs, sans métadonnées Maven ni workflow de signature.
 
 ## Stockage et bases
 
 - **Stockage** : streaming sur Disk local ou S3 compatible propre à chaque dépôt.
-- **Base** : SQLite intégré par défaut, MySQL et PostgreSQL externes.
+- **Base** : SQLite intégré par défaut, MySQL, PostgreSQL et ClickHouse natif externes.
 - **Cohérence** : les verrous de dépôt coordonnent uploads, suppressions, miroirs, GPG et changements de moteur ou
   stockage
   sans charger les gros objets en mémoire.
@@ -45,7 +46,7 @@ catalogues, miroirs, stockage, audit et mises à jour.
 
 - [Installation](./install.md) — Paquets, plateformes et compilation
 - [Démarrage rapide](./quickstart.md) — Premier lancement, administrateur et création de dépôts
-- [Architecture](./architecture.md) — Modules, autorisation, stockage et tâches
+- [Modèle de sécurité](../security/security-model.md) — Identité, autorisation et limites de publication
 - [Configuration](../configuration/overview.md) — Paramètres validés et variables
 - [Maven et Gradle](../guides/maven-client.md) — Domaines vérifiés et clients JVM
 - [Cargo](../guides/cargo-registry.md) — Sparse registry et cycle de vie des crates

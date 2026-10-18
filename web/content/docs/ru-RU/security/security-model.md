@@ -72,7 +72,7 @@ HTTP-запросы с заблокированного адреса получ�
 ## Транспорт credentials
 
 - **Browser session**: HttpOnly cookie `renop_session` для private security и Token management.
-- **Basic**: имя плюс пароль/API Token, только стандартные пакетные протоколы.
+- **Basic**: имя пользователя и API-токен, только для стандартных пакетных протоколов; пароль аккаунта отклоняется.
 - **Bearer API Token**: capability и exact-target policy для automation.
 - **Docker Bearer**: краткосрочный token с actions, разрешёнными source credential и image.
 
@@ -83,6 +83,12 @@ HTTP-запросы с заблокированного адреса получ�
 действительного сеанса. Ответ `401` требует повторного входа.
 
 ## Defense in depth
+
+Изменения с Cookie сессии отклоняют посторонний или некорректный Origin с `403` и
+`X-Renop-Error-Code: REQUEST_ORIGIN_DENIED`. Источники самого сервера и явно разрешённые CORS остаются допустимыми.
+Явные credentials Authorization не зависят от этой проверки Cookie. Passkey также проверяет настроенные источники
+и игнорирует forwarded host от недоверенных прокси. Для отдельного интерфейса явно задайте публичный Origin
+и доверенные сети прокси.
 
 - Пароли/recovery codes используют salted one-way verification; plaintext API Token не хранится.
 - Sessions истекают и отзываются по устройству; recovery атомарно отзывает все существующие.

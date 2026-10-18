@@ -1,0 +1,3 @@
+<component name="DependencyValidationManager">
+  <scope name="gosdk" pattern="file[Renop]:pkg/sdk//*||file[Renop]:proto//*||file[Renop]:pkg/pb//*" />
+</component>

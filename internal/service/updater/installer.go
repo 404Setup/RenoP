@@ -40,12 +40,31 @@ import (
 	"github.com/molecule-man/go-brrr"
 
 	"renop/internal/utils"
+	"renop/pkg/securenet"
+	"renop/pkg/sysmem"
+	"renop/pkg/apksign"
 )
 
 var (
-	isInstalling         atomic.Bool
-	CanAllocateDiskSpace func(requiredBytes uint64) bool
+	isInstalling     atomic.Bool
+	diskSpaceChecker atomic.Pointer[func(requiredBytes uint64) bool]
 )
+
+// SetDiskSpaceChecker configures the free-space predicate used before downloading updates.
+func SetDiskSpaceChecker(fn func(requiredBytes uint64) bool) {
+	if fn == nil {
+		diskSpaceChecker.Store(nil)
+		return
+	}
+	diskSpaceChecker.Store(&fn)
+}
+
+func canAllocateDiskSpace(requiredBytes uint64) bool {
+	if p := diskSpaceChecker.Load(); p != nil && *p != nil {
+		return (*p)(requiredBytes)
+	}
+	return true
+}
 
 const (
 	maxUpdatePackageSize    int64 = 2 << 30
@@ -474,8 +493,6 @@ func elfIdentityForGOARCH(goarch string) (machine elf.Machine, class elf.Class, 
 		return elf.EM_386, elf.ELFCLASS32, elf.ELFDATA2LSB, true
 	case "arm":
 		return elf.EM_ARM, elf.ELFCLASS32, elf.ELFDATA2LSB, true
-	case "riscv64":
-		return elf.EM_RISCV, elf.ELFCLASS64, elf.ELFDATA2LSB, true
 	case "loong64":
 		return elf.EM_LOONGARCH, elf.ELFCLASS64, elf.ELFDATA2LSB, true
 	default:
@@ -569,7 +586,11 @@ func SaveAndExtractUploadedPackage(fileHeader *multipart.FileHeader) (string, er
 		return "", err
 	}
 
-	return extractExecutableFromPackage(tempZip, fileHeader.Filename)
+	path, err := extractExecutableFromPackage(tempZip, fileHeader.Filename)
+	if err != nil {
+		return "", err
+	}
+	return verifyCandidateBinary(path)
 }
 
 // ExtractExecutableFromZipPath preserves the legacy ZIP-path entry point.
@@ -584,7 +605,11 @@ func ExtractExecutableFromPackagePath(packagePath, packageName string) (string, 
 		return "", fmt.Errorf("failed to open uploaded file: %w", err)
 	}
 	defer f.Close()
-	return extractExecutableFromPackage(f, packageName)
+	path, err := extractExecutableFromPackage(f, packageName)
+	if err != nil {
+		return "", err
+	}
+	return verifyCandidateBinary(path)
 }
 
 func TryBeginInstall() bool {
@@ -621,6 +646,29 @@ func SetReadyToRestart(binaryPath, latestVersion string) {
 }
 
 func newDownloadHTTPClient() *http.Client {
+	return &http.Client{
+		CheckRedirect: securenet.WrapCheckRedirect(checkHTTPSRedirect),
+		Transport: securenet.HardenTransport(&http.Transport{
+			Proxy:                  securenet.WrapProxyFunc(http.ProxyFromEnvironment),
+			DialContext:            securenet.DialContext(15*time.Second, 30*time.Second),
+			TLSClientConfig:        utils.SecureTLSConfig(),
+			ForceAttemptHTTP2:      false,
+			DisableCompression:     true,
+			DisableKeepAlives:      true,
+			MaxIdleConns:           0,
+			MaxIdleConnsPerHost:    0,
+			MaxConnsPerHost:        2,
+			IdleConnTimeout:        time.Second,
+			TLSHandshakeTimeout:    15 * time.Second,
+			ResponseHeaderTimeout:  30 * time.Second,
+			ExpectContinueTimeout:  1 * time.Second,
+			MaxResponseHeaderBytes: 256 << 10,
+		}),
+		Timeout: 0,
+	}
+}
+
+func legacyDownloadHTTPClient() *http.Client {
 	return &http.Client{
 		CheckRedirect: checkHTTPSRedirect,
 		Transport: &http.Transport{
@@ -671,9 +719,12 @@ func DownloadAndExtract(ctx context.Context, downloadURL, expectedSHA256 string)
 	if err != nil || len(expectedDigest) != sha256.Size {
 		return "", errors.New("update package is missing a valid SHA-256 digest")
 	}
+	if err := validateOfficialUpdateSource(parsedURL); err != nil {
+		return "", err
+	}
 
 	client := downloadHTTPClient()
-	defer utils.ScheduleNetworkWorkingSetTrim()
+	defer sysmem.ScheduleNetworkWorkingSetTrim()
 
 	zipTempFile, err := os.CreateTemp("", "renop-download-*")
 	if err != nil {
@@ -690,7 +741,7 @@ func DownloadAndExtract(ctx context.Context, downloadURL, expectedSHA256 string)
 		return "", err
 	}
 	req.Header.Set("User-Agent", "RenoP-Updater")
-	req.Close = true
+	req.Header.Set("User-Agent", "RenoP-Updater")
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -719,10 +770,13 @@ func DownloadAndExtract(ctx context.Context, downloadURL, expectedSHA256 string)
 		return "", fmt.Errorf("failed to flush update package: %w", flushErr)
 	}
 	if subtle.ConstantTimeCompare(hasher.Sum(nil), expectedDigest) != 1 {
-		return "", errors.New("update package SHA-256 mismatch")
+		return "", fmt.Errorf("%w: update package SHA-256 mismatch", apksign.ErrVerification)
 	}
-
-	return extractExecutableFromPackage(zipTempFile, parsedURL.Path)
+	path, err := extractExecutableFromPackage(zipTempFile, parsedURL.Path)
+	if err != nil {
+		return "", err
+	}
+	return verifyCandidateBinary(path)
 }
 
 func moveOrCopyFile(src, dst string) error {
@@ -829,6 +883,28 @@ func ApplyUpdateAndRestart(newBinaryPath string) error {
 	}
 	currentExe, err = filepath.EvalSymlinks(currentExe)
 	if err != nil {
+		return err
+	}
+
+	if err := ValidateExecutableBinary(newBinaryPath); err != nil {
+		_ = os.Remove(newBinaryPath)
+		pendingBinary.consume()
+		return err
+	}
+	if _, err := verifyCandidateBinaryWithCurrent(currentExe, newBinaryPath, time.Now()); err != nil {
+		DiscardVerificationFailure(err)
+		pendingBinary.consume()
+		return err
+	}
+
+	if err := ValidateExecutableBinary(newBinaryPath); err != nil {
+		_ = os.Remove(newBinaryPath)
+		pendingBinary.consume()
+		return err
+	}
+	if _, err := verifyCandidateBinaryWithCurrent(currentExe, newBinaryPath, time.Now()); err != nil {
+		DiscardVerificationFailure(err)
+		pendingBinary.consume()
 		return err
 	}
 

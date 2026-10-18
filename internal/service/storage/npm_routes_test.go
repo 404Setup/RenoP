@@ -21,7 +21,7 @@ import (
 
 	"github.com/klauspost/compress/gzip"
 
-	"github.com/emmansun/base64"
+	"github.com/MoeForge/moego/base64"
 
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
@@ -29,9 +29,9 @@ import (
 	"renop/internal/config"
 	"renop/internal/core"
 	"renop/internal/database"
-	"renop/internal/service/index"
 	"renop/internal/service/statistics"
-	"renop/internal/testutil"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
 )
 
 func npmStorageTestTarball(t *testing.T, packageName, version string) []byte {

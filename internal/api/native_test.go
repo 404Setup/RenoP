@@ -23,12 +23,15 @@ import (
 	"renop/internal/core"
 	"renop/internal/database"
 	"renop/internal/service/auth"
-	"renop/internal/service/index"
-	"renop/internal/testutil"
+	"renop/internal/storage/index"
+	"renop/pkg/testutil"
 
 	"github.com/goccy/go-json"
 	"github.com/gofiber/fiber/v3"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 func TestNativeResourceAPIRequiresOwnershipAndBrowserSession(t *testing.T) {
@@ -54,10 +57,20 @@ func TestNativeResourceAPIRequiresOwnershipAndBrowserSession(t *testing.T) {
 	setupNativeRoutes(app.Group("/api"), state)
 	request := func(method, suffix, user string, payload any) (int, []byte) {
 		t.Helper()
-		data, err := json.MarshalOf(payload)
-		require.NoError(t, err)
+		var data []byte
+		contentType := "application/json"
+		if msg, ok := payload.(proto.Message); ok {
+			var err error
+			data, err = proto.Marshal(msg)
+			require.NoError(t, err)
+			contentType = "application/x-protobuf"
+		} else if payload != nil {
+			var err error
+			data, err = json.MarshalOf(payload)
+			require.NoError(t, err)
+		}
 		req := httptest.NewRequest(method, "/api/native/repositories/native/resources"+suffix, bytes.NewReader(data))
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", contentType)
 		if user != "" {
 			req.AddCookie(&http.Cookie{Name: "renop_session", Value: "session-" + user})
 		}
@@ -79,12 +92,12 @@ func TestNativeResourceAPIRequiresOwnershipAndBrowserSession(t *testing.T) {
 	require.Equal(t, 404, code)
 	code, _ = request("PUT", "", "other", map[string]any{"name": "example", "description": "takeover"})
 	require.Equal(t, 403, code)
-	code, _ = request("PUT", "/members", "owner", map[string]any{"name": "example", "username": "member", "level": 1})
+	code, _ = request("PUT", "/members", "owner", &pb.NativeMemberMutateRequest{Name: "example", Username: "member", Level: 1})
 	require.Equal(t, 200, code)
 	code, body = request("GET", "?name=example", "member", nil)
 	require.Equal(t, 200, code)
 	require.Contains(t, string(body), `"permission_level":1`)
-	code, _ = request("PUT", "/members", "member", map[string]any{"name": "example", "username": "member", "level": 4})
+	code, _ = request("PUT", "/members", "member", &pb.NativeMemberMutateRequest{Name: "example", Username: "member", Level: 4})
 	require.Equal(t, 403, code)
 	// Test archive
 	code, _ = request("PUT", "", "owner", map[string]any{"name": "example", "archived": true})
@@ -100,14 +113,14 @@ func TestNativeResourceAPIRequiresOwnershipAndBrowserSession(t *testing.T) {
 	require.NoError(t, db.SaveSession(modSession, "session-moderator"))
 	require.NoError(t, state.SaveSession(modSession, "session-moderator"))
 
-	code, _ = request("PUT", "/locks", "owner", map[string]any{"name": "example", "mode": "write", "reason": "abuse"})
+	code, _ = request("PUT", "/locks", "owner", &pb.ResourceLockRequest{Name: "example", Mode: "write", Reason: "abuse"})
 	require.Equal(t, 403, code) // only moderator can lock
-	code, body = request("PUT", "/locks", "moderator", map[string]any{"name": "example", "mode": "write", "reason": "abuse"})
+	code, body = request("PUT", "/locks", "moderator", &pb.ResourceLockRequest{Name: "example", Mode: "write", Reason: "abuse"})
 	require.Equal(t, 200, code, string(body))
 	code, body = request("GET", "?name=example", "owner", nil)
 	require.Equal(t, 200, code)
 	require.Contains(t, string(body), `"locks"`)
-	code, _ = request("DELETE", "/locks", "moderator", map[string]any{"name": "example"})
+	code, _ = request("DELETE", "/locks", "moderator", &pb.ResourceLockRequest{Name: "example"})
 	require.Equal(t, 200, code)
 
 	// Test deprecate
@@ -117,9 +130,9 @@ func TestNativeResourceAPIRequiresOwnershipAndBrowserSession(t *testing.T) {
 	require.NoError(t, db.SaveSession(outSession, "session-outsider"))
 	require.NoError(t, state.SaveSession(outSession, "session-outsider"))
 
-	code, _ = request("PUT", "/deprecate", "outsider", map[string]any{"name": "example"})
+	code, _ = request("PUT", "/deprecate", "outsider", &pb.PackageDeprecateRequest{Name: "example"})
 	require.Equal(t, 403, code)
-	code, _ = request("PUT", "/deprecate", "owner", map[string]any{"name": "example"})
+	code, _ = request("PUT", "/deprecate", "owner", &pb.PackageDeprecateRequest{Name: "example"})
 	require.Equal(t, 200, code)
 	code, body = request("GET", "?name=example", "owner", nil)
 	require.Equal(t, 200, code)

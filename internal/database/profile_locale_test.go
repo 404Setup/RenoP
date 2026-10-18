@@ -17,8 +17,8 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
-	"renop/internal/locale"
-	"renop/internal/testutil"
+	"renop/pkg/locale"
+	"renop/pkg/testutil"
 
 	"github.com/goccy/go-json"
 	"github.com/stretchr/testify/require"
@@ -55,6 +55,16 @@ func TestUserLocalePersistsWithoutChangingCredentials(t *testing.T) {
 	code, err := db.GetEmailLocale("ALICE@example.com")
 	require.NoError(t, err)
 	require.Equal(t, "fr-FR", code)
+	for preference, expected := range map[string]string{"zh-CN": "zh-Hans", "zh-HK": "zh-Hant", "zh-TW": "zh-Hant", "zh-YUE": "zh-Hant"} {
+		require.NoError(t, db.SetUserLocale("alice", "locale-session", preference, before.UserID))
+		stored, err := db.GetUserProfile("alice")
+		require.NoError(t, err)
+		require.Equal(t, expected, stored.Locale)
+		security, err := db.GetMFAState("alice")
+		require.NoError(t, err)
+		require.Equal(t, before.Snapshot, security.Snapshot)
+	}
+	require.NoError(t, db.SetUserLocale("alice", "locale-session", "fr-FR", before.UserID))
 	require.NoError(t, db.RenameToken("alice", "alice_new", account))
 	require.NoError(t, db.Close())
 	db, err = InitDB(cfg)

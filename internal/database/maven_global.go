@@ -175,7 +175,10 @@ func loadMavenMemberMigrationRecords(tx *Tx) ([]mavenMemberMigrationRecord, erro
 		}
 		record.domain = sanitizeMavenDomain(record.domain)
 		record.username = sanitizeMavenUsername(record.username)
-		record.userID = strings.ToLower(strings.TrimSpace(record.userID))
+		record.userID = strings.TrimSpace(record.userID)
+		if strings.Contains(record.userID, "-") {
+			record.userID = strings.ToLower(record.userID)
+		}
 		if record.domain != "" && record.username != "" {
 			records = append(records, record)
 		}

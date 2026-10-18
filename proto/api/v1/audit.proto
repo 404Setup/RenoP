@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package renop.api.v1;
+
+option go_package = "github.com/404Setup/RenoP/pkg/pb";
+
+message AuditLogEntryDto {
+  int64 id = 1;
+  string username = 2;
+  string operator = 3;
+  string action = 4;
+  string details = 5;
+  string auth_method = 6;
+  string session_id = 7;
+  string ip = 8;
+  int64 created_at = 9;
+  string kind = 10;
+  string trigger = 11;
+  string severity = 12;
+  string initiator = 13;
+}
+
+message AuditLogList {
+  repeated AuditLogEntryDto logs = 1;
+  int32 total = 2;
+  int32 page = 3;
+  int32 page_size = 4;
+}

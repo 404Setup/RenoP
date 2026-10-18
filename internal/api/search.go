@@ -19,11 +19,12 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
 	"renop/internal/service/auth"
 	"renop/internal/service/docker"
 	"renop/internal/utils"
-	"renop/internal/utils/protohttp"
-	"renop/pkg/pb"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 const (
@@ -58,7 +59,7 @@ func SearchRepository(c fiber.Ctx, state *core.AppState) error {
 		return c.Status(fiber.StatusNotFound).SendString("Repository not found")
 	}
 	user := auth.GetUser(c)
-	canRead, err := canReadConfiguredRepository(state, user, repo, "", true)
+	canRead, err := canReadDirectRepository(state, user, repo, "")
 	if err != nil {
 		return c.Status(fiber.StatusServiceUnavailable).SendString("Repository metadata is unavailable")
 	}
@@ -67,18 +68,8 @@ func SearchRepository(c fiber.Ctx, state *core.AppState) error {
 	}
 
 	var response *pb.RepositorySearchResponse
-	if repo.NormalizedFormat() == config.RepositoryFormatCargo {
-		response, err = searchCargoRepository(state, user, repo, query, limit)
-	} else if repo.NormalizedFormat() == config.RepositoryFormatDocker {
-		response, err = searchDockerRepository(state, repo, user, query, limit)
-	} else if repo.NormalizedFormat() == config.RepositoryFormatNPM {
-		response, err = searchNPMRepository(state, repo, user, query, limit)
-	} else if repo.NormalizedFormat() == config.RepositoryFormatGithub || repo.NormalizedFormat() == config.RepositoryFormatGitLab {
-		response, err = searchGitRepository(repo, query, limit)
-	} else if repo.Engine().ManagedNative {
-		response, err = searchNativeRepository(state, repo, user, query, limit)
-	} else if repo.UsesModernMavenLayout() {
-		response, err = searchModernMavenRepository(state, repo, user, query, limit)
+	if protoAPI, ok := lookupProtocolAPI(repo); ok && protoAPI.Search != nil {
+		response, err = protoAPI.Search(state, cfg, repo, user, query, limit)
 	} else {
 		response, err = searchFileTreeRepository(state, cfg.StoragePath, repo, user, query, limit)
 	}

@@ -43,10 +43,10 @@ docker login localhost:3000
 ミラー由来のイメージは pull 専用（読み取り専用）となります。
 
 ```bash
-# ローカルイメージへのタグ付け
+# Tag local image
 docker tag service:latest localhost:3000/containers/team/service:1.0.0
 
-# RenoP への push
+# Push image to RenoP
 docker push localhost:3000/containers/team/service:1.0.0
 ```
 
@@ -61,10 +61,10 @@ docker push localhost:3000/containers/team/service:1.0.0
 ## pull とコンテナ実行
 
 ```bash
-# イメージの pull
+# Pull image
 docker pull localhost:3000/containers/team/service:1.0.0
 
-# コンテナの起動
+# Run container
 docker run -d -p 8080:8080 localhost:3000/containers/team/service:1.0.0
 ```
 

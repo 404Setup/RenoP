@@ -1,0 +1,1016 @@
+/*
+ * Copyright (c) 2026 404Setup. All rights reserved.
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * If it is not possible or desirable to put the notice in a particular file, then You may include the notice in a location (such as a LICENSE file in a relevant directory) where a recipient would be likely to look for such a notice.
+ *
+ * This Source Code Form is "Incompatible With Secondary Licenses", as defined by the Mozilla Public License, v. 2.0.
+ */
+
+package database
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"renop/internal/core"
+)
+
+// EnsureMirroredMavenDomain records an unverified namespace discovered through an upstream mirror.
+func (s *MavenStore) EnsureMirroredMavenDomain(domain string, createdAt int64) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	domain = sanitizeMavenDomain(domain)
+	if domain == "" || createdAt <= 0 {
+		return errors.New("mirrored Maven domain is invalid")
+	}
+	var existing int
+	err := db.QueryRow(`SELECT 1 FROM maven_domains WHERE repository = ? AND domain = ?`,
+		globalMavenRepository, domain).Scan(&existing)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("inspect mirrored Maven domain: %w", err)
+	}
+	_, err = db.Exec(`INSERT INTO maven_domains
+		(repository, domain, verification_type, verification_host, verification_code, verified, created_at, verified_at, last_check_at)
+		VALUES (?, ?, ?, ?, '', 0, ?, 0, 0)`, globalMavenRepository, domain,
+		core.MavenVerificationMirror, domain, createdAt)
+	if err != nil {
+		if lookupErr := db.QueryRow(`SELECT 1 FROM maven_domains WHERE repository = ? AND domain = ?`,
+			globalMavenRepository, domain).Scan(&existing); lookupErr == nil {
+			return nil
+		}
+		return fmt.Errorf("create mirrored Maven domain: %w", err)
+	}
+	return nil
+}
+
+// EnsureImportedMavenDomain records a verified namespace discovered in a legacy repository.
+// Imported namespaces intentionally have no team until an administrator assigns one.
+func (s *MavenStore) EnsureImportedMavenDomain(domain *core.MavenDomain) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	if domain == nil {
+		return errors.New("imported Maven domain is missing")
+	}
+	name := sanitizeMavenDomain(domain.Domain)
+	if name == "" || !domain.Verified {
+		return errors.New("imported Maven domain is invalid")
+	}
+	domain.Repository = globalMavenRepository
+	var existingVerified int
+	var closedAt int64
+	var claimStatus string
+	err := db.QueryRow(`SELECT verified, closed_at, claim_status FROM maven_domains WHERE repository = ? AND domain = ?`,
+		globalMavenRepository, name).Scan(&existingVerified, &closedAt, &claimStatus)
+	if err == nil {
+		if existingVerified != 0 || closedAt != 0 || claimStatus != "" {
+			return nil
+		}
+		_, err = db.Exec(`UPDATE maven_domains SET verification_type = ?, verification_host = ?,
+			verification_code = ?, verified = 1, verified_at = ? WHERE repository = ? AND domain = ?
+			AND closed_at = 0 AND claim_status = ''`,
+			SanitizeInputString(domain.VerificationType, 16), SanitizeInputString(domain.VerificationHost, 253),
+			SanitizeInputString(domain.VerificationCode, 128), domain.VerifiedAt, globalMavenRepository, name)
+		if err != nil {
+			return fmt.Errorf("verify imported Maven domain: %w", err)
+		}
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("inspect imported Maven domain: %w", err)
+	}
+	_, err = db.Exec(`INSERT INTO maven_domains
+		(repository, domain, verification_type, verification_host, verification_code, verified, created_at, verified_at, last_check_at)
+		VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0)`, globalMavenRepository, name,
+		SanitizeInputString(domain.VerificationType, 16), SanitizeInputString(domain.VerificationHost, 253),
+		SanitizeInputString(domain.VerificationCode, 128), domain.CreatedAt, domain.VerifiedAt)
+	if err != nil {
+		if lookupErr := db.QueryRow(`SELECT verified FROM maven_domains WHERE repository = ? AND domain = ?`,
+			globalMavenRepository, name).Scan(&existingVerified); lookupErr == nil {
+			return nil
+		}
+		return fmt.Errorf("create imported Maven domain: %w", err)
+	}
+	return nil
+}
+
+// IsMavenRepositoryUpgraded reports whether legacy Maven content was cataloged.
+func (s *MavenStore) IsMavenRepositoryUpgraded(repository string) (bool, error) {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return false, core.ErrDatabaseUnavailable
+	}
+	var exists int
+	err := s.db.QueryRow(`SELECT 1 FROM maven_repository_upgrades WHERE repository = ?`,
+		sanitizeMavenRepository(repository)).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect Maven repository upgrade: %w", err)
+	}
+	return true, nil
+}
+
+// MarkMavenRepositoryUpgraded records a completed legacy catalog import.
+func (s *MavenStore) MarkMavenRepositoryUpgraded(repository string, completedAt int64) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return core.ErrDatabaseUnavailable
+	}
+	repository = sanitizeMavenRepository(repository)
+	if repository == "" || completedAt <= 0 {
+		return errors.New("maven repository upgrade marker is invalid")
+	}
+	var exists int
+	err := s.db.QueryRow(`SELECT 1 FROM maven_repository_upgrades WHERE repository = ?`, repository).Scan(&exists)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("inspect Maven repository upgrade marker: %w", err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO maven_repository_upgrades (repository, completed_at) VALUES (?, ?)`,
+		repository, completedAt); err != nil {
+		return fmt.Errorf("mark Maven repository upgraded: %w", err)
+	}
+	return nil
+}
+
+// CreateMavenDomain creates a global namespace and its initial L4 owner atomically.
+func (s *MavenStore) CreateMavenDomain(domain *core.MavenDomain, owner string) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	if domain == nil {
+		return errors.New("maven domain is missing")
+	}
+	domain.Repository = globalMavenRepository
+	domain.Domain = sanitizeMavenDomain(domain.Domain)
+	domain.VerificationType = SanitizeInputString(strings.ToLower(strings.TrimSpace(domain.VerificationType)), 16)
+	domain.VerificationHost = SanitizeInputString(strings.ToLower(strings.TrimSpace(domain.VerificationHost)), 253)
+	domain.VerificationCode = SanitizeInputString(strings.TrimSpace(domain.VerificationCode), 128)
+	var bindingErr error
+	domain.SuperTeamPrefix, bindingErr = normalizeOptionalSuperTeamPrefix(domain.SuperTeamPrefix)
+	if bindingErr != nil {
+		return bindingErr
+	}
+	owner = sanitizeMavenUsername(owner)
+	if domain.Domain == "" || domain.VerificationHost == "" || domain.VerificationCode == "" || owner == "" {
+		return errors.New("maven domain is invalid")
+	}
+	if domain.Verified && !validMavenProviderIdentity(domain.VerificationType, domain.Health) {
+		return core.ErrMavenVerificationFailed
+	}
+	if domain.Health == nil {
+		domain.Health = &core.MavenDomainHealth{}
+	}
+	ownerID, err := db.userIDForExistingAccount(owner)
+	if err != nil {
+		return core.ErrMavenPermissionDenied
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin Maven domain creation: %w", err)
+	}
+	defer tx.Rollback()
+	if err := lockAccountLoginMethodsTx(tx, ownerID); err != nil {
+		return err
+	}
+	if err := requireSuperTeamRoleTx(tx, domain.SuperTeamPrefix, ownerID, core.SuperTeamRoleManage); err != nil {
+		return err
+	}
+	if err := ensureMavenDomainAncestorMutableTx(tx, domain.Domain); err != nil {
+		return err
+	}
+	var existingType string
+	var existingVerified int
+	var existingClosedAt, existingReleaseAt, existingHealthLock, existingHealthRelease int64
+	var existingClaimStatus string
+	existing := false
+	loadExisting := func() error {
+		return tx.QueryRow(`SELECT verification_type, verified, closed_at, release_at, claim_status, health_locked_at, health_release_at
+			FROM maven_domains WHERE repository = ? AND domain = ?`, domain.Repository, domain.Domain).
+			Scan(&existingType, &existingVerified, &existingClosedAt, &existingReleaseAt, &existingClaimStatus, &existingHealthLock, &existingHealthRelease)
+	}
+	if err := loadExisting(); err == nil {
+		existing = true
+		if err := lockMavenDomainRow(tx, domain.Domain); err != nil {
+			return err
+		}
+		if err := loadExisting(); err != nil {
+			return fmt.Errorf("reload Maven domain claim: %w", err)
+		}
+		if err := ensureMavenDomainOtherLocksMutableTx(tx, domain.Domain, "maven-domain-health"); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("inspect Maven domain: %w", err)
+	}
+	mirroredReservation := existing && existingType == core.MavenVerificationMirror && existingVerified == 0 &&
+		existingClosedAt == 0 && existingClaimStatus == ""
+	releasedReservation := existing && existingClosedAt > 0 && existingReleaseAt > 0 &&
+		existingReleaseAt <= domain.CreatedAt
+	releasedReservation = releasedReservation || (existing && existingHealthLock > 0 && existingHealthRelease > 0 &&
+		existingHealthRelease <= domain.CreatedAt)
+	if existing && !mirroredReservation && !releasedReservation {
+		if existingClosedAt > 0 || existingHealthLock > 0 {
+			return core.ErrMavenDomainLocked
+		}
+		return core.ErrMavenDomainExists
+	}
+	var owned int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM maven_domain_members WHERE user_id = ? AND permission_level = ?
+		AND NOT (repository = ? AND domain = ?)`, ownerID, core.MavenPermissionOwner,
+		globalMavenRepository, domain.Domain).Scan(&owned); err != nil {
+		return fmt.Errorf("count Maven domain ownerships: %w", err)
+	}
+	if owned >= maxMavenDomainsPerOwner {
+		return errors.New("maven domain ownership limit reached")
+	}
+	verified := 0
+	storedVerifiedAt := domain.VerifiedAt
+	if domain.Verified {
+		verified = 1
+	}
+	claimStatus := ""
+	claimVerifiedAt := int64(0)
+	if releasedReservation {
+		verified = 0
+		storedVerifiedAt = 0
+		claimStatus = core.MavenDomainClaimAwaitingVerification
+		if domain.Verified {
+			claimStatus = core.MavenDomainClaimPending
+			claimVerifiedAt = domain.VerifiedAt
+		}
+		if err := cancelMavenInvitations(tx, `repository = ? AND domain = ?`,
+			[]any{globalMavenRepository, domain.Domain}, domain.CreatedAt); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM maven_domain_members WHERE repository = ? AND domain = ?`,
+			globalMavenRepository, domain.Domain); err != nil {
+			return fmt.Errorf("replace released Maven domain members: %w", err)
+		}
+		if _, err := tx.Exec(`UPDATE maven_artifacts SET reclaim_hold_at = ? WHERE domain = ? AND reclaim_hold_at = 0`,
+			domain.CreatedAt, domain.Domain); err != nil {
+			return fmt.Errorf("protect reclaimed Maven artifacts: %w", err)
+		}
+	}
+	if mirroredReservation || releasedReservation {
+		result, err := tx.Exec(`UPDATE maven_domains SET verification_type = ?, verification_host = ?,
+			verification_code = ?, super_team_prefix = ?, verified = ?, created_at = ?, verified_at = ?, last_check_at = 0,
+			closed_at = 0, release_at = 0, claim_status = ?, claim_verified_at = ?, provider_type = ?, provider_id = ?,
+			health_status = ?, health_checked_at = ?, health_next_check_at = ?, health_expires_at = ?,
+			health_locked_at = 0, health_release_at = 0, health_lock_reason = ''
+			WHERE repository = ? AND domain = ? AND verified = ? AND closed_at = ? AND release_at = ?
+			AND health_locked_at = ? AND health_release_at = ?`,
+			domain.VerificationType, domain.VerificationHost, domain.VerificationCode, domain.SuperTeamPrefix, verified,
+			domain.CreatedAt, storedVerifiedAt, claimStatus, claimVerifiedAt, domain.Health.ProviderType, domain.Health.ProviderID,
+			domain.Health.Status, domain.Health.CheckedAt, domain.Health.NextCheckAt, domain.Health.ExpiresAt,
+			domain.Repository, domain.Domain, existingVerified, existingClosedAt, existingReleaseAt, existingHealthLock, existingHealthRelease)
+		if err != nil {
+			return fmt.Errorf("claim Maven domain: %w", err)
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("count claimed Maven domains: %w", err)
+		}
+		if changed != 1 {
+			return core.ErrMavenDomainExists
+		}
+	} else if _, err := tx.Exec(`INSERT INTO maven_domains
+		(repository, domain, verification_type, verification_host, verification_code, super_team_prefix,
+		verified, created_at, verified_at, last_check_at, provider_type, provider_id, health_status, health_checked_at,
+		health_next_check_at, health_expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)`, domain.Repository, domain.Domain,
+		domain.VerificationType, domain.VerificationHost, domain.VerificationCode, domain.SuperTeamPrefix, verified,
+		domain.CreatedAt, domain.VerifiedAt, domain.Health.ProviderType, domain.Health.ProviderID, domain.Health.Status,
+		domain.Health.CheckedAt, domain.Health.NextCheckAt, domain.Health.ExpiresAt); err != nil {
+		return fmt.Errorf("create Maven domain: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO maven_domain_members
+		(repository, domain, username, user_id, permission_level, added_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		domain.Repository, domain.Domain, owner, ownerID, core.MavenPermissionOwner, domain.CreatedAt); err != nil {
+		return fmt.Errorf("create Maven domain owner: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit Maven domain creation: %w", err)
+	}
+	if releasedReservation {
+		domain.Verified = false
+		domain.VerifiedAt = 0
+		domain.ClosedAt = 0
+		domain.ReleaseAt = 0
+		domain.ClaimStatus = claimStatus
+		domain.ClaimVerifiedAt = claimVerifiedAt
+	}
+	return nil
+}
+
+// ListMavenDomains lists verified public domains plus domains visible to the caller.
+func (s *MavenStore) ListMavenDomains(username string, includeAll bool) ([]*core.MavenDomain, error) {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return nil, core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	username = sanitizeMavenUsername(username)
+	userID := ""
+	if username != "" && username != "guest" {
+		if resolved, err := db.userIDForUsername(username); err == nil {
+			userID = resolved
+		} else if !errors.Is(err, core.ErrUserProfileNotFound) {
+			return nil, err
+		}
+	}
+	query := `SELECT ` + mavenDomainSelectColumns + `
+		FROM maven_domains d LEFT JOIN maven_domain_members m ON m.repository = d.repository
+		AND m.domain = d.domain AND m.user_id = ?
+		LEFT JOIN super_team_members stm ON stm.team_prefix = d.super_team_prefix AND stm.user_id = ?
+		WHERE d.repository = ?`
+	if !includeAll {
+		query += ` AND (d.verified = 1 OR m.user_id IS NOT NULL OR stm.user_id IS NOT NULL)`
+	}
+	query += ` ORDER BY d.domain`
+	rows, err := db.Query(query, userID, userID, globalMavenRepository)
+	if err != nil {
+		return nil, fmt.Errorf("list Maven domains: %w", err)
+	}
+	defer rows.Close()
+	domains := make([]*core.MavenDomain, 0)
+	for rows.Next() {
+		domain, scanErr := scanMavenDomain(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan Maven domain: %w", scanErr)
+		}
+		domains = append(domains, domain)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate Maven domains: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return domains, db.attachMavenDomainLocks(domains)
+}
+
+// ListManagedMavenDomains returns one filtered page for the account domain-management view.
+func (s *MavenStore) ListManagedMavenDomains(options core.MavenDomainListOptions) ([]*core.MavenDomain, int, error) {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return nil, 0, core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	options.Username = sanitizeMavenUsername(options.Username)
+	if options.Limit <= 0 {
+		options.Limit = 20
+	} else if options.Limit > 100 {
+		options.Limit = 100
+	}
+	if options.Offset < 0 {
+		options.Offset = 0
+	}
+	userID := ""
+	if options.Username != "" && options.Username != "guest" {
+		resolved, err := db.userIDForUsername(options.Username)
+		if err != nil {
+			return nil, 0, err
+		}
+		userID = resolved
+	}
+	where := []string{"d.repository = ?"}
+	args := []any{userID, userID, globalMavenRepository}
+	if !options.Administrator {
+		where = append(where, "(m.user_id IS NOT NULL OR stm.user_id IS NOT NULL)")
+	}
+	if options.Filtered {
+		filters := make([]string, 0, len(options.PermissionLevels)+3)
+		for _, level := range options.PermissionLevels {
+			if level < core.MavenPermissionRead || level > core.MavenPermissionOwner {
+				continue
+			}
+			filters = append(filters, mavenEffectivePermissionSQL+" = ?")
+			args = append(args, level)
+		}
+		if options.IncludeUnverified {
+			filters = append(filters, "d.verified = 0")
+		}
+		if options.IncludeMirrored {
+			filters = append(filters, "d.verification_type = ?")
+			args = append(args, core.MavenVerificationMirror)
+		}
+		if options.IncludeClaimReview {
+			filters = append(filters, "d.claim_status = ?")
+			args = append(args, core.MavenDomainClaimPending)
+		}
+		if len(filters) == 0 {
+			return []*core.MavenDomain{}, 0, nil
+		}
+		where = append(where, "("+strings.Join(filters, " OR ")+")")
+	}
+	from := ` FROM maven_domains d LEFT JOIN maven_domain_members m ON m.repository = d.repository
+		AND m.domain = d.domain AND m.user_id = ?
+		LEFT JOIN super_team_members stm ON stm.team_prefix = d.super_team_prefix AND stm.user_id = ?
+		WHERE ` + strings.Join(where, " AND ")
+	var total int
+	if err := db.QueryRow(`SELECT COUNT(*)`+from, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count managed Maven domains: %w", err)
+	}
+	query := `SELECT ` + mavenDomainSelectColumns +
+		from + ` ORDER BY d.domain LIMIT ? OFFSET ?`
+	pageArgs := append(append([]any(nil), args...), options.Limit, options.Offset)
+	rows, err := db.Query(query, pageArgs...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list managed Maven domains: %w", err)
+	}
+	defer rows.Close()
+	domains := make([]*core.MavenDomain, 0, min(total, options.Limit))
+	for rows.Next() {
+		domain, scanErr := scanMavenDomain(rows)
+		if scanErr != nil {
+			return nil, 0, fmt.Errorf("scan managed Maven domain: %w", scanErr)
+		}
+		domains = append(domains, domain)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("iterate managed Maven domains: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, 0, err
+	}
+	return domains, total, db.attachMavenDomainLocks(domains)
+}
+
+// ListMavenRepositoryDomains lists verified global namespaces that contain artifacts in one repository.
+func (s *MavenStore) ListMavenRepositoryDomains(repository, username string, moderator bool) ([]*core.MavenDomain, error) {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return nil, core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	repository = sanitizeMavenRepository(repository)
+	username = sanitizeMavenUsername(username)
+	if repository == "" {
+		return nil, errors.New("maven repository is invalid")
+	}
+	userID := ""
+	if username != "" && username != "guest" {
+		if resolved, err := db.userIDForUsername(username); err == nil {
+			userID = resolved
+		} else if !errors.Is(err, core.ErrUserProfileNotFound) {
+			return nil, err
+		}
+	}
+	var moderated []string
+	if moderator {
+		moderated = []string{repository}
+	}
+	args := []any{repository}
+	readable := db.mavenReadCondition("a", "''", userID, moderated, &args)
+	args = append(args, userID, userID, globalMavenRepository)
+	rows, err := db.Query(`SELECT `+mavenRepositoryDomainSelectColumns+`
+		FROM maven_domains d JOIN (
+			SELECT a.domain, COUNT(*) AS artifact_count FROM maven_artifacts a
+			WHERE a.repository = ? AND `+readable+` GROUP BY a.domain
+		) catalog ON catalog.domain = d.domain
+		LEFT JOIN maven_domain_members m ON m.repository = d.repository
+		AND m.domain = d.domain AND m.user_id = ?
+		LEFT JOIN super_team_members stm ON stm.team_prefix = d.super_team_prefix AND stm.user_id = ?
+		WHERE d.repository = ? AND d.verified = 1 ORDER BY d.domain`,
+		args...)
+	if err != nil {
+		return nil, fmt.Errorf("list Maven repository domains: %w", err)
+	}
+	defer rows.Close()
+	domains := make([]*core.MavenDomain, 0)
+	for rows.Next() {
+		domain, scanErr := scanMavenDomain(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("scan Maven repository domain: %w", scanErr)
+		}
+		domains = append(domains, domain)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate Maven repository domains: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return domains, db.attachMavenDomainLocks(domains)
+}
+
+// SearchMavenRepositoryDomains returns a bounded domain page containing artifacts in one repository.
+func (s *MavenStore) SearchMavenRepositoryDomains(repository, query, username string, moderator bool, limit int) ([]*core.MavenDomain, int, error) {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return nil, 0, core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	repository = sanitizeMavenRepository(repository)
+	query = SanitizeInputString(strings.ToLower(strings.TrimSpace(query)), 128)
+	if repository == "" || query == "" || limit < 1 || limit > 100 {
+		return nil, 0, errors.New("maven repository domain search is invalid")
+	}
+	pattern := "%" + query + "%"
+	userID, err := db.mavenViewerID(username)
+	if err != nil {
+		return nil, 0, err
+	}
+	var moderated []string
+	if moderator {
+		moderated = []string{repository}
+	}
+	args := []any{globalMavenRepository, pattern, repository}
+	readable := db.mavenReadCondition("a", "''", userID, moderated, &args)
+	var total int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM maven_domains d WHERE d.repository = ? AND d.verified = 1
+		AND LOWER(d.domain) LIKE ? AND d.domain IN (
+			SELECT a.domain FROM maven_artifacts a WHERE a.repository = ? AND `+readable+`
+		)`, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count Maven repository domain search: %w", err)
+	}
+	args = []any{repository, globalMavenRepository, pattern}
+	readable = db.mavenReadCondition("a", "''", userID, moderated, &args)
+	args = append(args, limit)
+	rows, err := db.Query(`SELECT d.domain, d.super_team_prefix, d.verified_at, COUNT(a.artifact_id)
+		FROM maven_domains d JOIN maven_artifacts a ON a.domain = d.domain AND a.repository = ?
+		WHERE d.repository = ? AND d.verified = 1 AND LOWER(d.domain) LIKE ? AND `+readable+`
+		GROUP BY d.domain, d.super_team_prefix, d.verified_at ORDER BY d.domain LIMIT ?`, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("search Maven repository domains: %w", err)
+	}
+	defer rows.Close()
+	domains := make([]*core.MavenDomain, 0, min(limit, total))
+	for rows.Next() {
+		domain := &core.MavenDomain{Repository: globalMavenRepository, Verified: true}
+		if err := rows.Scan(&domain.Domain, &domain.SuperTeamPrefix, &domain.VerifiedAt, &domain.ArtifactCount); err != nil {
+			return nil, 0, fmt.Errorf("scan Maven repository domain search: %w", err)
+		}
+		domains = append(domains, domain)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("iterate Maven repository domain search: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, 0, err
+	}
+	return domains, total, db.attachMavenDomainLocks(domains)
+}
+
+// GetMavenDomainDetails returns one domain and its current team.
+func (s *MavenStore) GetMavenDomainDetails(domain, username string) (*core.MavenDomainDetails, error) {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return nil, core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	domain = sanitizeMavenDomain(domain)
+	username = sanitizeMavenUsername(username)
+	userID := ""
+	if username != "" && username != "guest" {
+		if resolved, err := db.userIDForUsername(username); err == nil {
+			userID = resolved
+		} else if !errors.Is(err, core.ErrUserProfileNotFound) {
+			return nil, err
+		}
+	}
+	result := &core.MavenDomainDetails{}
+	domainRecord, err := scanMavenDomain(db.QueryRow(`SELECT `+mavenDomainSelectColumns+`
+		FROM maven_domains d LEFT JOIN maven_domain_members m ON m.repository = d.repository
+		AND m.domain = d.domain AND m.user_id = ?
+		LEFT JOIN super_team_members stm ON stm.team_prefix = d.super_team_prefix AND stm.user_id = ?
+		WHERE d.repository = ? AND d.domain = ?`, userID, userID, globalMavenRepository, domain))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, core.ErrMavenDomainNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load Maven domain: %w", err)
+	}
+	if err := db.attachMavenDomainLocks([]*core.MavenDomain{domainRecord}); err != nil {
+		return nil, err
+	}
+	result.Domain = domainRecord
+	rows, err := db.Query(`SELECT COALESCE(user_id, ''), username, permission_level, added_at FROM maven_domain_members
+		WHERE repository = ? AND domain = ? ORDER BY permission_level DESC, username`, globalMavenRepository, domain)
+	if err != nil {
+		return nil, fmt.Errorf("list Maven domain members: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		member := &core.MavenMember{}
+		if err := rows.Scan(&member.UserID, &member.Username, &member.Level, &member.AddedAt); err != nil {
+			return nil, fmt.Errorf("scan Maven domain member: %w", err)
+		}
+		result.Members = append(result.Members, member)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate Maven domain members: %w", err)
+	}
+	return result, nil
+}
+
+// ReserveMavenVerificationAttempt rate-limits and records one external verification check.
+func (s *MavenStore) ReserveMavenVerificationAttempt(domain, actor string, administrator bool, checkedAt, minimumPrevious int64) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	domain = sanitizeMavenDomain(domain)
+	actor = sanitizeMavenUsername(actor)
+	actorID := ""
+	if !administrator {
+		var err error
+		actorID, err = db.userIDForUsername(actor)
+		if err != nil {
+			return core.ErrMavenPermissionDenied
+		}
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin Maven verification reservation: %w", err)
+	}
+	defer tx.Rollback()
+	if err := lockMavenDomain(tx, domain); err != nil {
+		return err
+	}
+	if !administrator {
+		if err := requireMavenMemberPermission(tx, domain, actorID, core.MavenPermissionOwner); err != nil {
+			return err
+		}
+	}
+	result, err := tx.Exec(`UPDATE maven_domains SET last_check_at = ? WHERE repository = ? AND domain = ?
+		AND verified = 0 AND closed_at = 0 AND claim_status <> ? AND last_check_at <= ?`, checkedAt,
+		globalMavenRepository, domain, core.MavenDomainClaimPending, minimumPrevious)
+	if err != nil {
+		return fmt.Errorf("reserve Maven verification attempt: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count Maven verification reservation: %w", err)
+	}
+	if changed == 0 {
+		return core.ErrMavenVerificationRateLimit
+	}
+	return tx.Commit()
+}
+
+// MarkMavenDomainVerified completes verification only if the assigned code still matches.
+func (s *MavenStore) MarkMavenDomainVerified(domain, code string, verifiedAt int64, health *core.MavenDomainHealth) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	domain = sanitizeMavenDomain(domain)
+	code = SanitizeInputString(strings.TrimSpace(code), 128)
+	if domain == "" || verifiedAt <= 0 {
+		return core.ErrMavenVerificationFailed
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin Maven domain verification: %w", err)
+	}
+	defer tx.Rollback()
+	if err := lockMavenDomain(tx, domain); err != nil {
+		return err
+	}
+	if err := ensureMavenDomainAncestorMutableTx(tx, domain); err != nil {
+		return err
+	}
+	var storedCode, claimStatus, verificationType string
+	var verified int
+	var closedAt int64
+	if err := tx.QueryRow(`SELECT verification_code, verified, closed_at, claim_status, verification_type FROM maven_domains
+		WHERE repository = ? AND domain = ?`, globalMavenRepository, domain).
+		Scan(&storedCode, &verified, &closedAt, &claimStatus, &verificationType); err != nil {
+		return fmt.Errorf("inspect Maven domain verification state: %w", err)
+	}
+	if storedCode != code || verified != 0 {
+		return core.ErrMavenVerificationFailed
+	}
+	if closedAt != 0 {
+		return core.ErrMavenDomainClosed
+	}
+	if !validMavenProviderIdentity(verificationType, health) || (health != nil && health.Status != "active") {
+		return core.ErrMavenVerificationFailed
+	}
+	var result sql.Result
+	switch claimStatus {
+	case "":
+		result, err = tx.Exec(`UPDATE maven_domains SET verified = 1, verified_at = ?
+			WHERE repository = ? AND domain = ? AND verification_code = ? AND verified = 0
+			AND closed_at = 0 AND claim_status = ''`, verifiedAt, globalMavenRepository, domain, code)
+	case core.MavenDomainClaimAwaitingVerification, core.MavenDomainClaimRejected:
+		result, err = tx.Exec(`UPDATE maven_domains SET claim_status = ?, claim_verified_at = ?
+			WHERE repository = ? AND domain = ? AND verification_code = ? AND verified = 0
+			AND closed_at = 0 AND claim_status = ?`, core.MavenDomainClaimPending, verifiedAt,
+			globalMavenRepository, domain, code, claimStatus)
+	default:
+		return core.ErrMavenClaimReviewInvalid
+	}
+	if err != nil {
+		return fmt.Errorf("verify Maven domain: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil || changed != 1 {
+		return core.ErrMavenVerificationFailed
+	}
+	if health != nil {
+		if _, err := tx.Exec(`UPDATE maven_domains SET provider_type = ?, provider_id = ?, health_status = ?,
+			health_checked_at = ?, health_next_check_at = ?, health_expires_at = ? WHERE repository = '' AND domain = ?`,
+			health.ProviderType, health.ProviderID, health.Status, health.CheckedAt, health.NextCheckAt, health.ExpiresAt, domain); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit Maven domain verification: %w", err)
+	}
+	return nil
+}
+
+func hasPendingMavenDomainReviewTx(tx *Tx, domain string) (bool, error) {
+	rows, err := tx.Query(`SELECT kind, resource_type, resource_key FROM review_tasks WHERE status = ?
+		AND resource_type IN (?, ?)`, core.ReviewStatusPending,
+		core.ReviewResourceMavenDomain, core.ReviewResourceMavenArtifact)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var kind, resourceType, resourceKey string
+		if err := rows.Scan(&kind, &resourceType, &resourceKey); err != nil {
+			return false, err
+		}
+		if resourceType == core.ReviewResourceMavenDomain {
+			if sanitizeMavenDomain(resourceKey) == domain {
+				return true, nil
+			}
+			continue
+		}
+		if kind == core.ReviewKindPublication {
+			decoded, _, valid := decodePublicationReviewKey(resourceKey)
+			if !valid {
+				continue
+			}
+			resourceKey = decoded
+		}
+		groupID, _, valid := splitMavenArtifactReviewKey(resourceKey)
+		if valid && (groupID == domain || strings.HasPrefix(groupID, domain+".")) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// CloseMavenDomain makes a namespace read-only and reserves it for 31 days before another claim is accepted.
+func (s *MavenStore) CloseMavenDomain(domain, actor string, administrator bool, closedAt int64) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	domain = sanitizeMavenDomain(domain)
+	actor = sanitizeMavenUsername(actor)
+	if domain == "" || actor == "" || closedAt <= 0 ||
+		closedAt > (1<<63-1)-core.MavenDomainReleaseLockMillis {
+		return core.ErrMavenPermissionDenied
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin Maven domain closure: %w", err)
+	}
+	defer tx.Rollback()
+	if err := lockMavenDomain(tx, domain); err != nil {
+		return err
+	}
+	if !administrator {
+		actorID, err := userIDForUsernameTx(tx, actor)
+		if err != nil {
+			return core.ErrMavenPermissionDenied
+		}
+		if err := requireMavenMemberPermission(tx, domain, actorID, core.MavenPermissionOwner); err != nil {
+			return err
+		}
+	}
+	var verificationType string
+	var existingClosedAt int64
+	if err := tx.QueryRow(`SELECT verification_type, closed_at FROM maven_domains WHERE repository = ? AND domain = ?`,
+		globalMavenRepository, domain).Scan(&verificationType, &existingClosedAt); err != nil {
+		return fmt.Errorf("inspect Maven domain closure state: %w", err)
+	}
+	if verificationType == core.MavenVerificationMirror {
+		return core.ErrMavenPermissionDenied
+	}
+	if existingClosedAt != 0 {
+		return core.ErrMavenDomainClosed
+	}
+	pending, err := hasPendingMavenDomainReviewTx(tx, domain)
+	if err != nil {
+		return fmt.Errorf("inspect pending Maven domain reviews: %w", err)
+	}
+	if pending {
+		return core.ErrMavenDomainReviewPending
+	}
+	if err := cancelMavenInvitations(tx, `repository = ? AND domain = ?`,
+		[]any{globalMavenRepository, domain}, closedAt); err != nil {
+		return err
+	}
+	result, err := tx.Exec(`UPDATE maven_domains SET verified = 0, closed_at = ?, release_at = ?,
+		claim_status = '', claim_verified_at = 0, last_check_at = 0
+		WHERE repository = ? AND domain = ? AND closed_at = 0`, closedAt,
+		closedAt+core.MavenDomainReleaseLockMillis, globalMavenRepository, domain)
+	if err != nil {
+		return fmt.Errorf("close Maven domain: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil || changed != 1 {
+		return core.ErrMavenDomainClosed
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit Maven domain closure: %w", err)
+	}
+	return nil
+}
+
+// ForceDeleteMavenDomain permanently removes a domain record without the 31-day reservation lock.
+// Only system administrators may call this. Mirror domains and domains with pending reviews are rejected.
+func (s *MavenStore) ForceDeleteMavenDomain(domain, actor string) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	domain = sanitizeMavenDomain(domain)
+	actor = sanitizeMavenUsername(actor)
+	if domain == "" || actor == "" {
+		return core.ErrMavenPermissionDenied
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin Maven domain force delete: %w", err)
+	}
+	defer tx.Rollback()
+	var verificationType string
+	if err := tx.QueryRow(`SELECT verification_type FROM maven_domains WHERE repository = ? AND domain = ?`,
+		globalMavenRepository, domain).Scan(&verificationType); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return core.ErrMavenDomainNotFound
+		}
+		return fmt.Errorf("inspect Maven domain for force delete: %w", err)
+	}
+	if verificationType == core.MavenVerificationMirror {
+		return core.ErrMavenPermissionDenied
+	}
+	pending, err := hasPendingMavenDomainReviewTx(tx, domain)
+	if err != nil {
+		return fmt.Errorf("inspect pending reviews for force delete: %w", err)
+	}
+	if pending {
+		return core.ErrMavenDomainReviewPending
+	}
+	if err := cancelMavenInvitations(tx, `repository = ? AND domain = ?`,
+		[]any{globalMavenRepository, domain}, time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM maven_domain_members WHERE repository = ? AND domain = ?`,
+		globalMavenRepository, domain); err != nil {
+		return fmt.Errorf("delete Maven domain members: %w", err)
+	}
+	result, err := tx.Exec(`DELETE FROM maven_domains WHERE repository = ? AND domain = ?`,
+		globalMavenRepository, domain)
+	if err != nil {
+		return fmt.Errorf("force delete Maven domain: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil || changed != 1 {
+		return core.ErrMavenDomainNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit Maven domain force delete: %w", err)
+	}
+	return nil
+}
+
+// ReviewMavenDomainClaim activates or rejects a released-domain claim after ownership proof.
+func (s *MavenStore) ReviewMavenDomainClaim(expected *core.MavenDomain, health *core.MavenDomainHealth, actor, decision string, reviewedAt int64) error {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	if expected == nil {
+		return core.ErrMavenClaimReviewInvalid
+	}
+	domain := sanitizeMavenDomain(expected.Domain)
+	decision = strings.ToLower(strings.TrimSpace(decision))
+	if domain == "" || reviewedAt <= 0 ||
+		(decision != core.ReviewStatusApproved && decision != core.ReviewStatusRejected) {
+		return core.ErrMavenClaimReviewInvalid
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin Maven domain claim review: %w", err)
+	}
+	defer tx.Rollback()
+	actorID, err := userIDForUsernameTx(tx, sanitizeMavenUsername(actor))
+	if err != nil {
+		return core.ErrMavenPermissionDenied
+	}
+	if err := lockAccountLoginMethodsTx(tx, actorID); err != nil {
+		return err
+	}
+	reviewer, err := reviewUserTx(tx, actorID)
+	if err != nil {
+		return err
+	}
+	if !reviewer.IsManager() {
+		return core.ErrMavenPermissionDenied
+	}
+	if err := lockMavenDomain(tx, domain); err != nil {
+		return err
+	}
+	if err := ensureMavenDomainAncestorMutableTx(tx, domain); err != nil {
+		return err
+	}
+	var claimStatus string
+	var closedAt int64
+	if err := tx.QueryRow(`SELECT claim_status, closed_at FROM maven_domains WHERE repository = ? AND domain = ?`,
+		globalMavenRepository, domain).Scan(&claimStatus, &closedAt); err != nil {
+		return fmt.Errorf("inspect Maven domain claim review: %w", err)
+	}
+	if closedAt != 0 || claimStatus != core.MavenDomainClaimPending {
+		return core.ErrMavenClaimReviewInvalid
+	}
+	verified := 0
+	verifiedAt := int64(0)
+	nextStatus := core.MavenDomainClaimRejected
+	if decision == core.ReviewStatusApproved {
+		if health == nil || health.Status != "active" || health.CheckedAt <= 0 ||
+			!validMavenProviderIdentity(expected.VerificationType, health) || expected.Health != nil && expected.Health.ProviderID != "" &&
+			(expected.Health.ProviderID != health.ProviderID || expected.Health.ProviderType != health.ProviderType) {
+			return core.ErrMavenVerificationFailed
+		}
+		verified = 1
+		verifiedAt = reviewedAt
+		nextStatus = ""
+	}
+	result, err := tx.Exec(`UPDATE maven_domains SET verified = ?, verified_at = ?, claim_status = ?
+		WHERE repository = ? AND domain = ? AND closed_at = 0 AND claim_status = ? AND verification_code = ? AND created_at = ?`, verified,
+		verifiedAt, nextStatus, globalMavenRepository, domain, core.MavenDomainClaimPending, expected.VerificationCode, expected.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("review Maven domain claim: %w", err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil || changed != 1 {
+		return core.ErrMavenClaimReviewInvalid
+	}
+	if decision == core.ReviewStatusApproved {
+		if _, err := tx.Exec(`UPDATE maven_domains SET health_status = 'active', health_checked_at = ?,
+			health_next_check_at = ?, health_expires_at = ? WHERE repository = '' AND domain = ?`,
+			health.CheckedAt, health.NextCheckAt, health.ExpiresAt, domain); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit Maven domain claim review: %w", err)
+	}
+	return nil
+}
+
+// HasMavenMembership reports whether a user belongs to any global Maven domain.
+func (s *MavenStore) HasMavenMembership(username string) (bool, error) {
+	if s == nil || s.db == nil || s.db.SQLDB == nil {
+		return false, core.ErrDatabaseUnavailable
+	}
+	db := s.db
+	userID, err := db.userIDForUsername(sanitizeMavenUsername(username))
+	if errors.Is(err, core.ErrUserProfileNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var exists int
+	err = db.QueryRow(`SELECT 1 FROM maven_domains d
+		LEFT JOIN maven_domain_members m ON m.repository = d.repository AND m.domain = d.domain AND m.user_id = ?
+		LEFT JOIN super_team_members stm ON stm.team_prefix = d.super_team_prefix AND stm.user_id = ?
+		WHERE d.repository = ? AND (m.user_id IS NOT NULL OR stm.user_id IS NOT NULL) LIMIT 1`,
+		userID, userID, globalMavenRepository).Scan(&exists)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("inspect Maven membership: %w", err)
+	}
+	if err == nil && exists != 0 {
+		return true, nil
+	}
+	err = db.QueryRow(`SELECT 1 FROM maven_artifacts a JOIN super_team_members stm
+		ON stm.team_prefix = a.super_team_prefix AND stm.user_id = ?
+		WHERE a.super_team_prefix != '' LIMIT 1`, userID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect Maven artifact global-team membership: %w", err)
+	}
+	return true, nil
+}

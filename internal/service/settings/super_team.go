@@ -17,22 +17,21 @@ import (
 
 	"renop/internal/config"
 	"renop/internal/core"
+	"renop/internal/httpx/protohttp"
+	"renop/internal/pbconv"
 	"renop/internal/service/audit"
+
+	"github.com/404Setup/RenoP/pkg/pb"
 )
 
 const maxConfiguredSuperTeamLimit = 1000
-
-type superTeamConfigRequest struct {
-	CreateLimit int `json:"create_limit"`
-	JoinLimit   int `json:"join_limit"`
-}
 
 func getSuperTeamSettings(c fiber.Ctx, state *core.AppState) error {
 	if !isManager(c) {
 		return c.Status(fiber.StatusForbidden).SendString("Forbidden")
 	}
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(state.Inner.Config.Load().SuperTeams)
+	return protohttp.Write(c, pbconv.FromSuperTeamConfig(state.Inner.Config.Load().SuperTeams))
 }
 
 func putSuperTeamSettings(c fiber.Ctx, state *core.AppState) error {
@@ -42,8 +41,8 @@ func putSuperTeamSettings(c fiber.Ctx, state *core.AppState) error {
 	if len(c.Body()) > 2048 {
 		return c.SendStatus(fiber.StatusRequestEntityTooLarge)
 	}
-	var request superTeamConfigRequest
-	if err := c.Bind().Body(&request); err != nil || request.CreateLimit < 1 || request.JoinLimit < 1 ||
+	var request pb.SuperTeamConfig
+	if err := protohttp.Read(c, &request); err != nil || request.CreateLimit < 1 || request.JoinLimit < 1 ||
 		request.CreateLimit > maxConfiguredSuperTeamLimit || request.JoinLimit > maxConfiguredSuperTeamLimit {
 		return c.Status(fiber.StatusBadRequest).SendString("Global team limits must be between 1 and 1000")
 	}
@@ -51,7 +50,7 @@ func putSuperTeamSettings(c fiber.Ctx, state *core.AppState) error {
 	state.Inner.ConfigWriteLock.Lock()
 	current := state.Inner.Config.Load()
 	next := current.DeepCopy()
-	next.SuperTeams = config.SuperTeamConfig{CreateLimit: request.CreateLimit, JoinLimit: request.JoinLimit}
+	next.SuperTeams = config.SuperTeamConfig{CreateLimit: int(request.CreateLimit), JoinLimit: int(request.JoinLimit)}
 	err := persistConfigSnapshot(next)
 	if err == nil {
 		state.Inner.Config.Store(next)
@@ -68,5 +67,5 @@ func putSuperTeamSettings(c fiber.Ctx, state *core.AppState) error {
 		CreatedAt: time.Now().UnixMilli(),
 	})
 	c.Set(fiber.HeaderCacheControl, "no-store")
-	return c.JSON(next.SuperTeams)
+	return protohttp.Write(c, pbconv.FromSuperTeamConfig(next.SuperTeams))
 }

@@ -19,9 +19,9 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"renop/internal/core"
-	"renop/internal/service/index"
+	"renop/internal/httpx"
 	"renop/internal/service/traffic"
-	"renop/internal/utils"
+	"renop/internal/storage/index"
 )
 
 func CheckNotModified(c fiber.Ctx, etag *string, lastModified *string) bool {
@@ -130,22 +130,30 @@ func serveFromCache(c fiber.Ctx, state *core.AppState, pathStr string, contentDi
 	fileSize := uint64(len(cachedData))
 
 	tm := traffic.GetManager(state)
+	var downloadSession *traffic.DownloadSession
 	if tm != nil {
 		reqSize := int64(fileSize)
 		if reqRange := c.Get(fiber.HeaderRange); reqRange != "" {
-			start, end, ok := utils.ParseRange(reqRange, fileSize)
+			start, end, ok := httpx.ParseRange(reqRange, fileSize)
+			if !ok {
+				c.Set(fiber.HeaderContentRange, "bytes */"+strconv.FormatUint(fileSize, 10))
+				return true, c.SendStatus(fiber.StatusRequestedRangeNotSatisfiable)
+			}
 			if ok {
 				reqSize = int64(end - start + 1)
 			}
 		}
-		if _, err := tm.CheckAndDeduct(c, reqSize, int64(fileSize), pathStr, false); err != nil {
+		var err error
+		downloadSession, err = tm.CheckAndDeduct(c, reqSize, int64(fileSize), pathStr, false)
+		if err != nil {
 			return true, err
 		}
+		defer downloadSession.CompleteBuffered()
 	}
 
 	reqRange := c.Get(fiber.HeaderRange)
 	if reqRange != "" {
-		start, end, ok := utils.ParseRange(reqRange, fileSize)
+		start, end, ok := httpx.ParseRange(reqRange, fileSize)
 		if !ok {
 			c.Set(fiber.HeaderContentRange, "bytes */"+strconv.FormatUint(fileSize, 10))
 			return true, c.Status(fiber.StatusRequestedRangeNotSatisfiable).SendString("")
