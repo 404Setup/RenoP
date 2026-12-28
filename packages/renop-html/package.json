@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "license": "MPL-2.0",
-  "packageManager": "pnpm@12.18.0",
+  "packageManager": "pnpm@12.31.0",
   "description": "RenoP frontend sources and Rolldown bundle config",
   "scripts": {
     "proto": "node ./build.mjs --proto-only",

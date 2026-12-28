@@ -5,7 +5,7 @@
     "node": ">=26.0.0"
   },
   "license": "MPL-2.0",
-  "packageManager": "pnpm@12.18.0",
+  "packageManager": "pnpm@12.31.0",
   "description": "RenoP monorepo root (workspace for web, frontend, shared UI)",
   "scripts": {
     "build:web": "pnpm --filter renop-web build",

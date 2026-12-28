@@ -4,7 +4,7 @@
   "private": true,
   "license": "LGPL-3.0-only",
   "type": "module",
-  "packageManager": "pnpm@12.18.0",
+  "packageManager": "pnpm@12.31.0",
   "description": "RenoP official website",
   "scripts": {
     "build": "node ./build.mjs",
